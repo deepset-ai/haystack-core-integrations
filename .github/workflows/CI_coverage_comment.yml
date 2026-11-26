@@ -110,6 +110,7 @@ on:
       - "Test / watsonx"
       - "Test / weave"
       - "Test / weaviate"
+      - "Test / webrouter"
       - "Test / whisper"
       - "Test / youcom"
     types: [completed]
