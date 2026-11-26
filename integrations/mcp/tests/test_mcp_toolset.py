@@ -584,8 +584,20 @@ class TestMCPToolset:
         toolset = MCPToolset(server_info=server_info, eager_connect=True)
         mcp_tool_cleanup(toolset)
 
-        with patch.object(toolset._worker, "stop", side_effect=RuntimeError("stop failed")):
-            toolset.close()
+        # Preserve the real worker for cleanup after the simulated failure.
+        worker = toolset._worker
+        assert worker is not None
+
+        try:
+            with patch.object(worker, "stop", side_effect=RuntimeError("stop failed")) as mocked_stop:
+                toolset.close()
+                mocked_stop.assert_called_once_with()
+
+            assert toolset._worker is None
+        finally:
+            # The mock has been removed, so this calls the real stop().
+            worker.stop()
+        assert worker._worker_future.done(), "Background worker was not terminated"
 
     @pytest.mark.skipif(not os.environ.get("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
     @pytest.mark.integration
