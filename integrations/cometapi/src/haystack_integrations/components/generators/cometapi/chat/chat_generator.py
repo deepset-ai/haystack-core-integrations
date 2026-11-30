@@ -3,14 +3,21 @@ from typing import Any
 from haystack import component, default_to_dict
 from haystack.components.generators.chat import OpenAIChatGenerator
 from haystack.dataclasses import (
+    ChatMessage,
     StreamingCallbackT,
 )
 from haystack.tools import (
     Tool,
     Toolset,
+    ToolsType,
     serialize_tools_or_toolset,
 )
 from haystack.utils import Secret, serialize_callable
+
+# These models accept function tools over Chat Completions only with `reasoning_effort="none"` and return HTTP 400
+# otherwise. Haystack's OpenAIChatGenerator applies this default for its own list of models, which doesn't include
+# these yet; remove this once it does.
+_NO_REASONING_TOOL_CALL_MODEL_PREFIXES = ("gpt-6.1-terra",)
 
 
 @component
@@ -64,6 +71,28 @@ class CometAPIChatGenerator(OpenAIChatGenerator):
             tools_strict=tools_strict,
             http_client_kwargs=http_client_kwargs,
         )
+
+    def _prepare_api_call(
+        self,
+        *,
+        messages: list[ChatMessage],
+        streaming_callback: StreamingCallbackT | None = None,
+        generation_kwargs: dict[str, Any] | None = None,
+        tools: ToolsType | None = None,
+        tools_strict: bool | None = None,
+    ) -> dict[str, Any]:
+        # the @component decorator recreates the class, so the zero-argument form of super() cannot be used
+        api_args = super(CometAPIChatGenerator, self)._prepare_api_call(  # noqa: UP008
+            messages=messages,
+            streaming_callback=streaming_callback,
+            generation_kwargs=generation_kwargs,
+            tools=tools,
+            tools_strict=tools_strict,
+        )
+        # setdefault keeps a reasoning_effort the user set explicitly
+        if "tools" in api_args and self.model.startswith(_NO_REASONING_TOOL_CALL_MODEL_PREFIXES):
+            api_args.setdefault("reasoning_effort", "none")
+        return api_args
 
     def to_dict(self) -> dict[str, Any]:
         """

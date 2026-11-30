@@ -230,6 +230,33 @@ class TestCometAPIChatGenerator:
         assert len(response["replies"]) == 1
         assert [isinstance(reply, ChatMessage) for reply in response["replies"]]
 
+    @pytest.mark.parametrize(
+        ("model", "use_tools", "generation_kwargs", "expected_reasoning_effort"),
+        [
+            ("gpt-6.1-terra", True, {}, "none"),
+            ("gpt-6.1-terra", True, {"reasoning_effort": "low"}, "low"),
+            ("gpt-6.1-terra", False, {}, None),
+            ("gpt-4.1", True, {}, None),
+        ],
+    )
+    def test_run_reasoning_effort_default_with_tools(
+        self,
+        chat_messages,
+        tools,
+        mock_chat_completion,
+        monkeypatch,
+        model,
+        use_tools,
+        generation_kwargs,
+        expected_reasoning_effort,
+    ):
+        monkeypatch.setenv("COMET_API_KEY", "fake-api-key")
+        component = CometAPIChatGenerator(model=model)
+        component.run(chat_messages, tools=tools if use_tools else None, generation_kwargs=generation_kwargs)
+
+        _, kwargs = mock_chat_completion.call_args
+        assert kwargs.get("reasoning_effort") == expected_reasoning_effort
+
     @pytest.mark.skipif(
         not os.environ.get("COMET_API_KEY", None),
         reason="Export an env var called COMET_API_KEY containing the cometapi API key to run this test.",
