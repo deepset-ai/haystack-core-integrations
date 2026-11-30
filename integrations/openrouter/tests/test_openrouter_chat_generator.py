@@ -403,7 +403,8 @@ class TestOpenRouterChatGeneratorIntegration:
         }
 
         # Use a more explicit prompt that emphasizes JSON structure requirement
-        # Model switched from gpt-5-mini to gpt-6.1-terra on 2026-11-30; this prompt is explicit to harden CI against flakiness
+        # Model switched from gpt-5-mini to gpt-6.1-terra on 2026-11-30;
+        # this prompt is explicit to harden CI against flakiness
         chat_messages = [
             ChatMessage.from_user(
                 "What's the capital of France? "
