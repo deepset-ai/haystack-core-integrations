@@ -4,7 +4,8 @@
 
 from typing import Any
 
-from haystack import Document, component, logging
+from haystack import Document, component, default_from_dict, default_to_dict, logging
+from haystack.utils import Secret
 from web_router import AsyncWebRouter, SearchResponse, WebRouter
 
 logger = logging.getLogger(__name__)
@@ -18,10 +19,10 @@ class WebRouterWebSearch:
     [WebRouter](https://github.com/Nimbleway/webrouter) is an open-source library that puts one interface in front
     of several web search providers. Each call goes to one provider and falls back to the next one if it fails.
 
-    No API key is required: with no key set, calls go to providers that work without one. WebRouter reads provider
-    keys from the environment (for example `TAVILY_API_KEY`, `EXA_API_KEY` or `BRAVE_API_KEY`), and each key that is
-    set adds that provider to the routing. See the
-    [WebRouter documentation](https://docs.webrouter.net) for the providers and their variables.
+    No API key is required. By default only keyless providers are used; credentials in the process environment
+    are not discovered automatically. To use a keyed provider, pass its key explicitly through `provider_keys`,
+    for example `provider_keys={"tavily": Secret.from_env_var("MY_TAVILY_KEY")}`. Only the named Secrets are resolved.
+    See the [WebRouter documentation](https://docs.webrouter.net) for the providers.
 
     ### Usage example
 
@@ -40,6 +41,8 @@ class WebRouterWebSearch:
         top_k: int | None = 10,
         provider: str | None = None,
         search_params: dict[str, Any] | None = None,
+        *,
+        provider_keys: dict[str, Secret] | None = None,
     ) -> None:
         """
         Initialize the WebRouterWebSearch component.
@@ -54,12 +57,40 @@ class WebRouterWebSearch:
             `exclude_domains`, `recency`, `country`, `search_depth` or `timeout`.
             A `max_results` key here takes precedence over `top_k`.
             See the [WebRouter search reference](https://docs.webrouter.net) for the full list.
+        :param provider_keys:
+            Explicit mapping of provider names to API key Secrets. Resolved during warm-up and passed as
+            WebRouter's `provider_config`; omitted providers receive no credentials from the environment.
         """
         self.top_k = top_k
+        self.provider_keys = provider_keys.copy() if provider_keys is not None else None
         self.provider = provider
         self.search_params = search_params
         self._router: WebRouter | None = None
         self._async_router: AsyncWebRouter | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the component, retaining Secret references rather than resolved keys."""
+        return default_to_dict(
+            self,
+            top_k=self.top_k,
+            provider=self.provider,
+            search_params=self.search_params,
+            provider_keys=(
+                {name: key.to_dict() for name, key in self.provider_keys.items()}
+                if self.provider_keys is not None
+                else None
+            ),
+        )
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "WebRouterWebSearch":
+        """Deserialize the component and its nested provider key Secrets."""
+        parameters = data.get("init_parameters", {}).copy()
+        if parameters.get("provider_keys") is not None:
+            parameters["provider_keys"] = {
+                name: Secret.from_dict(key) for name, key in parameters["provider_keys"].items()
+            }
+        return default_from_dict(cls, {**data, "init_parameters": parameters})
 
     def warm_up(self) -> None:
         """
@@ -68,12 +99,24 @@ class WebRouterWebSearch:
         Called automatically on first use. Can be called explicitly to avoid cold-start latency.
         """
         if self._router is None:
-            self._router = WebRouter(self.provider) if self.provider else WebRouter()
+            self._router = WebRouter(
+                self.provider or "auto",
+                use_environment=False,
+                provider_config={
+                    name: {"api_key": key.resolve_value()} for name, key in (self.provider_keys or {}).items()
+                },
+            )
 
     async def warm_up_async(self) -> None:
         """Initialize the WebRouter async client."""
         if self._async_router is None:
-            self._async_router = AsyncWebRouter(self.provider) if self.provider else AsyncWebRouter()
+            self._async_router = AsyncWebRouter(
+                self.provider or "auto",
+                use_environment=False,
+                provider_config={
+                    name: {"api_key": key.resolve_value()} for name, key in (self.provider_keys or {}).items()
+                },
+            )
 
     def close(self) -> None:
         """Close the WebRouter sync client."""

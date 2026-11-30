@@ -12,4 +12,7 @@
 
 Refer to the general [Contribution Guidelines](https://github.com/deepset-ai/haystack-core-integrations/blob/main/CONTRIBUTING.md).
 
-Integration tests call live providers and need no API key: with none set, WebRouter uses providers that work without one.
+Integration tests call live providers and need no API key. Both components use WebRouter 0.17 or later with
+`use_environment=False`: the default uses keyless providers without discovering credentials from the process environment.
+For keyed use, pass `provider_keys={"exa": Secret.from_env_var("MY_EXA_KEY")}` with Haystack's `Secret` type.
+Only explicitly named Secrets are resolved, during warm-up, and forwarded through `provider_config`.

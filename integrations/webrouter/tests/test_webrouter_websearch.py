@@ -2,12 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
+import json
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from haystack import Document, Pipeline
 from haystack.core.serialization import component_from_dict, component_to_dict
-from web_router import SearchResponse, SearchResult, WebRouterError
+from haystack.utils import Secret
+from web_router import ConfigurationError, SearchResponse, SearchResult, WebRouterError
 
 from haystack_integrations.components.fetchers.webrouter import WebRouterFetcher
 from haystack_integrations.components.websearch.webrouter import WebRouterWebSearch
@@ -48,7 +52,12 @@ class TestInitializationAndSerialization:
         data = component_to_dict(ws, "websearch")
         assert data == {
             "type": f"{MODULE}.WebRouterWebSearch",
-            "init_parameters": {"top_k": 3, "provider": "exa", "search_params": {"include_domains": ["python.org"]}},
+            "init_parameters": {
+                "top_k": 3,
+                "provider": "exa",
+                "search_params": {"include_domains": ["python.org"]},
+                "provider_keys": None,
+            },
         }
         restored = component_from_dict(WebRouterWebSearch, data, "websearch")
         assert restored.top_k == 3
@@ -64,7 +73,7 @@ class TestComponentLifecycle:
 
         ws.warm_up()
         ws.warm_up()
-        mock_router_cls.assert_called_once_with("exa")
+        mock_router_cls.assert_called_once_with("exa", use_environment=False, provider_config={})
         assert ws._router is router
 
         ws.close()
@@ -80,7 +89,7 @@ class TestComponentLifecycle:
 
         await ws.warm_up_async()
         await ws.warm_up_async()
-        mock_router_cls.assert_called_once_with()
+        mock_router_cls.assert_called_once_with("auto", use_environment=False, provider_config={})
 
         await ws.close_async()
         router.aclose.assert_awaited_once_with()
@@ -161,6 +170,93 @@ class TestRun:
         search.assert_awaited_once_with("haystack", max_results=2, data_apis=False)
         assert len(result["documents"]) == 2
         assert result["links"][0] == "https://haystack.deepset.ai"
+
+
+class TestCredentials:
+    def test_secret_mapping_round_trip(self, monkeypatch):
+        monkeypatch.setenv("HAYSTACK_EXA_KEY", "synthetic-explicit")
+        original = WebRouterWebSearch(provider="exa", provider_keys={"exa": Secret.from_env_var("HAYSTACK_EXA_KEY")})
+        data = json.loads(json.dumps(component_to_dict(original, "component")))
+        assert "synthetic-explicit" not in json.dumps(data)
+        restored = component_from_dict(WebRouterWebSearch, data, "component")
+        assert restored.provider_keys["exa"].resolve_value() == "synthetic-explicit"
+        assert component_to_dict(restored, "component") == data
+        # Reusing serialized pipeline data must not mutate nested Secret dictionaries.
+        assert component_from_dict(WebRouterWebSearch, data, "component").provider_keys["exa"].resolve_value()
+
+    def test_secret_is_resolved_only_during_warm_up(self, monkeypatch):
+        monkeypatch.delenv("HAYSTACK_EXA_KEY", raising=False)
+        component = WebRouterWebSearch(provider="exa", provider_keys={"exa": Secret.from_env_var("HAYSTACK_EXA_KEY")})
+        assert component._router is None
+        with pytest.raises(ValueError, match="HAYSTACK_EXA_KEY"):
+            component.warm_up()
+
+    @pytest.mark.parametrize("asynchronous", [False, True])
+    @pytest.mark.asyncio
+    async def test_environment_key_is_not_an_auto_member(self, monkeypatch, tmp_path, asynchronous):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("EXA_API_KEY", "synthetic-ambient")
+        component = WebRouterWebSearch()
+        try:
+            if asynchronous:
+                await component.warm_up_async()
+                router = component._async_router
+            else:
+                component.warm_up()
+                router = component._router
+            assert "exa" not in router.get_provider().members
+        finally:
+            component.close()
+            await component.close_async()
+
+    @pytest.mark.parametrize("asynchronous", [False, True])
+    @pytest.mark.parametrize("explicit", [False, True])
+    @pytest.mark.asyncio
+    async def test_selected_provider_credentials(self, monkeypatch, tmp_path, asynchronous, explicit):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("EXA_API_KEY", "synthetic-ambient")
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            assert request.headers["x-api-key"] == "synthetic-explicit"
+            assert "synthetic-ambient" not in str(request.headers) + request.content.decode()
+            return httpx.Response(
+                200, json={"results": [{"url": "https://example.com", "title": "Example", "text": "Example"}]}
+            )
+
+        transport = httpx.MockTransport(respond)
+        monkeypatch.setattr(
+            httpx.HTTPTransport, "handle_request", lambda _self, request: transport.handle_request(request)
+        )
+
+        async def handle_async(_self, request):
+            return await transport.handle_async_request(request)
+
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle_async)
+        component = WebRouterWebSearch(
+            provider="exa",
+            provider_keys={"exa": Secret.from_token("synthetic-explicit")} if explicit else None,
+        )
+        try:
+            if explicit:
+                result = (
+                    await component.run_async(query="example")
+                    if asynchronous
+                    else await asyncio.to_thread(component.run, query="example")
+                )
+                assert result["documents"][0].content == "Example"
+                assert len(requests) == 1
+            else:
+                with pytest.raises(ConfigurationError):
+                    if asynchronous:
+                        await component.run_async(query="example")
+                    else:
+                        await asyncio.to_thread(component.run, query="example")
+                assert requests == []
+        finally:
+            component.close()
+            await component.close_async()
 
 
 @pytest.mark.integration
