@@ -7,9 +7,9 @@
 | src/haystack\_integrations/common/otari/utils.py                               |       10 |        0 |        2 |        0 |    100% |           |
 | src/haystack\_integrations/components/embedders/otari/document\_embedder.py    |       82 |        5 |       20 |        2 |     93% |170, 230, 236-238 |
 | src/haystack\_integrations/components/embedders/otari/text\_embedder.py        |       21 |        0 |        4 |        0 |    100% |           |
-| src/haystack\_integrations/components/generators/otari/chat/chat\_generator.py |      153 |        8 |       48 |        5 |     94% |49, 65, 294, 378, 467, 529-534 |
+| src/haystack\_integrations/components/generators/otari/chat/chat\_generator.py |      157 |        8 |       50 |        5 |     94% |54, 70, 299, 389, 478, 540-545 |
 | src/haystack\_integrations/components/rankers/otari/ranker.py                  |       90 |        1 |       22 |        1 |     98% |       236 |
-| **TOTAL**                                                                      |  **356** |   **14** |   **96** |    **8** | **95%** |           |
+| **TOTAL**                                                                      |  **360** |   **14** |   **98** |    **8** | **95%** |           |
 
 
 ## Setup coverage badge
