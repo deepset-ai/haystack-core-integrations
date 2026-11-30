@@ -5,13 +5,13 @@
 | Name                                                                                    |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |---------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/common/vllm/utils.py                                         |       22 |        0 |        6 |        0 |    100% |           |
-| src/haystack\_integrations/components/embedders/vllm/document\_embedder.py              |      130 |        7 |       32 |        1 |     94% |241-246, 301 |
+| src/haystack\_integrations/components/embedders/vllm/document\_embedder.py              |      126 |        2 |       32 |        2 |     97% |  245, 297 |
 | src/haystack\_integrations/components/embedders/vllm/multivector\_document\_embedder.py |      123 |        0 |       24 |        0 |    100% |           |
 | src/haystack\_integrations/components/embedders/vllm/multivector\_text\_embedder.py     |       68 |        0 |       14 |        0 |    100% |           |
 | src/haystack\_integrations/components/embedders/vllm/text\_embedder.py                  |       62 |        0 |       14 |        0 |    100% |           |
 | src/haystack\_integrations/components/generators/vllm/chat/chat\_generator.py           |       41 |        0 |        8 |        0 |    100% |           |
 | src/haystack\_integrations/components/rankers/vllm/ranker.py                            |      104 |        1 |       30 |        1 |     99% |       265 |
-| **TOTAL**                                                                               |  **550** |    **8** |  **128** |    **2** | **98%** |           |
+| **TOTAL**                                                                               |  **546** |    **3** |  **128** |    **3** | **99%** |           |
 
 
 ## Setup coverage badge
