@@ -16,7 +16,7 @@ def basic_qa_example():
     """Simple question-answering with Chain-of-Thought reasoning."""
 
     generator = DSPySignatureChatGenerator(
-        model="openai/gpt-5-mini",
+        model="openai/gpt-6.1-terra",
         signature=QASignature,
         module_type="ChainOfThought",
         output_field="answer",
@@ -35,7 +35,7 @@ def basic_qa_example():
 def string_signature_example():
     """Using a simple string signature instead of a class."""
     generator = DSPySignatureChatGenerator(
-        model="openai/gpt-5-mini",
+        model="openai/gpt-6.1-terra",
         signature="question -> answer",
         module_type="Predict",
         output_field="answer",
