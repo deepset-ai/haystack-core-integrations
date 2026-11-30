@@ -45,6 +45,19 @@ def test_not_in_operator():
     assert "NOT IN (:p0, :p1)" in sql
 
 
+@pytest.mark.parametrize(("operator", "expected_sql"), [("in", "1=0"), ("not in", "1=1")])
+def test_membership_with_empty_list(operator, expected_sql):
+    sql, params = _translate({"field": "meta.lang", "operator": operator, "value": []})
+    assert sql == expected_sql
+    assert params == {}
+
+
+@pytest.mark.parametrize("operator", ["in", "not in"])
+def test_membership_with_empty_list_rejects_invalid_field(operator):
+    with pytest.raises(FilterError, match="Invalid metadata field name"):
+        _translate({"field": "meta.invalid field", "operator": operator, "value": []})
+
+
 def test_and_logical():
     sql, params = _translate(
         {
@@ -81,6 +94,17 @@ def test_not_logical():
         }
     )
     assert sql.startswith("(NOT ")
+
+
+def test_not_of_empty_in_list():
+    sql, params = _translate(
+        {
+            "operator": "NOT",
+            "conditions": [{"field": "meta.lang", "operator": "in", "value": []}],
+        }
+    )
+    assert sql == "(NOT 1=0)"
+    assert params == {}
 
 
 def test_nested_and_or():
