@@ -5,7 +5,7 @@
 | Name                                                                           |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/retrievers/faiss/embedding\_retriever.py |       32 |        1 |        2 |        0 |     97% |       156 |
-| src/haystack\_integrations/document\_stores/faiss/document\_store.py           |      315 |       15 |      158 |       13 |     94% |115, 117, 123, 146, 166, 221-222, 247, 266, 270, 368-\>374, 370-372, 389, 452, 537-\>535 |
+| src/haystack\_integrations/document\_stores/faiss/document\_store.py           |      315 |       15 |      158 |       13 |     94% |115, 117, 123, 146, 166, 221-222, 247, 266, 270, 370-\>376, 372-374, 391, 454, 539-\>537 |
 | **TOTAL**                                                                      |  **347** |   **16** |  **160** |   **13** | **94%** |           |
 
 
