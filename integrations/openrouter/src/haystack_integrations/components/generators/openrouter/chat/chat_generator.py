@@ -203,7 +203,7 @@ class OpenRouterChatGenerator(OpenAIChatGenerator):
         self,
         *,
         api_key: Secret = Secret.from_env_var("OPENROUTER_API_KEY"),
-        model: str = "openai/gpt-5-mini",
+        model: str = "openai/gpt-6.1-terra",
         streaming_callback: StreamingCallbackT | None = None,
         api_base_url: str | None = "https://openrouter.ai/api/v1",
         generation_kwargs: dict[str, Any] | None = None,
