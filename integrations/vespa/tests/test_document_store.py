@@ -386,3 +386,11 @@ class TestVespaDocumentStoreIntegration(
         assert document_store.write_documents(docs) == 1
         with pytest.raises(DuplicateDocumentError):
             document_store.write_documents(docs, DuplicatePolicy.FAIL)
+
+    def test_get_documents_by_id_skips_missing_ids(self, document_store):
+        # Regression test for #3764: a 404 for a missing id must be skipped, not raised.
+        document_store.write_documents([Document(id="1", content="test doc")])
+
+        documents = document_store.get_documents_by_id(["1", "missing"])
+
+        assert [doc.id for doc in documents] == ["1"]
