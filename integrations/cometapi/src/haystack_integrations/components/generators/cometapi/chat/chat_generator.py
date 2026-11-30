@@ -27,7 +27,7 @@ class CometAPIChatGenerator(OpenAIChatGenerator):
         self,
         *,
         api_key: Secret = Secret.from_env_var("COMET_API_KEY"),
-        model: str = "gpt-5-mini",
+        model: str = "gpt-6.1-terra",
         streaming_callback: StreamingCallbackT | None = None,
         generation_kwargs: dict[str, Any] | None = None,
         timeout: int | None = None,
@@ -40,7 +40,7 @@ class CometAPIChatGenerator(OpenAIChatGenerator):
         Creates a `CometAPIChatGenerator` instance.
 
         :param api_key: The API key for authenticating with the CometAPI.
-        :param model: The name of the model to use for chat generation (e.g., `"gpt-5-mini"`, `"grok-3-mini"`).
+        :param model: The name of the model to use for chat generation (e.g., `"gpt-6.1-terra"`, `"grok-3-mini"`).
         :param streaming_callback: An optional callable invoked with each chunk of a streaming response.
         :param generation_kwargs: Optional keyword arguments passed to the underlying generation API call.
         :param timeout: The maximum time in seconds to wait for a response from the API.
