@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2023-present deepset GmbH <info@deepset.ai>
 #
 # SPDX-License-Identifier: Apache-2.0
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
@@ -137,6 +137,75 @@ class TestGitHubIssueViewer:
         viewer = GitHubIssueViewer(raise_on_failure=True)
         with pytest.raises(requests.RequestException):
             viewer.run(url="https://github.com/owner/repo/issues/123")
+
+    @patch("requests.get")
+    def test_run_retries_on_connection_error(self, mock_get, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+
+        issue = {
+            "body": "b",
+            "title": "t",
+            "number": 1,
+            "state": "open",
+            "created_at": "x",
+            "updated_at": "y",
+            "user": {"login": "u"},
+            "html_url": "https://github.com/o/r/issues/1",
+            "comments": 0,
+            "comments_url": "c",
+        }
+        ok = MagicMock()
+        ok.json.return_value = issue
+        ok.raise_for_status.return_value = None
+        mock_get.side_effect = [requests.ConnectionError("reset"), ok]
+
+        viewer = GitHubIssueViewer(retry_attempts=3)
+        result = viewer.run(url="https://github.com/o/r/issues/1")
+
+        assert len(result["documents"]) == 1
+        assert result["documents"][0].meta["type"] == "issue"
+        assert result["documents"][0].content == "b"
+        assert mock_get.call_count == 2
+
+    @patch("requests.get")
+    def test_run_retries_comment_fetch_on_connection_error(self, mock_get, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+
+        issue = MagicMock()
+        issue.json.return_value = {
+            "body": "Issue body",
+            "title": "Issue title",
+            "number": 123,
+            "state": "open",
+            "created_at": "2023-01-01T00:00:00Z",
+            "updated_at": "2023-01-02T00:00:00Z",
+            "user": {"login": "test_user"},
+            "html_url": "https://github.com/owner/repo/issues/123",
+            "comments": 1,
+            "comments_url": "https://api.github.com/repos/owner/repo/issues/123/comments",
+        }
+        issue.raise_for_status.return_value = None
+
+        comments = MagicMock()
+        comments.json.return_value = [
+            {
+                "body": "Comment 1",
+                "created_at": "2023-01-01T01:00:00Z",
+                "updated_at": "2023-01-01T01:00:00Z",
+                "user": {"login": "commenter1"},
+                "html_url": "https://github.com/owner/repo/issues/123#issuecomment-1",
+            }
+        ]
+        comments.raise_for_status.return_value = None
+        mock_get.side_effect = [issue, requests.ConnectionError("reset"), comments]
+
+        viewer = GitHubIssueViewer(retry_attempts=3)
+        result = viewer.run(url="https://github.com/owner/repo/issues/123")
+
+        assert len(result["documents"]) == 2
+        assert result["documents"][0].meta["type"] == "issue"
+        assert result["documents"][1].meta["type"] == "comment"
+        assert mock_get.call_count == 3
 
     def test_parse_github_url(self, monkeypatch):
         monkeypatch.setenv("GITHUB_TOKEN", "test-token")

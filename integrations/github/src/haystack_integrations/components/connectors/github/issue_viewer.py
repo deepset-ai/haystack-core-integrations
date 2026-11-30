@@ -92,6 +92,24 @@ class GitHubIssueViewer:
         _validate_repo_part(repo)
         return owner, repo, int(issue_number)
 
+    def _get_with_retry(self, url: str) -> Any:
+        """
+        GET a GitHub API URL using the same retry loop as GitHubIssueCommenter.
+
+        :param url: Request URL
+        :return: Parsed JSON response
+        :raises requests.exceptions.RequestException: If all retry attempts fail
+        """
+        for attempt in range(self.retry_attempts):
+            try:
+                response = requests.get(url, headers=self._get_request_headers(), timeout=10)
+                response.raise_for_status()
+                return response.json()
+            except requests.exceptions.RequestException as e:
+                if attempt == self.retry_attempts - 1:
+                    raise
+                logger.warning(f"Attempt {attempt + 1} failed: {e!s}. Retrying...")
+
     def _fetch_issue(self, owner: str, repo: str, issue_number: int) -> Any:
         """
         Fetch issue data from GitHub API.
@@ -102,9 +120,7 @@ class GitHubIssueViewer:
         :return: Issue data dictionary
         """
         url = f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}"
-        response = requests.get(url, headers=self._get_request_headers(), timeout=10)
-        response.raise_for_status()
-        return response.json()
+        return self._get_with_retry(url)
 
     def _fetch_comments(self, comments_url: str) -> Any:
         """
@@ -113,9 +129,7 @@ class GitHubIssueViewer:
         :param comments_url: URL for issue comments
         :return: List of comment dictionaries
         """
-        response = requests.get(comments_url, headers=self._get_request_headers(), timeout=10)
-        response.raise_for_status()
-        return response.json()
+        return self._get_with_retry(comments_url)
 
     def _create_issue_document(self, issue_data: dict) -> Document:
         """
