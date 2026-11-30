@@ -19,7 +19,7 @@ from haystack_integrations.components.generators.otari import OtariChatGenerator
 
 from .conftest import OTARI_API_BASE_URL, requires_api_key
 
-DEFAULT_MODEL = "openai:gpt-5-mini"
+DEFAULT_MODEL = "openai:gpt-6.1-terra"
 DEFAULT_API_BASE_URL = "https://api.otari.ai/api/v1"
 COMPONENT_TYPE = "haystack_integrations.components.generators.otari.chat.chat_generator.OtariChatGenerator"
 
@@ -35,7 +35,7 @@ def mock_chat_completion():
     with patch("openai.resources.chat.completions.Completions.create") as mock_chat_completion_create:
         mock_chat_completion_create.return_value = ChatCompletion(
             id="foo",
-            model="gpt-5-mini-2025-08-07",
+            model="gpt-6.1-terra",
             object="chat.completion",
             choices=[
                 Choice(
@@ -240,7 +240,7 @@ class TestOtariChatGenerator:
         assert len(results["replies"]) == 1
         message = results["replies"][0]
         assert "Paris" in message.text
-        assert "gpt-5-mini" in message.meta["model"]
+        assert "gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
         # the local test gateway prices the model with Otari's bundled prices, otari.ai with the organization's
         assert float(message.meta["usage"]["cost_usd"]) > 0

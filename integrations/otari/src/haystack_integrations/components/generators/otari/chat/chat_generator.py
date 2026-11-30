@@ -77,7 +77,7 @@ class OtariChatGenerator(OpenAIChatGenerator):
     region, whose API keys start with `otk_v1_eu_`, set `api_base_url` to `"https://eu.api.otari.ai/api/v1"`.
     To call a gateway you run yourself, set `api_base_url`, for example to `"http://localhost:8000/api/v1"`.
 
-    Name models with a selector the gateway accepts, such as `provider:model` (`"openai:gpt-5-mini"`,
+    Name models with a selector the gateway accepts, such as `provider:model` (`"openai:gpt-6.1-terra"`,
     `"anthropic:claude-sonnet-4-6"`), a model alias, or a routing policy name. For details, see the
     [Otari model docs](https://github.com/mozilla-ai/otari/blob/main/docs/models.md).
 
@@ -114,7 +114,7 @@ class OtariChatGenerator(OpenAIChatGenerator):
         self,
         *,
         api_key: Secret = Secret.from_env_var("OTARI_API_KEY"),
-        model: str = "openai:gpt-5-mini",
+        model: str = "openai:gpt-6.1-terra",
         streaming_callback: StreamingCallbackT | None = None,
         api_base_url: str = "https://api.otari.ai/api/v1",
         generation_kwargs: dict[str, Any] | None = None,
@@ -131,7 +131,7 @@ class OtariChatGenerator(OpenAIChatGenerator):
             The Otari API key: a key issued by your gateway, or an otari.ai API key.
             Defaults to the `OTARI_API_KEY` environment variable.
         :param model:
-            The model selector, for example `"openai:gpt-5-mini"`. The gateway must have the provider configured.
+            The model selector, for example `"openai:gpt-6.1-terra"`. The gateway must have the provider configured.
         :param streaming_callback:
             A callback function that is called when a new token is received from the stream.
             The callback function accepts StreamingChunk as an argument.
