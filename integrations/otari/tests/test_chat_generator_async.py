@@ -73,6 +73,36 @@ class TestOtariChatGeneratorAsync:
         assert reply.text == "Hello world!"
         assert reply.meta["usage"]["cost_usd"] == "0.000279"
 
+    @pytest.mark.parametrize(
+        ("model", "use_tools", "generation_kwargs", "expected_reasoning_effort"),
+        [
+            ("openai:gpt-6.1-terra", True, {}, "none"),
+            ("openai/gpt-6.1-terra", True, {}, "none"),
+            ("openai:gpt-6.1-terra", True, {"reasoning_effort": "low"}, "low"),
+            ("openai:gpt-6.1-terra", False, {}, None),
+            ("openai:gpt-4.1", True, {}, None),
+        ],
+    )
+    async def test_run_async_reasoning_effort_default_with_tools(
+        self,
+        chat_messages,
+        tools,
+        mock_async_chat_completion,
+        monkeypatch,
+        model,
+        use_tools,
+        generation_kwargs,
+        expected_reasoning_effort,
+    ):
+        monkeypatch.setenv("OTARI_API_KEY", "fake-api-key")
+        component = OtariChatGenerator(model=model)
+        await component.run_async(
+            chat_messages, tools=tools if use_tools else None, generation_kwargs=generation_kwargs
+        )
+
+        _, kwargs = mock_async_chat_completion.call_args
+        assert kwargs.get("reasoning_effort") == expected_reasoning_effort
+
     @requires_api_key
     @pytest.mark.integration
     async def test_live_run_async(self):

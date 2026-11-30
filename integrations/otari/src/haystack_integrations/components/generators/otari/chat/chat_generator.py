@@ -36,6 +36,11 @@ from pydantic import BaseModel
 
 from haystack_integrations.common.otari.utils import _warn_if_eu_key_on_default_url
 
+# These models accept function tools over Chat Completions only with `reasoning_effort="none"` and return HTTP 400
+# otherwise. Haystack's OpenAIChatGenerator applies this default for its own list of models, but matches the start of
+# the model name, so it misses Otari selectors such as `openai:gpt-6.1-terra`.
+_NO_REASONING_TOOL_CALL_MODEL_PREFIXES = ("gpt-6.1-terra",)
+
 
 def _reasoning_content(message_or_delta: Any) -> ReasoningContent | None:
     """
@@ -333,6 +338,12 @@ class OtariChatGenerator(OpenAIChatGenerator):
             tools_strict=tools_strict,
         )
         api_args["messages"] = [self._convert_message_to_api_format(message) for message in messages]
+        # Not part of the haystack-ai < 3.5 bridge above: keep this when the bridge is removed.
+        # Strip the provider from selectors like "openai:gpt-6.1-terra" or "openai/gpt-6.1-terra"
+        model_id = self.model.split(":", 1)[-1].rsplit("/", 1)[-1]
+        # setdefault keeps a reasoning_effort the user set explicitly
+        if "tools" in api_args and model_id.startswith(_NO_REASONING_TOOL_CALL_MODEL_PREFIXES):
+            api_args.setdefault("reasoning_effort", "none")
         return api_args
 
     @component.output_types(replies=list[ChatMessage])

@@ -208,6 +208,34 @@ class TestOtariChatGenerator:
         _, kwargs = mock_chat_completion.call_args
         assert kwargs["extra_headers"] == {"Idempotency-Key": "request-1"}
 
+    @pytest.mark.parametrize(
+        ("model", "use_tools", "generation_kwargs", "expected_reasoning_effort"),
+        [
+            ("openai:gpt-6.1-terra", True, {}, "none"),
+            ("openai/gpt-6.1-terra", True, {}, "none"),
+            ("openai:gpt-6.1-terra", True, {"reasoning_effort": "low"}, "low"),
+            ("openai:gpt-6.1-terra", False, {}, None),
+            ("openai:gpt-4.1", True, {}, None),
+        ],
+    )
+    def test_run_reasoning_effort_default_with_tools(
+        self,
+        chat_messages,
+        tools,
+        mock_chat_completion,
+        monkeypatch,
+        model,
+        use_tools,
+        generation_kwargs,
+        expected_reasoning_effort,
+    ):
+        monkeypatch.setenv("OTARI_API_KEY", "fake-api-key")
+        component = OtariChatGenerator(model=model)
+        component.run(chat_messages, tools=tools if use_tools else None, generation_kwargs=generation_kwargs)
+
+        _, kwargs = mock_chat_completion.call_args
+        assert kwargs.get("reasoning_effort") == expected_reasoning_effort
+
     def test_serde_in_pipeline(self, monkeypatch, tools):
         monkeypatch.setenv("ENV_VAR", "test-key")
         generator = OtariChatGenerator(
