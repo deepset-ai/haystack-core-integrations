@@ -1,5 +1,6 @@
 loaders:
   - modules:
+      - haystack_integrations.components.classifiers.transformers.prompt_injection_classifier
       - haystack_integrations.components.classifiers.transformers.zero_shot_document_classifier
       - haystack_integrations.components.extractors.transformers.named_entity_extractor
       - haystack_integrations.components.generators.transformers.chat.chat_generator
