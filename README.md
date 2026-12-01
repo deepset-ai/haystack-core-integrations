@@ -8,8 +8,8 @@
 | src/haystack\_integrations/components/extractors/presidio/presidio\_entity\_extractor.py    |       40 |        2 |        8 |        2 |     92% |  101, 121 |
 | src/haystack\_integrations/components/preprocessors/presidio/presidio\_document\_cleaner.py |       41 |        2 |        8 |        2 |     92% |   99, 119 |
 | src/haystack\_integrations/components/preprocessors/presidio/presidio\_text\_cleaner.py     |       39 |        2 |        6 |        2 |     91% |   96, 116 |
-| src/haystack\_integrations/hooks/presidio/presidio\_pii\_hook.py                            |      165 |        4 |       54 |        6 |     95% |64, 247, 288-\>307, 367-\>exit, 388, 416 |
-| **TOTAL**                                                                                   |  **298** |   **10** |   **80** |   **12** | **94%** |           |
+| src/haystack\_integrations/hooks/presidio/presidio\_pii\_hook.py                            |      159 |        4 |       50 |        5 |     96% |64, 246, 363-\>exit, 384, 407 |
+| **TOTAL**                                                                                   |  **292** |   **10** |   **76** |   **11** | **94%** |           |
 
 
 ## Setup coverage badge
