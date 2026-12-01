@@ -62,6 +62,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      # lxml (via haystack-ai -> trafilatura) has no Python 3.15 wheels yet, so it is built from source
+      - name: Install libxml2/libxslt headers for building lxml
+        if: matrix.python-version == '3.15' && runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxml2-dev libxslt1-dev
+
       - name: Install Hatch
         run: |
           python -m pip install --upgrade pip
