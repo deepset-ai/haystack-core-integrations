@@ -635,6 +635,16 @@ def test_run_expands_directory_sources(mock_extract: MagicMock, tmp_path: Path, 
     assert mock_extract.call_count == 2
 
 
+@patch(CONVERTER_MODULE + ".get_bytestream_from_source")
+def test_run_skips_dotted_subdirectory(mock_get_bytestream: MagicMock, tmp_path: Path) -> None:
+    (tmp_path / "archive.v1").mkdir()
+
+    KreuzbergConverter().run(sources=[tmp_path])
+
+    # The converter should never try to read the dotted subdirectory as a file.
+    mock_get_bytestream.assert_not_called()
+
+
 @patch(CONVERTER_MODULE + ".extract_bytes_sync")
 @patch(CONVERTER_MODULE + ".detect_mime_type")
 def test_extract_sequential_with_bytestream(
