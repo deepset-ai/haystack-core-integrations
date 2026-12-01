@@ -556,6 +556,8 @@ class OpenSearchDocumentStore:
             equality: they match documents whose content contains the value as a phrase, that is, the same words in the
             same order and next to each other, ignoring case and punctuation. For example, `==` with the value
             `"Foo Document"` matches a document with the content `"A foo document."`, and `!=` excludes it.
+            Filters on `content` are useful to select documents containing a phrase; for relevance-ranked text search,
+            use a retriever.
         :returns: A list of Documents that match the given filters.
         """
         self._ensure_initialized()
@@ -573,6 +575,8 @@ class OpenSearchDocumentStore:
             equality: they match documents whose content contains the value as a phrase, that is, the same words in the
             same order and next to each other, ignoring case and punctuation. For example, `==` with the value
             `"Foo Document"` matches a document with the content `"A foo document."`, and `!=` excludes it.
+            Filters on `content` are useful to select documents containing a phrase; for relevance-ranked text search,
+            use a retriever.
         :returns: A list of Documents that match the given filters.
         """
         await self._ensure_initialized_async()
@@ -1141,11 +1145,11 @@ class OpenSearchDocumentStore:
         return body
 
     @staticmethod
-    def _postprocess_bm25_search_results(*, results: list[Document], scale_score: bool) -> None:
+    def _postprocess_bm25_search_results(*, results: list[Document], scale_score: bool) -> list[Document]:
         if not scale_score:
-            return
+            return results
 
-        results = [
+        return [
             replace(doc, score=float(1 / (1 + exp(-(doc.score / float(BM25_SCALING_FACTOR))))))
             if doc.score is not None
             else doc
@@ -1207,8 +1211,7 @@ class OpenSearchDocumentStore:
                 documents = self._search_documents(search_params)
             else:
                 raise
-        OpenSearchDocumentStore._postprocess_bm25_search_results(results=documents, scale_score=scale_score)
-        return documents
+        return OpenSearchDocumentStore._postprocess_bm25_search_results(results=documents, scale_score=scale_score)
 
     async def _bm25_retrieval_async(
         self,
@@ -1267,8 +1270,7 @@ class OpenSearchDocumentStore:
                 documents = await self._search_documents_async(search_params)
             else:
                 raise
-        OpenSearchDocumentStore._postprocess_bm25_search_results(results=documents, scale_score=scale_score)
-        return documents
+        return OpenSearchDocumentStore._postprocess_bm25_search_results(results=documents, scale_score=scale_score)
 
     @staticmethod
     def _build_metadata_search_query(
