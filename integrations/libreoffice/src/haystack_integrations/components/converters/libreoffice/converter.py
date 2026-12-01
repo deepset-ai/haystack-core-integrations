@@ -82,10 +82,9 @@ async def _reap_conversion_process(process: Process) -> None:
     Further cancellation is absorbed until the leader has been waited on. Callers
     remove the temporary workspace only after this returns.
     """
-    if process.returncode is None:
-        _kill_process_group(process)
     if process.returncode is not None:
         return
+    _kill_process_group(process)
 
     waiter = create_task(process.wait())
     while not waiter.done():
@@ -367,7 +366,7 @@ class LibreOfficeFileConverter:
                     self._validate_args(resolved_output_file_type)
                     output_path, args = self._get_conversion_args(tmp_path, tmpdir, resolved_output_file_type)
 
-                    subprocess.run(args, check=True, **_conversion_subprocess_kwargs())  # noqa: S603
+                    subprocess.run(args, check=True)  # noqa: S603 - ruff doesn't know the arguments have been validated
                     outputs.append(
                         ByteStream(
                             data=output_path.read_bytes(),
@@ -379,7 +378,7 @@ class LibreOfficeFileConverter:
                 self._validate_args(resolved_output_file_type, str(source).split(".")[-1])
                 output_path, args = self._get_conversion_args(source, tmpdir, resolved_output_file_type)
 
-                subprocess.run(args, check=True, **_conversion_subprocess_kwargs())  # noqa: S603
+                subprocess.run(args, check=True)  # noqa: S603
                 outputs.append(
                     ByteStream(
                         data=output_path.read_bytes(),

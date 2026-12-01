@@ -277,7 +277,7 @@ class TestAsyncCancellation:
             finally:
                 # If the converter leaked the child, don't leave the sleeper behind.
                 if children and children[0].returncode is None:
-                    _stop_process_tree(children[0])
+                    _kill_process_group(children[0])
                     await children[0].wait()
 
     @pytest.mark.asyncio
@@ -332,7 +332,7 @@ class TestAsyncCancellation:
                 _wait_until_stopped(grandchild_pid)
             finally:
                 if children and children[0].returncode is None:
-                    _stop_process_tree(children[0])
+                    _kill_process_group(children[0])
                     await children[0].wait()
                 text = pidfile.read_text(encoding="utf-8").strip() if pidfile.exists() else ""
                 if text and _pid_is_running(int(text)):
@@ -350,19 +350,6 @@ def _stop_pid(pid: int) -> None:
         return
     with suppress(ProcessLookupError):
         os.kill(pid, signal.SIGKILL)
-
-
-def _stop_process_tree(process: asyncio.subprocess.Process) -> None:
-    """Stop a leaked leader and anything it started, matching the production kill."""
-    if sys.platform == "win32":
-        subprocess.run(  # noqa: S603
-            ["taskkill", "/F", "/T", "/PID", str(process.pid)],  # noqa: S607
-            check=False,
-            capture_output=True,
-        )
-        return
-    with suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGKILL)
 
 
 def _pid_is_running(pid: int) -> bool:
