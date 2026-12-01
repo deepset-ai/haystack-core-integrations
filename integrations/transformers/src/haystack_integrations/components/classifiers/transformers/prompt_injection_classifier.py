@@ -112,7 +112,8 @@ class PromptInjectionClassifier:
             The roles of the messages to check. Defaults to `[ChatRole.USER]`.
             Include `ChatRole.TOOL` to check tool results for indirect prompt injections.
         :param last_message_only:
-            If `True`, only the last message with one of the `roles` is checked.
+            If `True`, only the last message with one of the `roles` is checked. If that message is a tool result,
+            all the tool results right before it are checked too, so every result of parallel tool calls is checked.
             If `False`, all messages with one of the `roles` are checked.
         :param on_error:
             What to do when classification fails. `"raise"` raises the exception.
@@ -296,8 +297,15 @@ class PromptInjectionClassifier:
         self.warm_up()
 
         checked_indices = [i for i, message in enumerate(messages) if message.role in self.roles]
-        if self.last_message_only:
-            checked_indices = checked_indices[-1:]
+        if self.last_message_only and checked_indices:
+            last = checked_indices[-1]
+            first = last
+            # Parallel tool calls: an Agent adds one tool message per call, so check every tool result of the last
+            # step, not only the last one, otherwise an injection in an earlier result would go unchecked
+            if messages[last].role == ChatRole.TOOL:
+                while first > 0 and messages[first - 1].role == ChatRole.TOOL:
+                    first -= 1
+            checked_indices = [i for i in checked_indices if first <= i <= last]
 
         try:
             scores = {i: self._score(_message_texts(messages[i])) for i in checked_indices}

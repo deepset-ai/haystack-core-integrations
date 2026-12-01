@@ -282,6 +282,19 @@ class TestRun:
         assert list(result) == ["injection"]
         assert "prompt_injection_score" not in result["injection"][0].meta
 
+    def test_checks_all_parallel_tool_results(self, hf_pipeline):
+        # An Agent adds one tool message per call, so the injection can sit before the last message
+        search = ToolCall(tool_name="search", arguments={})
+        weather = ToolCall(tool_name="weather", arguments={})
+        messages = [
+            ChatMessage.from_user("Search the web and check the weather"),
+            ChatMessage.from_assistant(tool_calls=[search, weather]),
+            ChatMessage.from_tool(tool_result="an injection in a web page", origin=search),
+            ChatMessage.from_tool(tool_result="sunny", origin=weather),
+        ]
+        result = PromptInjectionClassifier(roles=[ChatRole.USER, ChatRole.TOOL]).run(messages)
+        assert list(result) == ["injection"]
+
     def test_message_without_text(self, hf_pipeline):
         messages = [ChatMessage.from_user("   ")]
         result = PromptInjectionClassifier().run(messages)
