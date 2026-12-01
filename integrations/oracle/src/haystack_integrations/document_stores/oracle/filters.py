@@ -64,6 +64,8 @@ class FilterTranslator:
                 return "(" + " OR ".join(parts) + ")"
             # NOT negates the AND of all its conditions, not only the first one
             parts = [self.translate(c, params, counter) for c in filters["conditions"]]
+            if len(parts) == 1:
+                return "(NOT " + parts[0] + ")"
             return "(NOT (" + " AND ".join(parts) + "))"
 
         # Comparison leaf — validate required keys first
@@ -89,6 +91,11 @@ class FilterTranslator:
                 msg = f"'in' / 'not in' filter values must be a list, got {type(value).__name__!r}"
                 raise FilterError(msg)
             col = FilterTranslator._field_to_sql(field, value[0] if value else value)
+            # Oracle rejects an empty "IN ()" / "NOT IN ()" list as a syntax error.
+            # An empty membership list matches nothing; an empty exclusion list
+            # matches every row, including NULLs.
+            if not value:
+                return "1=0" if op == "in" else "1=1"
             placeholders = []
             for v in value:
                 pname = f"p{counter[0]}"

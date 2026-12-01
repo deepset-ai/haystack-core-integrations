@@ -55,6 +55,19 @@ class TestFAISSDocumentStoreUnit:
         with pytest.raises(DuplicateDocumentError, match="already exists"):
             ds.write_documents([Document(id="dup", content="second")], policy=DuplicatePolicy.FAIL)
 
+    def test_write_documents_fail_policy_raises_on_duplicate_in_same_batch(self):
+        ds = FAISSDocumentStore(embedding_dim=2)
+        docs = [
+            Document(id="a", content="old", embedding=[0.0, 0.0]),
+            Document(id="a", content="new", embedding=[0.1, 0.1]),
+        ]
+        with pytest.raises(DuplicateDocumentError, match="already exists"):
+            ds.write_documents(docs, policy=DuplicatePolicy.FAIL)
+
+        # The check runs before anything is written, so a failed batch leaves the store untouched
+        assert ds.count_documents() == 0
+        assert ds.index.ntotal == 0
+
     def test_write_documents_overwrite_duplicate_in_same_batch_leaves_no_orphan_vector(self):
         ds = FAISSDocumentStore(embedding_dim=2)
         docs = [
@@ -197,3 +210,18 @@ class TestFAISSDocumentStore(
 
     # get_metadata_field_unique_values behavior (search term, pagination, meta-prefix handling, non-string
     # type preservation, filter restriction) is covered by the inherited GetMetadataFieldUniqueValuesTest mixin.
+
+
+@pytest.mark.parametrize("index_string", ["Flat", "HNSW32"])
+def test_search_scores_higher_for_closer_documents(index_string):
+    store = FAISSDocumentStore(embedding_dim=4, index_string=index_string)
+    store.write_documents(
+        [
+            Document(id="near", content="near", embedding=[1.0, 0.0, 0.0, 0.0]),
+            Document(id="far", content="far", embedding=[0.0, 0.0, 0.0, 5.0]),
+        ]
+    )
+    results = store.search([1.0, 0.0, 0.0, 0.0], top_k=2)
+    assert [doc.id for doc in results] == ["near", "far"]
+    assert results[0].score > results[1].score
+    assert all(0.0 < doc.score <= 1.0 for doc in results)
