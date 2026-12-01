@@ -28,11 +28,9 @@ class _WordTokenizer:
     def __call__(self, text: str, add_special_tokens: bool = True) -> dict:
         return {"input_ids": text.split()}
 
+    @staticmethod
     def batch_decode(self, sequences: list[list[str]]) -> list[str]:
         return [" ".join(token_ids) for token_ids in sequences]
-
-    def num_special_tokens_to_add(self) -> int:
-        return 2
 
 
 def _make_hf_pipeline(scores: dict[str, float], model_max_length: int = 512) -> MagicMock:
@@ -160,11 +158,15 @@ class TestWarmUp:
     def test_max_length_from_tokenizer(self, hf_pipeline):
         classifier = PromptInjectionClassifier()
         classifier.warm_up()
-        assert classifier.max_length == 512
+        assert classifier._effective_max_length == 512
+        # The resolved value is not saved, so changing the model in a saved pipeline doesn't keep a stale limit
+        assert classifier.max_length is None
+        assert classifier.to_dict()["init_parameters"]["max_length"] is None
 
     def test_explicit_max_length_is_kept(self, hf_pipeline):
         classifier = PromptInjectionClassifier(max_length=128)
         classifier.warm_up()
+        assert classifier._effective_max_length == 128
         assert classifier.max_length == 128
 
     def test_falls_back_to_model_config_for_sentinel_max_length(self, mock_auto_config):
@@ -173,7 +175,7 @@ class TestWarmUp:
         with patch(f"{PARENT_MODULE}.pipeline", return_value=hf_pipeline):
             classifier = PromptInjectionClassifier()
             classifier.warm_up()
-        assert classifier.max_length == 256
+        assert classifier._effective_max_length == 256
 
 
 class TestRun:

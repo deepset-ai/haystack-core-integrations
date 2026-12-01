@@ -165,6 +165,8 @@ class PromptInjectionClassifier(TransformersTextRouter):
         self.last_message_only = last_message_only
         self.on_error = on_error
         self.max_length = max_length
+        # Resolved in warm_up() when `max_length` is None; kept apart so to_dict() saves only the user's value
+        self._effective_max_length = max_length
 
         # Override output types to return ChatMessage lists instead of strings
         # This must be done after parent __init__ to override the parent's output types
@@ -172,15 +174,14 @@ class PromptInjectionClassifier(TransformersTextRouter):
 
     def warm_up(self) -> None:
         """
-        Loads the model and determines `max_length` from the tokenizer if it was not provided.
+        Loads the model and, if `max_length` was not provided, determines it from the tokenizer.
         """
         super(PromptInjectionClassifier, self).warm_up()  # noqa: UP008
-        assert self.pipeline is not None  # noqa: S101
-        if self.max_length is None:
+        if self._effective_max_length is None:
             max_length = self.pipeline.tokenizer.model_max_length if self.pipeline.tokenizer else None
             if max_length is None or max_length > _MAX_SANE_MODEL_LENGTH:
                 max_length = self.pipeline.model.config.max_position_embeddings
-            self.max_length = max_length
+            self._effective_max_length = max_length
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -271,7 +272,7 @@ class PromptInjectionClassifier(TransformersTextRouter):
         if not windows:
             return 0.0
 
-        predictions = self.pipeline(windows, top_k=None, truncation=True, max_length=self.max_length)
+        predictions = self.pipeline(windows, top_k=None, truncation=True, max_length=self._effective_max_length)
         injection_labels = set(self.injection_labels)
         # A model trained with sigmoid outputs can sum above 1, so the score is capped
         return max(
@@ -280,13 +281,13 @@ class PromptInjectionClassifier(TransformersTextRouter):
         )
 
     def _split_into_windows(self, text: str) -> list[str]:
-        assert self.pipeline is not None and self.max_length is not None  # noqa: S101
+        assert self.pipeline is not None and self._effective_max_length is not None  # noqa: S101
         tokenizer = self.pipeline.tokenizer
         if tokenizer is None:
             return [text]
 
         token_ids = tokenizer(text, add_special_tokens=False)["input_ids"]
-        window_size = self.max_length - tokenizer.num_special_tokens_to_add()
+        window_size = self._effective_max_length - tokenizer.num_special_tokens_to_add()
         if len(token_ids) <= window_size:
             return [text]
 
