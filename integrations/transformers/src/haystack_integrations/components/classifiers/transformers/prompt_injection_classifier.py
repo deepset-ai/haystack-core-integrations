@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 _WINDOW_OVERLAP = 64
 # Some tokenizers report a huge sentinel instead of a real limit; above this we fall back to the model config.
 _MAX_SANE_MODEL_LENGTH = 100_000
+# RoBERTa-like models count 2 extra positions (the padding offset) in `max_position_embeddings`: 514 means 512 tokens.
+# Subtracting it for every model is safe, other models just get slightly smaller windows.
+_POSITION_OFFSET = 2
 
 
 @component
@@ -184,8 +187,8 @@ class PromptInjectionClassifier:
         If `max_length` was not provided, it is determined from the tokenizer.
 
         :raises ValueError:
-            If `labels` was provided and does not match the model's labels, or if any of the `injection_labels` is
-            not one of the model's labels.
+            If `labels` was provided and does not match the model's labels, if any of the `injection_labels` is
+            not one of the model's labels, or if `max_length` was not provided and can't be determined from the model.
         """
         if self.pipeline is not None:
             return
@@ -204,7 +207,11 @@ class PromptInjectionClassifier:
         if self._effective_max_length is None:
             max_length = hf_pipeline.tokenizer.model_max_length if hf_pipeline.tokenizer else None
             if max_length is None or max_length > _MAX_SANE_MODEL_LENGTH:
-                max_length = hf_pipeline.model.config.max_position_embeddings
+                max_positions = getattr(hf_pipeline.model.config, "max_position_embeddings", None)
+                if max_positions is None:
+                    msg = "Could not determine the maximum input length of the model. Set `max_length` explicitly."
+                    raise ValueError(msg)
+                max_length = max_positions - _POSITION_OFFSET
             self._effective_max_length = max_length
 
         # Set only once every check passed, so a failed warm_up() can be retried

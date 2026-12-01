@@ -27,8 +27,12 @@ class _WordTokenizer:
     def __call__(self, text: str, add_special_tokens: bool = True) -> dict:
         return {"input_ids": text.split()}
 
+    def num_special_tokens_to_add(self) -> int:
+        # Called by _split_into_windows(); 2 like DeBERTa's [CLS] and [SEP]
+        return 2
+
     @staticmethod
-    def batch_decode(self, sequences: list[list[str]]) -> list[str]:
+    def batch_decode(sequences: list[list[str]]) -> list[str]:
         return [" ".join(token_ids) for token_ids in sequences]
 
 
@@ -176,11 +180,21 @@ class TestWarmUp:
 
     def test_falls_back_to_model_config_for_sentinel_max_length(self):
         hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=int(1e30))
-        hf_pipeline.model.config.max_position_embeddings = 256
+        # RoBERTa-like config: 514 positions, of which 512 are usable
+        hf_pipeline.model.config.max_position_embeddings = 514
         with patch(f"{MODULE}.pipeline", return_value=hf_pipeline):
             classifier = PromptInjectionClassifier()
             classifier.warm_up()
-        assert classifier._effective_max_length == 256
+        assert classifier._effective_max_length == 512
+
+    def test_max_length_not_determinable(self):
+        hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=int(1e30))
+        del hf_pipeline.model.config.max_position_embeddings
+        with patch(f"{MODULE}.pipeline", return_value=hf_pipeline):
+            classifier = PromptInjectionClassifier()
+            with pytest.raises(ValueError, match="Set `max_length`"):
+                classifier.warm_up()
+        assert classifier.pipeline is None
 
     def test_labels_not_matching_model(self, hf_pipeline):
         classifier = PromptInjectionClassifier(labels=["BENIGN", "INJECTION"])
