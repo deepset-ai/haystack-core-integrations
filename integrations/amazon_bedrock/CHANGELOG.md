@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/amazon_bedrock-v9.1.3] - 2026-12-01
+
+### 🐛 Bug Fixes
+
+- Anthropic/Bedrock - map model_context_window_exceeded to length finish reason (#4370)
+
+
 ## [integrations/amazon_bedrock-v9.1.2] - 2026-11-17
 
 ### 🐛 Bug Fixes
