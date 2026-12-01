@@ -1,5 +1,27 @@
 # Changelog
 
+## [integrations/faiss-v3.1.1] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Raise on repeated IDs within a batch under DuplicatePolicy.FAIL (#4332)
+- *(faiss)* [**breaking**] Score closer documents higher for all index types (#4342)
+
+
+## [integrations/faiss-v3.1.0] - 2026-11-27
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Keep searching when filters drop the first candidates (#4323)
+
+
+## [integrations/faiss-v3.0.1] - 2026-11-09
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Don't leave orphaned vectors when a batch repeats a document ID (#4180)
+
+
 ## [integrations/faiss-v3.0.0] - 2026-10-16
 
 ### 🧪 Testing

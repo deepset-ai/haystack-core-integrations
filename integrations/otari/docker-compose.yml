@@ -26,6 +26,10 @@ services:
             api_key: $${ANTHROPIC_API_KEY}
         # The bundled prices don't cover rerank models; Cohere charges $2 per 1,000 search units
         pricing:
+          # Not among the prices bundled with this Otari version; OpenAI's standard price
+          openai:gpt-6.1-terra:
+            input_price_per_million: 1.00
+            output_price_per_million: 5.00
           cohere:rerank-v3.5:
             input_price_per_million: 2000
             output_price_per_million: 0

@@ -65,7 +65,7 @@ def mock_chat_completion():
     with patch("openai.resources.chat.completions.Completions.create") as mock_chat_completion_create:
         completion = ChatCompletion(
             id="foo",
-            model="gpt-5-mini",
+            model="gpt-6.1-terra",
             object="chat.completion",
             choices=[
                 Choice(
@@ -88,7 +88,7 @@ class TestCometAPIChatGenerator:
         monkeypatch.setenv("COMET_API_KEY", "test-api-key")
         component = CometAPIChatGenerator()
         assert component.api_key.resolve_value() == "test-api-key"
-        assert component.model == "gpt-5-mini"
+        assert component.model == "gpt-6.1-terra"
         assert component.api_base_url == "https://api.cometapi.com/v1"
         assert component.streaming_callback is None
         assert not component.generation_kwargs
@@ -109,12 +109,12 @@ class TestCometAPIChatGenerator:
     def test_init_with_parameters(self):
         component = CometAPIChatGenerator(
             api_key=Secret.from_token("test-api-key"),
-            model="gpt-5-mini",
+            model="gpt-6.1-terra",
             streaming_callback=print_streaming_chunk,
             generation_kwargs={"max_tokens": 10, "some_test_param": "test-params"},
         )
         assert component.api_key.resolve_value() == "test-api-key"
-        assert component.model == "gpt-5-mini"
+        assert component.model == "gpt-6.1-terra"
         assert component.streaming_callback is print_streaming_chunk
         assert component.generation_kwargs == {"max_tokens": 10, "some_test_param": "test-params"}
 
@@ -130,7 +130,7 @@ class TestCometAPIChatGenerator:
 
         expected_params = {
             "api_key": {"env_vars": ["COMET_API_KEY"], "strict": True, "type": "env_var"},
-            "model": "gpt-5-mini",
+            "model": "gpt-6.1-terra",
             "streaming_callback": None,
             "generation_kwargs": {},
             "timeout": None,
@@ -146,7 +146,7 @@ class TestCometAPIChatGenerator:
         monkeypatch.setenv("ENV_VAR", "test-api-key")
         component = CometAPIChatGenerator(
             api_key=Secret.from_env_var("ENV_VAR"),
-            model="gpt-5-mini",
+            model="gpt-6.1-terra",
             streaming_callback=print_streaming_chunk,
             generation_kwargs={"max_tokens": 10, "some_test_param": "test-params"},
             timeout=10,
@@ -163,7 +163,7 @@ class TestCometAPIChatGenerator:
 
         expected_params = {
             "api_key": {"env_vars": ["ENV_VAR"], "strict": True, "type": "env_var"},
-            "model": "gpt-5-mini",
+            "model": "gpt-6.1-terra",
             "streaming_callback": "haystack.components.generators.utils.print_streaming_chunk",
             "generation_kwargs": {"max_tokens": 10, "some_test_param": "test-params"},
             "timeout": 10,
@@ -181,7 +181,7 @@ class TestCometAPIChatGenerator:
             "type": ("haystack_integrations.components.generators.cometapi.chat.chat_generator.CometAPIChatGenerator"),
             "init_parameters": {
                 "api_key": {"env_vars": ["COMET_API_KEY"], "strict": True, "type": "env_var"},
-                "model": "gpt-5-mini",
+                "model": "gpt-6.1-terra",
                 "streaming_callback": "haystack.components.generators.utils.print_streaming_chunk",
                 "generation_kwargs": {"max_tokens": 10, "some_test_param": "test-params"},
                 "timeout": 10,
@@ -191,7 +191,7 @@ class TestCometAPIChatGenerator:
             },
         }
         component = CometAPIChatGenerator.from_dict(data)
-        assert component.model == "gpt-5-mini"
+        assert component.model == "gpt-6.1-terra"
         assert component.streaming_callback is print_streaming_chunk
         assert component.api_base_url == "https://api.cometapi.com/v1"
         assert component.generation_kwargs == {"max_tokens": 10, "some_test_param": "test-params"}
@@ -230,6 +230,33 @@ class TestCometAPIChatGenerator:
         assert len(response["replies"]) == 1
         assert [isinstance(reply, ChatMessage) for reply in response["replies"]]
 
+    @pytest.mark.parametrize(
+        ("model", "use_tools", "generation_kwargs", "expected_reasoning_effort"),
+        [
+            ("gpt-6.1-terra", True, {}, "none"),
+            ("gpt-6.1-terra", True, {"reasoning_effort": "low"}, "low"),
+            ("gpt-6.1-terra", False, {}, None),
+            ("gpt-4.1", True, {}, None),
+        ],
+    )
+    def test_run_reasoning_effort_default_with_tools(
+        self,
+        chat_messages,
+        tools,
+        mock_chat_completion,
+        monkeypatch,
+        model,
+        use_tools,
+        generation_kwargs,
+        expected_reasoning_effort,
+    ):
+        monkeypatch.setenv("COMET_API_KEY", "fake-api-key")
+        component = CometAPIChatGenerator(model=model)
+        component.run(chat_messages, tools=tools if use_tools else None, generation_kwargs=generation_kwargs)
+
+        _, kwargs = mock_chat_completion.call_args
+        assert kwargs.get("reasoning_effort") == expected_reasoning_effort
+
     @pytest.mark.skipif(
         not os.environ.get("COMET_API_KEY", None),
         reason="Export an env var called COMET_API_KEY containing the cometapi API key to run this test.",
@@ -242,7 +269,7 @@ class TestCometAPIChatGenerator:
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
-        assert "gpt-5-mini" in message.meta["model"]
+        assert "gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
     @pytest.mark.skipif(
@@ -268,7 +295,7 @@ class TestCometAPIChatGenerator:
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
 
-        assert "gpt-5-mini" in message.meta["model"]
+        assert "gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
         assert callback.counter > 1
@@ -285,7 +312,7 @@ class TestCometAPIChatGenerator:
         results = component.run(chat_messages)
         assert len(results["replies"]) == 1
         message = results["replies"][0]
-        assert message.text is None
+        assert not message.text
 
         assert message.tool_calls
         tool_call = message.tool_call
@@ -434,7 +461,7 @@ class TestCometAPIChatGenerator:
                         "haystack_integrations.components.generators.cometapi.chat.chat_generator.CometAPIChatGenerator"
                     ),
                     "init_parameters": {
-                        "model": "gpt-5-mini",
+                        "model": "gpt-6.1-terra",
                         "streaming_callback": "haystack.components.generators.utils.print_streaming_chunk",
                         "generation_kwargs": {"temperature": 0.7},
                         "api_key": {"type": "env_var", "env_vars": ["COMET_API_KEY"], "strict": True},
@@ -479,7 +506,7 @@ class TestChatCompletionChunkConversion:
                     ChoiceChunk(delta=ChoiceDelta(content="", role="assistant"), index=0, native_finish_reason=None)
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -504,7 +531,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -528,7 +555,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -552,7 +579,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -576,7 +603,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -600,7 +627,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -625,7 +652,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 service_tier=None,
                 system_fingerprint="fp_34a54ae93c",
@@ -652,7 +679,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -676,7 +703,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -700,7 +727,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -724,7 +751,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -740,7 +767,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -755,7 +782,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="gpt-5-mini",
+                model="gpt-6.1-terra",
                 object="chat.completion.chunk",
                 usage=CompletionUsage(
                     completion_tokens=42,
@@ -785,7 +812,7 @@ class TestChatCompletionChunkConversion:
         assert result.tool_calls[1].arguments == {"city": "Berlin"}
 
         # Verify meta information
-        assert result.meta["model"] == "gpt-5-mini"
+        assert result.meta["model"] == "gpt-6.1-terra"
         assert result.meta["finish_reason"] == "tool_calls"
         assert result.meta["index"] == 0
         assert result.meta["completion_start_time"] is not None
