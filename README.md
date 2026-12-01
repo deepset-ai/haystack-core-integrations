@@ -13,7 +13,7 @@
 | src/haystack\_integrations/components/embedders/amazon\_bedrock/document\_image\_embedder.py   |      142 |        4 |       40 |        2 |     97% |296-297, 304-308 |
 | src/haystack\_integrations/components/embedders/amazon\_bedrock/text\_embedder.py              |       77 |        3 |       24 |        3 |     94% |162, 164-\>175, 195-196 |
 | src/haystack\_integrations/components/generators/amazon\_bedrock/chat/chat\_generator.py       |      214 |        7 |       64 |        2 |     97% |655-656, 740-741, 752-754 |
-| src/haystack\_integrations/components/generators/amazon\_bedrock/chat/utils.py                 |      349 |        6 |      210 |       17 |     96% |101, 140, 285-286, 315-\>313, 415-\>408, 461-462, 512-\>514, 563-\>627, 565-\>627, 597-\>583, 600-\>583, 603-\>601, 609-\>616, 654-\>737, 698-\>737, 728-\>730, 734-\>737 |
+| src/haystack\_integrations/components/generators/amazon\_bedrock/chat/utils.py                 |      349 |        6 |      210 |       17 |     96% |102, 141, 286-287, 316-\>314, 416-\>409, 462-463, 513-\>515, 564-\>628, 566-\>628, 598-\>584, 601-\>584, 604-\>602, 610-\>617, 655-\>738, 699-\>738, 729-\>731, 735-\>738 |
 | src/haystack\_integrations/components/rankers/amazon\_bedrock/ranker.py                        |       91 |        0 |       18 |        0 |    100% |           |
 | src/haystack\_integrations/components/retrievers/amazon\_bedrock/knowledge\_base\_retriever.py |       91 |        7 |       28 |        5 |     90% |28, 30, 32, 34, 36, 205-206 |
 | src/haystack\_integrations/token\_counters/amazon\_bedrock/token\_counter.py                   |       65 |        2 |       14 |        1 |     96% |   151-152 |
