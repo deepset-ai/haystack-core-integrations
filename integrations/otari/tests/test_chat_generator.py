@@ -19,7 +19,7 @@ from haystack_integrations.components.generators.otari import OtariChatGenerator
 
 from .conftest import OTARI_API_BASE_URL, requires_api_key
 
-DEFAULT_MODEL = "openai:gpt-5-mini"
+DEFAULT_MODEL = "openai:gpt-6.1-terra"
 DEFAULT_API_BASE_URL = "https://api.otari.ai/api/v1"
 COMPONENT_TYPE = "haystack_integrations.components.generators.otari.chat.chat_generator.OtariChatGenerator"
 
@@ -35,7 +35,7 @@ def mock_chat_completion():
     with patch("openai.resources.chat.completions.Completions.create") as mock_chat_completion_create:
         mock_chat_completion_create.return_value = ChatCompletion(
             id="foo",
-            model="gpt-5-mini-2025-08-07",
+            model="gpt-6.1-terra",
             object="chat.completion",
             choices=[
                 Choice(
@@ -208,6 +208,34 @@ class TestOtariChatGenerator:
         _, kwargs = mock_chat_completion.call_args
         assert kwargs["extra_headers"] == {"Idempotency-Key": "request-1"}
 
+    @pytest.mark.parametrize(
+        ("model", "use_tools", "generation_kwargs", "expected_reasoning_effort"),
+        [
+            ("openai:gpt-6.1-terra", True, {}, "none"),
+            ("openai/gpt-6.1-terra", True, {}, "none"),
+            ("openai:gpt-6.1-terra", True, {"reasoning_effort": "low"}, "low"),
+            ("openai:gpt-6.1-terra", False, {}, None),
+            ("openai:gpt-4.1", True, {}, None),
+        ],
+    )
+    def test_run_reasoning_effort_default_with_tools(
+        self,
+        chat_messages,
+        tools,
+        mock_chat_completion,
+        monkeypatch,
+        model,
+        use_tools,
+        generation_kwargs,
+        expected_reasoning_effort,
+    ):
+        monkeypatch.setenv("OTARI_API_KEY", "fake-api-key")
+        component = OtariChatGenerator(model=model)
+        component.run(chat_messages, tools=tools if use_tools else None, generation_kwargs=generation_kwargs)
+
+        _, kwargs = mock_chat_completion.call_args
+        assert kwargs.get("reasoning_effort") == expected_reasoning_effort
+
     def test_serde_in_pipeline(self, monkeypatch, tools):
         monkeypatch.setenv("ENV_VAR", "test-key")
         generator = OtariChatGenerator(
@@ -240,7 +268,7 @@ class TestOtariChatGenerator:
         assert len(results["replies"]) == 1
         message = results["replies"][0]
         assert "Paris" in message.text
-        assert "gpt-5-mini" in message.meta["model"]
+        assert "gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
         # the local test gateway prices the model with Otari's bundled prices, otari.ai with the organization's
         assert float(message.meta["usage"]["cost_usd"]) > 0

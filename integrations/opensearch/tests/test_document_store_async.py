@@ -29,6 +29,20 @@ from tests.test_document_store_common import OpenSearchDocumentStoreTestMixin
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("scale_score, expected_score", [(False, 8.0), (True, pytest.approx(0.7310585786300049))])
+async def test_bm25_retrieval_async_scale_score(scale_score, expected_score):
+    store = OpenSearchDocumentStore(hosts="testhost")
+    store._async_client = AsyncMock()
+    store._async_client.search.return_value = {
+        "hits": {"hits": [{"_source": {"id": "1", "content": "doc"}, "_score": 8.0}]}
+    }
+
+    results = await store._bm25_retrieval_async("doc", scale_score=scale_score)
+
+    assert results[0].score == expected_score
+
+
+@pytest.mark.asyncio
 async def test_close_async():
     store = OpenSearchDocumentStore(hosts="testhost", http_auth=("a", "b"))
     mock_client = AsyncMock()
@@ -396,6 +410,20 @@ class TestDocumentStoreAsync(
         assert len(results) == 2
         assert results[0].content == "Most similar document"
         assert results[1].content == "2nd best document"
+
+    @pytest.mark.asyncio
+    async def test_multivector_retrieval(self, opensearch_store):
+        store = opensearch_store(multivector_embedding_dim=2, return_embedding=True)
+        documents = [
+            Document(id="a", multivector_embedding=[[1.0, 0.0], [0.0, 1.0]]),
+            Document(id="b", multivector_embedding=[[0.5, 0.0]]),
+            Document(id="missing"),
+        ]
+        await store.write_documents_async(documents)
+        result = await store._multivector_retrieval_async([[1.0, 0.0], [0.0, 1.0]])
+        assert [doc.id for doc in result] == ["a", "b"]
+        assert [doc.score for doc in result] == pytest.approx([4.0, 2.5])
+        assert result[0].multivector_embedding == documents[0].multivector_embedding
 
     @pytest.mark.asyncio
     async def test_embedding_retrieval_with_filters(
