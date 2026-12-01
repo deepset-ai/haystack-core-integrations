@@ -4,12 +4,12 @@
 
 | Name                                                                                        |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |-------------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/generators/anthropic/chat/chat\_generator.py          |      227 |       10 |       96 |       12 |     93% |268, 334, 385-386, 452-\>451, 469, 479-\>483, 485-\>487, 488, 530-\>529, 553-555, 565-\>569, 571-\>573, 574 |
+| src/haystack\_integrations/components/generators/anthropic/chat/chat\_generator.py          |      227 |       10 |       96 |       11 |     93% |268, 334, 385-386, 469, 479-\>483, 485-\>487, 488, 530-\>529, 553-555, 565-\>569, 571-\>573, 574 |
 | src/haystack\_integrations/components/generators/anthropic/chat/foundry\_chat\_generator.py |       69 |        3 |       20 |        4 |     92% |205, 210, 271-\>273, 274 |
-| src/haystack\_integrations/components/generators/anthropic/chat/utils.py                    |      308 |       34 |      188 |       22 |     85% |91-\>81, 98, 100, 103-\>81, 206-\>217, 215-216, 287-291, 304-319, 323-324, 328, 336, 356-\>355, 397-\>402, 402-\>405, 464-465, 471-472, 541, 606-614, 619-\>621, 622, 624, 641-642 |
+| src/haystack\_integrations/components/generators/anthropic/chat/utils.py                    |      308 |       34 |      188 |       22 |     85% |92-\>82, 99, 101, 104-\>82, 207-\>218, 216-217, 288-292, 305-320, 324-325, 329, 337, 357-\>356, 398-\>403, 403-\>406, 465-466, 472-473, 542, 607-615, 620-\>622, 623, 625, 642-643 |
 | src/haystack\_integrations/components/generators/anthropic/chat/vertex\_chat\_generator.py  |       53 |        0 |       10 |        1 |     98% | 225-\>228 |
 | src/haystack\_integrations/token\_counters/anthropic/token\_counter.py                      |       49 |        4 |       16 |        3 |     89% |69, 71, 93-94 |
-| **TOTAL**                                                                                   |  **706** |   **51** |  **330** |   **42** | **89%** |           |
+| **TOTAL**                                                                                   |  **706** |   **51** |  **330** |   **41** | **89%** |           |
 
 
 ## Setup coverage badge
