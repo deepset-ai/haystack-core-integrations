@@ -6,16 +6,15 @@ import itertools
 from unittest.mock import MagicMock, patch
 
 import pytest
+import torch
 from haystack import Pipeline
 from haystack.dataclasses import ChatMessage, ChatRole, TextContent, ToolCall
 from haystack.utils import ComponentDevice, Secret
 
 from haystack_integrations.components.classifiers.transformers import PromptInjectionClassifier
 
-COMPONENT_TYPE = (
-    "haystack_integrations.components.classifiers.transformers.prompt_injection_classifier.PromptInjectionClassifier"
-)
-PARENT_MODULE = "haystack_integrations.components.routers.transformers.text_router"
+MODULE = "haystack_integrations.components.classifiers.transformers.prompt_injection_classifier"
+COMPONENT_TYPE = f"{MODULE}.PromptInjectionClassifier"
 DEFAULT_MODEL = "ProtectAI/deberta-v3-base-prompt-injection-v2"
 
 
@@ -52,23 +51,16 @@ def _make_hf_pipeline(scores: dict[str, float], model_max_length: int = 512) -> 
 
 
 @pytest.fixture
-def mock_auto_config():
-    with patch(f"{PARENT_MODULE}.AutoConfig.from_pretrained") as mock:
-        mock.return_value = MagicMock(label2id={"SAFE": 0, "INJECTION": 1})
-        yield mock
-
-
-@pytest.fixture
-def hf_pipeline(mock_auto_config):
+def hf_pipeline():
     hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9})
-    with patch(f"{PARENT_MODULE}.pipeline", return_value=hf_pipeline):
+    with patch(f"{MODULE}.pipeline", return_value=hf_pipeline):
         yield hf_pipeline
 
 
 class TestInit:
-    def test_defaults(self, mock_auto_config):
+    def test_defaults(self):
         classifier = PromptInjectionClassifier()
-        assert classifier.labels == ["SAFE", "INJECTION"]
+        assert classifier.labels is None
         assert classifier.injection_labels == ["INJECTION"]
         assert classifier.threshold == 0.5
         assert classifier.roles == [ChatRole.USER]
@@ -79,7 +71,12 @@ class TestInit:
         assert classifier.pipeline is None
         assert set(classifier.__haystack_output__._sockets_dict) == {"benign", "injection"}
 
-    def test_roles_from_strings(self, mock_auto_config):
+    def test_init_does_not_load_model(self):
+        with patch(f"{MODULE}.pipeline") as mock_pipeline:
+            PromptInjectionClassifier()
+        mock_pipeline.assert_not_called()
+
+    def test_roles_from_strings(self):
         classifier = PromptInjectionClassifier(roles=["user", "tool"])
         assert classifier.roles == [ChatRole.USER, ChatRole.TOOL]
 
@@ -92,27 +89,27 @@ class TestInit:
         with pytest.raises(ValueError, match="on_error"):
             PromptInjectionClassifier(on_error="benign")
 
-    def test_empty_injection_labels(self, mock_auto_config):
+    def test_empty_injection_labels(self):
         with pytest.raises(ValueError, match="injection_labels"):
             PromptInjectionClassifier(injection_labels=[])
 
-    def test_unknown_injection_labels(self, mock_auto_config):
+    def test_unknown_injection_labels_with_labels(self):
         with pytest.raises(ValueError, match="LABEL_1"):
-            PromptInjectionClassifier(injection_labels=["LABEL_1"])
+            PromptInjectionClassifier(labels=["SAFE", "INJECTION"], injection_labels=["LABEL_1"])
 
-    def test_empty_roles(self, mock_auto_config):
+    def test_empty_roles(self):
         with pytest.raises(ValueError, match="roles"):
             PromptInjectionClassifier(roles=[])
 
 
 class TestSerialization:
-    def test_to_dict(self, mock_auto_config):
+    def test_to_dict(self):
         classifier = PromptInjectionClassifier(device=ComponentDevice.from_str("cpu"))
         assert classifier.to_dict() == {
             "type": COMPONENT_TYPE,
             "init_parameters": {
                 "model": DEFAULT_MODEL,
-                "labels": ["SAFE", "INJECTION"],
+                "labels": None,
                 "injection_labels": ["INJECTION"],
                 "threshold": 0.5,
                 "roles": ["user"],
@@ -128,7 +125,17 @@ class TestSerialization:
             },
         }
 
-    def test_round_trip_does_not_fetch_config(self):
+    def test_to_dict_does_not_change_pipeline_kwargs(self):
+        classifier = PromptInjectionClassifier(
+            huggingface_pipeline_kwargs={"model_kwargs": {"dtype": torch.float16}, "token": "a-token"}
+        )
+        data = classifier.to_dict()
+        assert "token" not in data["init_parameters"]["huggingface_pipeline_kwargs"]
+        assert data["init_parameters"]["huggingface_pipeline_kwargs"]["model_kwargs"]["dtype"] == "torch.float16"
+        assert classifier.huggingface_pipeline_kwargs["token"] == "a-token"
+        assert classifier.huggingface_pipeline_kwargs["model_kwargs"]["dtype"] is torch.float16
+
+    def test_round_trip(self):
         classifier = PromptInjectionClassifier(
             model="meta-llama/Llama-Prompt-Guard-2-86M",
             labels=["LABEL_0", "LABEL_1"],
@@ -139,15 +146,13 @@ class TestSerialization:
             on_error="injection",
             max_length=256,
         )
-        with patch(f"{PARENT_MODULE}.AutoConfig.from_pretrained") as mock_auto_config:
-            restored = PromptInjectionClassifier.from_dict(classifier.to_dict())
-        mock_auto_config.assert_not_called()
+        restored = PromptInjectionClassifier.from_dict(classifier.to_dict())
         assert isinstance(restored, PromptInjectionClassifier)
         assert restored.to_dict() == classifier.to_dict()
         assert restored.roles == [ChatRole.USER, ChatRole.TOOL]
         assert restored.token == Secret.from_env_var(["HF_API_TOKEN", "HF_TOKEN"], strict=False)
 
-    def test_pipeline_round_trip(self, mock_auto_config):
+    def test_pipeline_round_trip(self):
         pipe = Pipeline()
         pipe.add_component("classifier", PromptInjectionClassifier(threshold=0.7))
         restored = Pipeline.loads(pipe.dumps())
@@ -169,13 +174,26 @@ class TestWarmUp:
         assert classifier._effective_max_length == 128
         assert classifier.max_length == 128
 
-    def test_falls_back_to_model_config_for_sentinel_max_length(self, mock_auto_config):
+    def test_falls_back_to_model_config_for_sentinel_max_length(self):
         hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=int(1e30))
         hf_pipeline.model.config.max_position_embeddings = 256
-        with patch(f"{PARENT_MODULE}.pipeline", return_value=hf_pipeline):
+        with patch(f"{MODULE}.pipeline", return_value=hf_pipeline):
             classifier = PromptInjectionClassifier()
             classifier.warm_up()
         assert classifier._effective_max_length == 256
+
+    def test_labels_not_matching_model(self, hf_pipeline):
+        classifier = PromptInjectionClassifier(labels=["BENIGN", "INJECTION"])
+        with pytest.raises(ValueError, match="do not match"):
+            classifier.warm_up()
+        assert classifier.pipeline is None
+
+    def test_unknown_injection_labels(self, hf_pipeline):
+        classifier = PromptInjectionClassifier(injection_labels=["LABEL_1"])
+        with pytest.raises(ValueError, match="LABEL_1"):
+            classifier.warm_up()
+        # Not set, so a later warm_up() tries again instead of running with wrong labels
+        assert classifier.pipeline is None
 
 
 class TestRun:
@@ -213,10 +231,9 @@ class TestRun:
         result = PromptInjectionClassifier(threshold=0.95).run([ChatMessage.from_user("an injection attempt")])
         assert list(result) == ["benign"]
 
-    def test_injection_score_sums_injection_labels(self, mock_auto_config):
-        mock_auto_config.return_value = MagicMock(label2id={"BENIGN": 0, "INJECTION": 1, "JAILBREAK": 2})
+    def test_injection_score_sums_injection_labels(self):
         hf_pipeline = _make_hf_pipeline({"BENIGN": 0.2, "INJECTION": 0.3, "JAILBREAK": 0.5})
-        with patch(f"{PARENT_MODULE}.pipeline", return_value=hf_pipeline):
+        with patch(f"{MODULE}.pipeline", return_value=hf_pipeline):
             classifier = PromptInjectionClassifier(injection_labels=["INJECTION", "JAILBREAK"])
             result = classifier.run([ChatMessage.from_user("an injection attempt")])
         assert result["injection"][0].meta["prompt_injection_score"] == pytest.approx(0.8)
@@ -262,9 +279,9 @@ class TestRun:
         result = PromptInjectionClassifier().run(messages)
         assert result == {"benign": messages}
 
-    def test_long_text_is_scored_in_windows(self, mock_auto_config):
+    def test_long_text_is_scored_in_windows(self):
         hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=130)
-        with patch(f"{PARENT_MODULE}.pipeline", return_value=hf_pipeline):
+        with patch(f"{MODULE}.pipeline", return_value=hf_pipeline):
             # The injection sits far past the model's maximum length, where truncation would drop it
             result = PromptInjectionClassifier().run([ChatMessage.from_user("padding " * 500 + "injection")])
         assert list(result) == ["injection"]
@@ -272,9 +289,9 @@ class TestRun:
         assert len(windows) > 1
         assert all(len(window.split()) <= 128 for window in windows)
 
-    def test_windows_overlap_and_cover_whole_text(self, mock_auto_config):
+    def test_windows_overlap_and_cover_whole_text(self):
         hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=130)
-        with patch(f"{PARENT_MODULE}.pipeline", return_value=hf_pipeline):
+        with patch(f"{MODULE}.pipeline", return_value=hf_pipeline):
             classifier = PromptInjectionClassifier()
             classifier.warm_up()
         words = [str(i) for i in range(300)]

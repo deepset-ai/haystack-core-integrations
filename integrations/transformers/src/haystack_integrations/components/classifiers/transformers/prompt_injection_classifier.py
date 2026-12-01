@@ -2,15 +2,18 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import copy
 from dataclasses import replace
 from typing import Any, Literal
 
-from haystack import component, default_to_dict, logging
+from haystack import component, default_from_dict, default_to_dict, logging
 from haystack.dataclasses import ChatMessage, ChatRole, TextContent
 from haystack.utils import ComponentDevice, Secret
-from haystack.utils.hf import serialize_hf_model_kwargs
+from haystack.utils.hf import deserialize_hf_model_kwargs, serialize_hf_model_kwargs
 
-from haystack_integrations.components.routers.transformers import TransformersTextRouter
+from haystack_integrations.common.transformers.utils import _resolve_hf_pipeline_kwargs, _with_hf_token
+from transformers import Pipeline as HfPipeline
+from transformers import pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -21,13 +24,13 @@ _MAX_SANE_MODEL_LENGTH = 100_000
 
 
 @component
-class PromptInjectionClassifier(TransformersTextRouter):
+class PromptInjectionClassifier:
     """
     Classifies chat messages to detect prompt injection attacks and routes them accordingly.
 
-    This component extends TransformersTextRouter and uses a Hugging Face text classification model
-    to identify potential prompt injection attempts in chat messages. By default, it uses the
-    ProtectAI/deberta-v3-base-prompt-injection-v2 model specifically trained for this task.
+    The component uses a Hugging Face text classification model to identify potential prompt injection attempts in
+    chat messages. By default, it uses the ProtectAI/deberta-v3-base-prompt-injection-v2 model specifically trained
+    for this task.
 
     The component checks the text of the selected messages (by default, the last user message) and gives one
     verdict for the whole list: if the injection score of any checked message reaches `threshold`, the full list
@@ -93,8 +96,9 @@ class PromptInjectionClassifier(TransformersTextRouter):
             The name or path of a Hugging Face model for text classification.
             Default is "ProtectAI/deberta-v3-base-prompt-injection-v2".
         :param labels:
-            The list of classification labels. If not provided, labels are auto-detected from the model config.
-            This parameter is mainly used during deserialization.
+            The labels of the model. If provided, `injection_labels` are checked against them here, and they must
+            match the model's labels when it is loaded. If not provided, `injection_labels` are checked against the
+            model's labels when it is loaded in `warm_up()`.
         :param injection_labels:
             The model labels that indicate an injection. Their scores are summed into the injection score.
             Defaults to `["INJECTION"]`, the attack label of the default model.
@@ -126,7 +130,8 @@ class PromptInjectionClassifier(TransformersTextRouter):
 
         :raises ValueError:
             If `threshold` is not between 0 and 1, if `injection_labels` or `roles` is empty, if `on_error` is not
-            `"raise"` or `"injection"`, or if any of the `injection_labels` is not one of the `labels`.
+            `"raise"` or `"injection"`, or if `labels` is provided and any of the `injection_labels` is not one of
+            them.
         """
         if not 0 <= threshold <= 1:
             msg = f"`threshold` must be between 0 and 1, got {threshold}."
@@ -135,26 +140,13 @@ class PromptInjectionClassifier(TransformersTextRouter):
             msg = f"`on_error` must be 'raise' or 'injection', got {on_error!r}."
             raise ValueError(msg)
 
-        # Must use explicit super() call when both parent and child have @component decorator
-        super(PromptInjectionClassifier, self).__init__(  # noqa: UP008
-            model=model,
-            labels=labels,
-            device=device,
-            token=token,
-            huggingface_pipeline_kwargs=huggingface_pipeline_kwargs,
-        )
-
+        self.labels = labels
         self.injection_labels = injection_labels if injection_labels is not None else ["INJECTION"]
         if not self.injection_labels:
             msg = "`injection_labels` must not be empty."
             raise ValueError(msg)
-        unknown_labels = set(self.injection_labels) - set(self.labels)
-        if unknown_labels:
-            msg = (
-                f"The injection labels {sorted(unknown_labels)} are not labels of the model. "
-                f"Model labels: {self.labels}. Set `injection_labels` to the model's attack labels."
-            )
-            raise ValueError(msg)
+        if labels is not None:
+            self._check_injection_labels(labels)
 
         self.roles = [ChatRole(role) for role in roles] if roles is not None else [ChatRole.USER]
         if not self.roles:
@@ -168,20 +160,64 @@ class PromptInjectionClassifier(TransformersTextRouter):
         # Resolved in warm_up() when `max_length` is None; kept apart so to_dict() saves only the user's value
         self._effective_max_length = max_length
 
-        # Override output types to return ChatMessage lists instead of strings
-        # This must be done after parent __init__ to override the parent's output types
-        component.set_output_types(self, benign=list[ChatMessage], injection=list[ChatMessage])
+        self.token = token
+        self.huggingface_pipeline_kwargs = _resolve_hf_pipeline_kwargs(
+            huggingface_pipeline_kwargs=huggingface_pipeline_kwargs or {},
+            model=model,
+            task="text-classification",
+            device=device,
+        )
+        self.pipeline: HfPipeline | None = None
+
+    def _get_telemetry_data(self) -> dict[str, Any]:
+        """
+        Data that is sent to Posthog for usage analytics.
+        """
+        if isinstance(self.huggingface_pipeline_kwargs["model"], str):
+            return {"model": self.huggingface_pipeline_kwargs["model"]}
+        return {"model": f"[object of type {type(self.huggingface_pipeline_kwargs['model'])}]"}
 
     def warm_up(self) -> None:
         """
-        Loads the model and, if `max_length` was not provided, determines it from the tokenizer.
+        Loads the model and checks the labels against it.
+
+        If `max_length` was not provided, it is determined from the tokenizer.
+
+        :raises ValueError:
+            If `labels` was provided and does not match the model's labels, or if any of the `injection_labels` is
+            not one of the model's labels.
         """
-        super(PromptInjectionClassifier, self).warm_up()  # noqa: UP008
+        if self.pipeline is not None:
+            return
+
+        hf_pipeline = pipeline(**_with_hf_token(self.huggingface_pipeline_kwargs, self.token))
+
+        model_labels = list(hf_pipeline.model.config.label2id or {})
+        if self.labels is not None and set(self.labels) != set(model_labels):
+            msg = (
+                f"The provided labels do not match the labels of the model. "
+                f"Provided labels: {self.labels}. Model labels: {model_labels}."
+            )
+            raise ValueError(msg)
+        self._check_injection_labels(model_labels)
+
         if self._effective_max_length is None:
-            max_length = self.pipeline.tokenizer.model_max_length if self.pipeline.tokenizer else None
+            max_length = hf_pipeline.tokenizer.model_max_length if hf_pipeline.tokenizer else None
             if max_length is None or max_length > _MAX_SANE_MODEL_LENGTH:
-                max_length = self.pipeline.model.config.max_position_embeddings
+                max_length = hf_pipeline.model.config.max_position_embeddings
             self._effective_max_length = max_length
+
+        # Set only once every check passed, so a failed warm_up() can be retried
+        self.pipeline = hf_pipeline
+
+    def _check_injection_labels(self, labels: list[str]) -> None:
+        unknown_labels = set(self.injection_labels) - set(labels)
+        if unknown_labels:
+            msg = (
+                f"The injection labels {sorted(unknown_labels)} are not labels of the model. "
+                f"Model labels: {labels}. Set `injection_labels` to the model's attack labels."
+            )
+            raise ValueError(msg)
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -190,7 +226,12 @@ class PromptInjectionClassifier(TransformersTextRouter):
         :returns:
             Dictionary with serialized data.
         """
-        serialization_dict = default_to_dict(
+        # Serialize a copy: serialize_hf_model_kwargs works in place and the token must stay in the live kwargs
+        huggingface_pipeline_kwargs = copy.deepcopy(self.huggingface_pipeline_kwargs)
+        huggingface_pipeline_kwargs.pop("token", None)
+        serialize_hf_model_kwargs(huggingface_pipeline_kwargs)
+
+        return default_to_dict(
             self,
             model=self.huggingface_pipeline_kwargs["model"],
             labels=self.labels,
@@ -200,18 +241,26 @@ class PromptInjectionClassifier(TransformersTextRouter):
             last_message_only=self.last_message_only,
             on_error=self.on_error,
             token=self.token,
-            huggingface_pipeline_kwargs=self.huggingface_pipeline_kwargs,
+            huggingface_pipeline_kwargs=huggingface_pipeline_kwargs,
             max_length=self.max_length,
         )
 
-        huggingface_pipeline_kwargs = serialization_dict["init_parameters"]["huggingface_pipeline_kwargs"]
-        huggingface_pipeline_kwargs.pop("token", None)
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "PromptInjectionClassifier":
+        """
+        Deserializes the component from a dictionary.
 
-        serialize_hf_model_kwargs(huggingface_pipeline_kwargs)
-        return serialization_dict
+        :param data:
+            Dictionary to deserialize from.
+        :returns:
+            Deserialized component.
+        """
+        if data["init_parameters"].get("huggingface_pipeline_kwargs") is not None:
+            deserialize_hf_model_kwargs(data["init_parameters"]["huggingface_pipeline_kwargs"])
+        return default_from_dict(cls, data)
 
-    # The parent routes a single string; this component routes a list of chat messages instead.
-    def run(self, messages: list[ChatMessage]) -> dict[str, list[ChatMessage]]:  # type: ignore[override]
+    @component.output_types(benign=list[ChatMessage], injection=list[ChatMessage])
+    def run(self, messages: list[ChatMessage]) -> dict[str, list[ChatMessage]]:
         """
         Classifies chat messages for prompt injection attacks and routes the full list accordingly.
 
