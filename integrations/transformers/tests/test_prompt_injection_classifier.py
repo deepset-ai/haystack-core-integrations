@@ -196,6 +196,11 @@ class TestWarmUp:
                 classifier.warm_up()
         assert classifier.pipeline is None
 
+    def test_max_length_too_small(self, hf_pipeline):
+        classifier = PromptInjectionClassifier(max_length=66)
+        with pytest.raises(ValueError, match="too small"):
+            classifier.warm_up()
+
     def test_labels_not_matching_model(self, hf_pipeline):
         classifier = PromptInjectionClassifier(labels=["BENIGN", "INJECTION"])
         with pytest.raises(ValueError, match="do not match"):

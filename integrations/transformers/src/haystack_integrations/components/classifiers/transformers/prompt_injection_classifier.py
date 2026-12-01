@@ -189,7 +189,8 @@ class PromptInjectionClassifier:
 
         :raises ValueError:
             If `labels` was provided and does not match the model's labels, if any of the `injection_labels` is
-            not one of the model's labels, or if `max_length` was not provided and can't be determined from the model.
+            not one of the model's labels, if `max_length` was not provided and can't be determined from the model,
+            or if `max_length` is too small for overlapping windows.
         """
         if self.pipeline is not None:
             return
@@ -214,6 +215,12 @@ class PromptInjectionClassifier:
                     raise ValueError(msg)
                 max_length = max_positions - _POSITION_OFFSET
             self._effective_max_length = max_length
+
+        # A window must be longer than the overlap, otherwise long texts get no windows and are never checked
+        tokenizer = hf_pipeline.tokenizer
+        if tokenizer and self._effective_max_length - tokenizer.num_special_tokens_to_add() <= _WINDOW_OVERLAP:
+            msg = f"`max_length` is too small for windows overlapping by {_WINDOW_OVERLAP} tokens."
+            raise ValueError(msg)
 
         # Set only once every check passed, so a failed warm_up() can be retried
         self.pipeline = hf_pipeline
