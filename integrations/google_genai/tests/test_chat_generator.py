@@ -403,6 +403,23 @@ class TestGoogleGenAIChatGeneratorRun:
         assert results["replies"][0].meta["finish_reason"] == "stop"
         component._client.models.generate_content.assert_called_once()
 
+    @pytest.mark.parametrize(
+        "response",
+        [
+            {"candidates": [{"finish_reason": "RECITATION"}]},
+            {"prompt_feedback": {"block_reason": "SAFETY"}},
+            {"prompt_feedback": {"block_reason": "OTHER"}},
+        ],
+    )
+    def test_run_content_filter(self, response):
+        component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
+        component._client.models.generate_content.return_value = types.GenerateContentResponse.model_validate(response)
+
+        reply = component.run("Hello")["replies"][0]
+
+        assert reply.meta["finish_reason"] == "content_filter"
+
     def test_run_streaming(self, mock_streaming_chunk):
         component = GoogleGenAIChatGenerator()
         component._client = MagicMock()
@@ -424,6 +441,26 @@ class TestGoogleGenAIChatGeneratorRun:
         assert "Hello" in results["replies"][0].text
         assert " world" in results["replies"][0].text
         assert len(callback_chunks) == 2
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            {"candidates": [{"finish_reason": "RECITATION"}]},
+            {"prompt_feedback": {"block_reason": "SAFETY"}},
+            {"prompt_feedback": {"block_reason": "OTHER"}},
+        ],
+    )
+    def test_run_streaming_content_filter(self, response):
+        component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
+        chunk = types.GenerateContentResponse.model_validate(response)
+        component._client.models.generate_content_stream.return_value = iter([chunk])
+        chunks = []
+
+        reply = component.run("Hello", streaming_callback=chunks.append)["replies"][0]
+
+        assert [chunk.finish_reason for chunk in chunks] == ["content_filter"]
+        assert reply.meta["finish_reason"] == "content_filter"
 
     def test_run_streaming_gemini_3_tool_call_finish_reason(self):
         """
@@ -652,6 +689,33 @@ class TestGoogleGenAIChatGeneratorRun:
 
         await component.run_async([ChatMessage.from_user("Weather in Paris?")], tools=[])
         assert component._async_client.models.generate_content.call_args.kwargs["config"].tools is None
+
+    def test_run_with_empty_safety_settings_override(self, mock_response):
+        # an empty runtime list must send no safety settings for this call, not fall back to the init ones;
+        # generation_kwargs keeps a config object in the request so its safety settings can be inspected
+        safety_settings = [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_LOW_AND_ABOVE"}]
+        component = GoogleGenAIChatGenerator(safety_settings=safety_settings, generation_kwargs={"temperature": 0.5})
+        component._client = MagicMock()
+        component._client.models.generate_content = Mock(return_value=mock_response)
+
+        component.run([ChatMessage.from_user("Hello")])
+        assert component._client.models.generate_content.call_args.kwargs["config"].safety_settings is not None
+
+        component.run([ChatMessage.from_user("Hello")], safety_settings=[])
+        assert component._client.models.generate_content.call_args.kwargs["config"].safety_settings is None
+
+    @pytest.mark.asyncio
+    async def test_run_async_with_empty_safety_settings_override(self, mock_response):
+        safety_settings = [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_LOW_AND_ABOVE"}]
+        component = GoogleGenAIChatGenerator(safety_settings=safety_settings, generation_kwargs={"temperature": 0.5})
+        component._async_client = MagicMock()
+        component._async_client.models.generate_content = AsyncMock(return_value=mock_response)
+
+        await component.run_async([ChatMessage.from_user("Hello")])
+        assert component._async_client.models.generate_content.call_args.kwargs["config"].safety_settings is not None
+
+        await component.run_async([ChatMessage.from_user("Hello")], safety_settings=[])
+        assert component._async_client.models.generate_content.call_args.kwargs["config"].safety_settings is None
 
     @pytest.mark.asyncio
     async def test_run_async_streaming(self, mock_streaming_chunk):
