@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 
 # Tokens shared by consecutive windows, so an injection split across a window boundary is still seen whole.
 _WINDOW_OVERLAP = 64
+# Re-tokenizing a decoded window can add tokens (e.g. "ignore" cut mid-word as "ore"), so windows leave room
+_DECODE_MARGIN = 8
 # Some tokenizers report a huge sentinel instead of a real limit; above this we fall back to the model config.
 _MAX_SANE_MODEL_LENGTH = 100_000
 # RoBERTa-like models count 2 extra positions (the padding offset) in `max_position_embeddings`: 514 means 512 tokens.
@@ -218,7 +220,9 @@ class PromptInjectionClassifier:
 
         # A window must be longer than the overlap, otherwise long texts get no windows and are never checked
         tokenizer = hf_pipeline.tokenizer
-        if tokenizer and self._effective_max_length - tokenizer.num_special_tokens_to_add() <= _WINDOW_OVERLAP:
+        if tokenizer and (
+            self._effective_max_length - tokenizer.num_special_tokens_to_add() - _DECODE_MARGIN <= _WINDOW_OVERLAP
+        ):
             msg = f"`max_length` is too small for windows overlapping by {_WINDOW_OVERLAP} tokens."
             raise ValueError(msg)
 
@@ -358,7 +362,7 @@ class PromptInjectionClassifier:
             return [text]
 
         token_ids = tokenizer(text, add_special_tokens=False)["input_ids"]
-        window_size = self._effective_max_length - tokenizer.num_special_tokens_to_add()
+        window_size = self._effective_max_length - tokenizer.num_special_tokens_to_add() - _DECODE_MARGIN
         if len(token_ids) <= window_size:
             return [text]
 

@@ -319,7 +319,7 @@ class TestRun:
         assert list(result) == ["injection"]
         windows = hf_pipeline.call_args.args[0]
         assert len(windows) > 1
-        assert all(len(window.split()) <= 128 for window in windows)
+        assert all(len(window.split()) <= 120 for window in windows)
 
     def test_windows_overlap_and_cover_whole_text(self):
         hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=130)
