@@ -207,8 +207,8 @@ class OllamaDocumentEmbedder:
 
         for idx, res in enumerate(results):
             if isinstance(res, BaseException):
-                err_msg = f"Embedding batch {idx} raised an exception."
-                raise RuntimeError(err_msg)
+                err_msg = f"Embedding batch {idx} raised an exception: {res}"
+                raise RuntimeError(err_msg) from res
             all_embeddings.extend(res["embeddings"])
 
         return all_embeddings
