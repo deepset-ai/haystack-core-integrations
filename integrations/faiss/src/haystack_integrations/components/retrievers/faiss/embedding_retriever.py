@@ -131,10 +131,6 @@ class FAISSEmbeddingRetriever:
         if top_k is None:
             top_k = self.top_k
         if top_k == 0:
-            # ``0`` is a meaningful override: it asks for no documents at all.
-            # It cannot be forwarded to the document store, which requires
-            # ``top_k > 0``, so return early instead of falling back to the
-            # value set at initialization.
             return {"documents": []}
         docs = self.document_store.search(query_embedding=query_embedding, top_k=top_k, filters=filters)
         return {"documents": docs}
