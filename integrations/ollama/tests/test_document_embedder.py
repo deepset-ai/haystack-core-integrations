@@ -212,6 +212,18 @@ class TestRun:
         call_kwargs = mock_client_cls.return_value.embed.call_args.kwargs
         assert call_kwargs["dimensions"] == 256
 
+    @pytest.mark.asyncio
+    async def test_run_async_keeps_the_server_error(self):
+        embedder = OllamaDocumentEmbedder()
+        error = ResponseError("model 'cheese' not found", 404)
+        embedder._async_client = AsyncMock()
+        embedder._async_client.embed.side_effect = error
+
+        with pytest.raises(RuntimeError, match="model 'cheese' not found") as exc_info:
+            await embedder.run_async([Document(content="hello")])
+
+        assert exc_info.value.__cause__ is error
+
     @pytest.mark.parametrize(
         "runtime_kwargs, expected_options",
         [
