@@ -20,9 +20,6 @@ logger = logging.getLogger(__name__)
 
 # Re-tokenizing a decoded window can add tokens (e.g. "ignore" cut mid-word as "ore"), so windows leave room
 _DECODE_MARGIN = 8
-# RoBERTa-like models count 2 extra positions (the padding offset) in `max_position_embeddings`: 514 means 512 tokens.
-# Subtracting it for every model is safe, other models just get slightly smaller windows.
-_POSITION_OFFSET = 2
 
 
 @component
@@ -218,7 +215,7 @@ class TransformersPromptInjectionRouter:
                 limits.append(hf_pipeline.tokenizer.model_max_length)
             max_positions = getattr(hf_pipeline.model.config, "max_position_embeddings", None)
             if max_positions is not None:
-                limits.append(max_positions - _POSITION_OFFSET)
+                limits.append(max_positions)
             if not limits:
                 msg = "Could not determine the maximum input length of the model. Set `max_length` explicitly."
                 raise ValueError(msg)

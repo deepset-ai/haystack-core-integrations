@@ -37,7 +37,7 @@ class _WordTokenizer:
 
 
 def _make_hf_pipeline(
-    scores: dict[str, float], model_max_length: int = 512, max_position_embeddings: int = 514
+    scores: dict[str, float], model_max_length: int = 512, max_position_embeddings: int = 512
 ) -> MagicMock:
     """
     Fake text classification pipeline: texts containing "injection" get `scores`, others get the opposite.
@@ -185,12 +185,11 @@ class TestWarmUp:
         ("model_max_length", "max_position_embeddings", "expected"),
         [
             # Default model (DeBERTa-v3): the tokenizer reports the 1e30 placeholder, so the config decides
-            (int(1e30), 512, 510),
-            # RoBERTa-like: 514 positions, of which 512 are usable
+            (int(1e30), 512, 512),
+            # RoBERTa-like: the config counts 2 extra positions, the tokenizer's 512 is the real limit
             (512, 514, 512),
-            (int(1e30), 514, 512),
-            # BERT-like: the config's 512 minus the offset is the smaller limit
-            (512, 512, 510),
+            # BERT-like: both agree
+            (512, 512, 512),
         ],
     )
     def test_max_length_is_smaller_of_tokenizer_and_config(self, model_max_length, max_position_embeddings, expected):
