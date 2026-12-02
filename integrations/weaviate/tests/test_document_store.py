@@ -431,10 +431,10 @@ def test_handle_failed_objects_raises_document_store_error():
 
 def test_to_document_handles_vector_variants():
     data_no_vec = DataObject(properties={"_original_id": "1", "content": "x", "score": None}, vector=None)
-    assert WeaviateDocumentStore()._to_document(data_no_vec).embedding is None
+    assert WeaviateDocumentStore._to_document(data_no_vec).embedding is None
 
     data_list_vec = DataObject(properties={"_original_id": "2", "content": "y", "score": None}, vector=[0.1, 0.2])
-    assert WeaviateDocumentStore()._to_document(data_list_vec).embedding == [0.1, 0.2]
+    assert WeaviateDocumentStore._to_document(data_list_vec).embedding == [0.1, 0.2]
 
 
 def test_delete_by_filter_wraps_errors():
@@ -777,7 +777,7 @@ class TestWeaviateDocumentStoreSerde:
             vector={"default": [1, 2, 3]},
         )
 
-        doc = WeaviateDocumentStore()._to_document(data)
+        doc = WeaviateDocumentStore._to_document(data)
         assert doc.id == "123"
         assert doc.content == "some content"
         assert doc.blob == image
