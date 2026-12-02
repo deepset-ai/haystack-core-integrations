@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/ollama-v7.2.1] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - send tool_name with tool results (#4338)
+
+
 ## [integrations/ollama-v7.2.0] - 2026-12-02
 
 ### 🐛 Bug Fixes
