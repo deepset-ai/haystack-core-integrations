@@ -11,9 +11,9 @@
 | src/haystack\_integrations/components/generators/google\_genai/chat/chat\_generator.py               |      188 |        0 |       46 |        1 |     99% | 430-\>432 |
 | src/haystack\_integrations/components/generators/google\_genai/chat/interactions\_chat\_generator.py |      124 |        0 |       28 |        3 |     98% |219-\>exit, 225-\>exit, 407-\>400 |
 | src/haystack\_integrations/components/generators/google\_genai/chat/interactions\_utils.py           |      255 |        6 |      134 |        6 |     97% |217-221, 230-231, 236-\>234, 246-247, 554-\>557, 566-\>568 |
-| src/haystack\_integrations/components/generators/google\_genai/chat/utils.py                         |      318 |       14 |      186 |       15 |     93% |234-235, 279-281, 289-\>298, 317-\>322, 361-363, 432-\>322, 495, 505-507, 545-\>579, 548-\>579, 575-\>549, 710-\>681, 783-\>789, 789-\>775, 799, 805 |
+| src/haystack\_integrations/components/generators/google\_genai/chat/utils.py                         |      315 |       14 |      184 |       13 |     94% |235-236, 280-282, 290-\>299, 318-\>323, 362-364, 433-\>323, 496, 506-508, 595-\>569, 720-\>691, 785-\>791, 791-\>777, 801, 807 |
 | src/haystack\_integrations/token\_counters/google\_genai/token\_counter.py                           |       58 |        2 |       18 |        2 |     95% |146-147, 156-\>exit |
-| **TOTAL**                                                                                            | **1339** |   **35** |  **546** |   **40** | **96%** |           |
+| **TOTAL**                                                                                            | **1336** |   **35** |  **544** |   **38** | **96%** |           |
 
 
 ## Setup coverage badge
