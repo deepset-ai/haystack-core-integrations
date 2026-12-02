@@ -21,6 +21,7 @@ import sys
 import webbrowser
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
+from importlib.metadata import version
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
@@ -30,15 +31,13 @@ from haystack import logging
 from haystack.utils import Secret, deserialize_callable, deserialize_secrets_inplace, serialize_callable
 from pydantic import AnyUrl
 
-from mcp.client.auth import OAuthFlowError, TokenStorage
+from mcp.client.auth import OAuthClientProvider, OAuthFlowError, TokenStorage
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
 
-from .compatibility_layer import (
-    authorization_code_result,
-    create_authorization_code_provider,
-    create_client_credentials_provider,
-    http_lib,
-)
+from .compatibility_layer import MCP_V2, create_client_credentials_provider, http_lib
+
+if MCP_V2:
+    from mcp.shared.auth import AuthorizationCodeResult  # type: ignore[attr-defined,unused-ignore]
 
 logger = logging.getLogger(__name__)
 
@@ -93,10 +92,15 @@ class OAuthConfig:
     taken, or no redirect arrives within `callback_timeout`) and the process runs in an interactive terminal, the user
     is asked to paste the URL they were redirected to. Without `client_id`, the client registers itself with the
     authorization server (dynamic client registration, RFC 7591). Access tokens are refreshed with the refresh token
-    when possible, so the browser is only needed again when the refresh token is rejected.
+    when possible, so the browser is only needed again when the refresh token is rejected. The Authorization Code
+    grant needs `mcp>=2`, whose OAuth provider checks which authorization server sent the redirect (RFC 9207) and
+    binds client information to the authorization server it belongs to.
 
-    Signing in usually takes longer than the default `connection_timeout` of `MCPTool` and `MCPToolset`, so raise it
-    (for example to `callback_timeout`) when using the Authorization Code grant.
+    Signing in usually takes longer than the default `connection_timeout` of `MCPTool` and `MCPToolset`. With the
+    Authorization Code grant, set `connection_timeout` well above `callback_timeout`: the terminal fallback only
+    starts once `callback_timeout` has passed, and it needs time too. `MCPTool` and `MCPToolset` log a warning when
+    `connection_timeout` isn't longer than `callback_timeout`. When the refresh token is rejected, the user signs in
+    again during a tool call, which `invocation_timeout` then limits in the same way.
 
     ### Usage example
     ```python
@@ -118,7 +122,7 @@ class OAuthConfig:
     # Authorization Code grant: opens a browser to sign in on first use
     server_info = StreamableHttpServerInfo(
         url="https://my-mcp-server.com/mcp",
-        oauth_config=OAuthConfig(grant_type="authorization_code"),
+        oauth_config=OAuthConfig(grant_type="authorization_code", callback_timeout=120),
     )
     toolset = MCPToolset(server_info=server_info, connection_timeout=300)
     ```
@@ -129,9 +133,12 @@ class OAuthConfig:
     :param client_secret: OAuth client secret. Required for the Client Credentials grant. For the Authorization Code
         grant, only set it for a confidential client registered in advance; leave it unset for a public client.
     :param issuer: Issuer identifier of the authorization server that issued the client credentials.
-        When set, tokens are only requested from an authorization server whose metadata names exactly this issuer.
-        Only used by the Client Credentials grant, where it is recommended and required by future versions of the
-        `mcp` SDK. Needs `mcp>=1.30.0` (v1) or `mcp>=2.2.0` (v2).
+        With the Client Credentials grant, tokens are only requested from an authorization server whose metadata
+        names exactly this issuer; it is recommended there and required by future versions of the `mcp` SDK, and
+        needs `mcp>=1.30.0` (v1) or `mcp>=2.2.0` (v2). With the Authorization Code grant, it binds the client
+        registered in advance (`client_id`) to its authorization server: when the MCP server names a different one,
+        the client and its secret aren't used there, and the SDK registers a new client instead. Recommended whenever
+        `client_secret` is set, so the secret is only sent to this issuer. Needs `client_id`.
     :param scopes: OAuth scopes to request. Only used by the Client Credentials grant. With the Authorization Code
         grant, the scopes follow the MCP authorization spec: those the MCP server asks for in its `WWW-Authenticate`
         challenge, or else the ones its metadata lists.
@@ -192,15 +199,28 @@ class OAuthConfig:
                     raise ValueError(message)
             return
 
+        # Only the v2 SDK checks the `iss` of the redirect (RFC 9207) and binds client information to an issuer
+        if not MCP_V2:
+            message = f"The 'authorization_code' grant needs mcp>=2, but mcp {version('mcp')} is installed."
+            raise ValueError(message)
         if self.client_secret is not None and not self.client_id:
             message = "`client_secret` needs the `client_id` of a client registered in advance."
             raise ValueError(message)
-        # The SDK's Authorization Code provider checks discovered metadata against the issuer the MCP server names,
-        # and replaces the requested scope with the one the MCP server asks for
-        for name in ("issuer", "scopes"):
-            if getattr(self, name) is not None:
-                message = f"`{name}` is only supported by the 'client_credentials' grant."
-                raise ValueError(message)
+        if self.issuer is not None and not self.client_id:
+            message = (
+                "With the 'authorization_code' grant, `issuer` needs the `client_id` of a client registered in "
+                "advance. A dynamically registered client is bound to its authorization server automatically."
+            )
+            raise ValueError(message)
+        # The SDK's Authorization Code provider replaces the requested scope with the one the MCP server asks for
+        if self.scopes is not None:
+            message = "`scopes` is only supported by the 'client_credentials' grant."
+            raise ValueError(message)
+        if self.client_secret is not None and self.issuer is None:
+            logger.warning(
+                "OAuthConfig has a `client_secret` but no `issuer`: the secret is sent to whichever authorization "
+                "server the MCP server names. Set `issuer` to the authorization server the client is registered with."
+            )
         if self.callback_timeout <= 0:
             message = f"`callback_timeout` must be positive, got {self.callback_timeout}."
             raise ValueError(message)
@@ -254,6 +274,8 @@ class OAuthConfig:
 
         storage: TokenStorage = self.token_storage
         if self.client_id:
+            # With an `issuer`, the SDK drops this client information when the MCP server names another
+            # authorization server, instead of sending the client secret there
             pre_registered = OAuthClientInformationFull(
                 client_id=self.client_id,
                 client_secret=client_secret,
@@ -261,6 +283,7 @@ class OAuthConfig:
                 grant_types=["authorization_code", "refresh_token"],
                 response_types=["code"],
                 token_endpoint_auth_method=auth_method,
+                issuer=self.issuer,
             )
             storage = _PreRegisteredClientStorage(storage=storage, client_info=pre_registered)
 
@@ -269,7 +292,7 @@ class OAuthConfig:
             callback_timeout=self.callback_timeout,
             on_authorization_url=self.on_authorization_url,
         )
-        return create_authorization_code_provider(
+        return OAuthClientProvider(
             server_url=server_url,
             client_metadata=client_metadata,
             storage=storage,
@@ -363,7 +386,9 @@ class _PreRegisteredClientStorage:
     Token storage that supplies the information of a client registered in advance.
 
     The SDK registers a client dynamically when the storage holds no client information; this wrapper prevents that
-    by answering with the configured client until other client information is stored.
+    by answering with the configured client. Stored client information is only used when it belongs to the configured
+    client, so client information registered dynamically earlier, for example in a persisted storage, doesn't replace
+    it.
     """
 
     def __init__(self, storage: TokenStorage, client_info: OAuthClientInformationFull) -> None:
@@ -379,8 +404,19 @@ class _PreRegisteredClientStorage:
         await self._storage.set_tokens(tokens)
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
-        """Return the stored client information, or else the client registered in advance."""
-        return await self._storage.get_client_info() or self._client_info
+        """Return the stored client information if it belongs to the configured client, else the configured one."""
+        stored = await self._storage.get_client_info()
+        if stored is None:
+            return self._client_info
+        if stored.client_id != self._client_info.client_id:
+            logger.warning(
+                "Ignoring the stored OAuth client information of client '{stored_client_id}', since the configured "
+                "client_id is '{client_id}'.",
+                stored_client_id=stored.client_id,
+                client_id=self._client_info.client_id,
+            )
+            return self._client_info
+        return stored
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
         """Store the given client information."""
@@ -437,9 +473,13 @@ class _LoopbackAuthorizationFlow:
         if self._on_authorization_url is not None:
             try:
                 await self._on_authorization_url(authorization_url)
-            except BaseException:
+            except BaseException as e:
                 # The SDK won't call `callback` after a failed redirect, so the listener would stay open
                 await self._close_listener()
+                # Raised as an OAuthFlowError, so the pending connection fails at once instead of timing out
+                if isinstance(e, Exception) and not isinstance(e, OAuthFlowError):
+                    message = f"`on_authorization_url` failed: {e}"
+                    raise OAuthFlowError(message) from e
                 raise
             return
 
@@ -453,7 +493,7 @@ class _LoopbackAuthorizationFlow:
         """
         Wait for the authorization redirect and return its parameters.
 
-        :returns: The redirect parameters, in the shape the installed SDK expects.
+        :returns: The redirect parameters, including the RFC 9207 `iss` the SDK checks.
         :raises OAuthFlowError: If the authorization server returned an error, or no redirect was received.
         """
         params: dict[str, str] | None = None
@@ -478,7 +518,7 @@ class _LoopbackAuthorizationFlow:
         if not params.get("code"):
             message = "The authorization redirect carries no authorization code."
             raise OAuthFlowError(message)
-        return authorization_code_result(code=params["code"], state=params.get("state"), iss=params.get("iss"))
+        return AuthorizationCodeResult(code=params["code"], state=params.get("state"), iss=params.get("iss"))
 
     async def _wait_for_redirect(self) -> dict[str, str] | None:
         """
@@ -522,7 +562,11 @@ class _LoopbackAuthorizationFlow:
         request_line = head.split(b"\r\n", 1)[0].decode("latin-1")
         method, _, rest = request_line.partition(" ")
         target = rest.rpartition(" ")[0] or rest
-        parts = urlsplit(target)
+        try:
+            parts = urlsplit(target)
+        except ValueError:
+            await _send_response(stream, 400, "Bad request.")
+            return None
 
         if method != "GET" or parts.path != self._path:
             await _send_response(stream, 404, "Not found.")
@@ -565,6 +609,26 @@ class _LoopbackAuthorizationFlow:
         if self._listener is not None:
             await self._listener.aclose()
             self._listener = None
+
+
+def _warn_if_sign_in_can_time_out(server_info: Any, connection_timeout: float) -> None:
+    """
+    Warn when the connection can time out before a user has signed in with the Authorization Code grant.
+
+    :param server_info: The MCP server information, which may carry an `OAuthConfig`.
+    :param connection_timeout: The connection timeout of the `MCPTool` or `MCPToolset`, in seconds.
+    """
+    oauth_config = getattr(server_info, "oauth_config", None)
+    if not isinstance(oauth_config, OAuthConfig) or oauth_config.grant_type != "authorization_code":
+        return
+    if connection_timeout <= oauth_config.callback_timeout:
+        logger.warning(
+            "connection_timeout ({connection_timeout} s) isn't longer than OAuthConfig.callback_timeout "
+            "({callback_timeout} s), so connecting can time out while the user signs in, and before the redirected "
+            "URL can be pasted. Set a longer connection_timeout when using the 'authorization_code' grant.",
+            connection_timeout=connection_timeout,
+            callback_timeout=oauth_config.callback_timeout,
+        )
 
 
 def _first_param(params: dict[str, list[str]], name: str) -> str | None:

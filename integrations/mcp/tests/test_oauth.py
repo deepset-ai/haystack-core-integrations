@@ -20,11 +20,13 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from haystack_integrations.tools.mcp import (
     InMemoryTokenStorage,
     MCPConnectionError,
+    MCPTool,
+    MCPToolset,
     OAuthConfig,
     SSEServerInfo,
     StreamableHttpServerInfo,
 )
-from haystack_integrations.tools.mcp.compatibility_layer import http_lib
+from haystack_integrations.tools.mcp.compatibility_layer import MCP_V2, http_lib
 from haystack_integrations.tools.mcp.oauth import (
     _FailFastAuth,
     _LoopbackAuthorizationFlow,
@@ -33,6 +35,8 @@ from haystack_integrations.tools.mcp.oauth import (
 )
 
 SDK_SUPPORTS_ISSUER = "issuer" in inspect.signature(ClientCredentialsOAuthProvider.__init__).parameters
+# The Authorization Code grant is only supported with mcp v2
+requires_mcp_v2 = pytest.mark.skipif(not MCP_V2, reason="The Authorization Code grant needs mcp>=2")
 
 
 async def show_url(authorization_url: str) -> None:
@@ -214,6 +218,13 @@ class TestOAuthConfig:
                 config.create_auth(server_url="https://mcp.example.com/mcp")
 
 
+@pytest.mark.skipif(MCP_V2, reason="Checks the error raised with mcp v1")
+def test_authorization_code_grant_is_rejected_on_mcp_v1():
+    with pytest.raises(ValueError, match="'authorization_code' grant needs mcp>=2"):
+        OAuthConfig(grant_type="authorization_code")
+
+
+@requires_mcp_v2
 class TestOAuthConfigAuthorizationCode:
     def test_defaults(self):
         config = OAuthConfig(grant_type="authorization_code")
@@ -227,7 +238,7 @@ class TestOAuthConfigAuthorizationCode:
     @pytest.mark.parametrize(
         ("kwargs", "error"),
         [
-            ({"issuer": "https://auth.example.com"}, "`issuer` is only supported"),
+            ({"issuer": "https://auth.example.com"}, "`issuer` needs the `client_id`"),
             ({"scopes": ["mcp:read"]}, "`scopes` is only supported"),
             ({"client_secret": Secret.from_token("secret")}, "`client_secret` needs the `client_id`"),
             ({"callback_timeout": 0}, "`callback_timeout` must be positive"),
@@ -330,21 +341,59 @@ class TestOAuthConfigAuthorizationCode:
         client_info = await provider.context.storage.get_client_info()
         assert client_info.client_secret is None
         assert client_info.token_endpoint_auth_method == "none"
+        assert client_info.issuer is None
+
+    @pytest.mark.asyncio
+    async def test_pre_registered_client_is_bound_to_the_issuer(self, client_secret, caplog):
+        config = OAuthConfig(
+            grant_type="authorization_code",
+            client_id="my-client",
+            client_secret=client_secret,
+            issuer="https://auth.example.com",
+            redirect_uri="http://localhost:8765/callback",
+        )
+
+        provider = config.create_auth(server_url="https://mcp.example.com/mcp")
+
+        client_info = await provider.context.storage.get_client_info()
+        assert client_info.issuer == "https://auth.example.com"
+        assert config.to_dict()["issuer"] == "https://auth.example.com"
+        assert "no `issuer`" not in caplog.text
+
+    def test_client_secret_without_issuer_warns(self, client_secret, caplog):
+        OAuthConfig(grant_type="authorization_code", client_id="my-client", client_secret=client_secret)
+
+        assert "has a `client_secret` but no `issuer`" in caplog.text
+
+    def test_public_client_without_issuer_does_not_warn(self, caplog):
+        OAuthConfig(grant_type="authorization_code", client_id="my-client")
+
+        assert "no `issuer`" not in caplog.text
 
 
 class TestPreRegisteredClientStorage:
     @pytest.mark.asyncio
-    async def test_stored_client_info_takes_precedence(self):
+    async def test_stored_client_info_of_the_configured_client_is_used(self):
         storage = InMemoryTokenStorage()
         pre_registered = OAuthClientInformationFull(client_id="pre-registered", redirect_uris=None)
         wrapped = _PreRegisteredClientStorage(storage=storage, client_info=pre_registered)
 
         assert await wrapped.get_client_info() == pre_registered
 
-        stored = OAuthClientInformationFull(client_id="stored", redirect_uris=None)
+        stored = OAuthClientInformationFull(client_id="pre-registered", client_secret="stored", redirect_uris=None)
         await wrapped.set_client_info(stored)
         assert await wrapped.get_client_info() == stored
         assert await storage.get_client_info() == stored
+
+    @pytest.mark.asyncio
+    async def test_stored_client_info_of_another_client_is_ignored(self, caplog):
+        storage = InMemoryTokenStorage()
+        await storage.set_client_info(OAuthClientInformationFull(client_id="registered-earlier", redirect_uris=None))
+        pre_registered = OAuthClientInformationFull(client_id="pre-registered", redirect_uris=None)
+        wrapped = _PreRegisteredClientStorage(storage=storage, client_info=pre_registered)
+
+        assert await wrapped.get_client_info() == pre_registered
+        assert "Ignoring the stored OAuth client information of client 'registered-earlier'" in caplog.text
 
     @pytest.mark.asyncio
     async def test_tokens_are_delegated(self):
@@ -367,8 +416,7 @@ def _free_port() -> int:
 
 
 def _code_and_state(result) -> tuple[str, str | None]:
-    # mcp v2 returns an AuthorizationCodeResult, v1 a (code, state) tuple
-    return (result.code, result.state) if hasattr(result, "code") else result
+    return result.code, result.state
 
 
 async def _get(url: str):
@@ -379,6 +427,7 @@ async def _get(url: str):
 AUTHORIZATION_URL = "https://auth.example.com/authorize?client_id=my-client&state=expected-state"
 
 
+@requires_mcp_v2
 class TestLoopbackAuthorizationFlow:
     @pytest.fixture
     def redirect_uri(self):
@@ -424,12 +473,29 @@ class TestLoopbackAuthorizationFlow:
         result, (wrong_path, wrong_state, redirect) = await self._callback_while(flow, send_requests)
 
         assert _code_and_state(result) == ("the-code", "expected-state")
-        if hasattr(result, "iss"):
-            assert result.iss == "https://auth.example.com"
+        assert result.iss == "https://auth.example.com"
         assert wrong_path.status_code == 404
         assert wrong_state.status_code == 400
         assert redirect.status_code == 200
         assert "Authorization complete" in redirect.text
+
+    @pytest.mark.asyncio
+    async def test_malformed_request_gets_a_400_and_the_redirect_is_still_captured(self, redirect_uri):
+        flow = self._flow(redirect_uri)
+        await flow.redirect(AUTHORIZATION_URL)
+        port = urlsplit(redirect_uri).port
+
+        async def send_requests():
+            async with await anyio.connect_tcp("127.0.0.1", port) as stream:
+                await stream.send(b"GET http://[::1 HTTP/1.1\r\n\r\n")
+                malformed = await stream.receive()
+            return malformed, await _get(f"{redirect_uri}?code=the-code&state=expected-state")
+
+        result, (malformed, redirect) = await self._callback_while(flow, send_requests)
+
+        assert malformed.startswith(b"HTTP/1.1 400 Bad Request")
+        assert redirect.status_code == 200
+        assert _code_and_state(result) == ("the-code", "expected-state")
 
     @pytest.mark.asyncio
     async def test_error_redirect_raises(self, redirect_uri):
@@ -505,13 +571,30 @@ class TestLoopbackAuthorizationFlow:
 
         flow = self._flow(redirect_uri, on_authorization_url=failing_handler)
 
-        with pytest.raises(RuntimeError, match="UI unavailable"):
+        # An OAuthFlowError, so the pending connection fails at once instead of waiting for its timeout
+        with pytest.raises(OAuthFlowError, match="`on_authorization_url` failed: UI unavailable") as exc_info:
             await flow.redirect(AUTHORIZATION_URL)
+
+        assert isinstance(exc_info.value.__cause__, RuntimeError)
 
         # The port is free again
         port = urlsplit(redirect_uri).port
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.bind(("127.0.0.1", port))
+
+    @pytest.mark.asyncio
+    async def test_oauth_flow_error_from_the_handler_is_raised_as_is(self, redirect_uri):
+        error = OAuthFlowError("cancelled by the user")
+
+        async def failing_handler(_authorization_url: str) -> None:
+            raise error
+
+        flow = self._flow(redirect_uri, on_authorization_url=failing_handler)
+
+        with pytest.raises(OAuthFlowError) as exc_info:
+            await flow.redirect(AUTHORIZATION_URL)
+
+        assert exc_info.value is error
 
     @pytest.mark.asyncio
     async def test_opens_the_browser(self, redirect_uri):
@@ -735,3 +818,31 @@ class TestClientsWithOAuth:
 
         assert exc_info.value.__cause__ is error
         assert time.monotonic() - start < 5
+
+
+@requires_mcp_v2
+class TestSignInTimeoutWarning:
+    @pytest.fixture
+    def server_info(self):
+        oauth_config = OAuthConfig(grant_type="authorization_code", callback_timeout=120)
+        return StreamableHttpServerInfo(url="https://mcp.example.com/mcp", oauth_config=oauth_config)
+
+    @pytest.mark.parametrize("connection_timeout", [30, 120])
+    def test_short_connection_timeout_warns(self, server_info, caplog, connection_timeout):
+        MCPToolset(server_info=server_info, connection_timeout=connection_timeout)
+        MCPTool(name="add", server_info=server_info, connection_timeout=connection_timeout)
+
+        assert caplog.text.count("isn't longer than OAuthConfig.callback_timeout") == 2
+
+    def test_longer_connection_timeout_does_not_warn(self, server_info, caplog):
+        MCPToolset(server_info=server_info, connection_timeout=300)
+        MCPTool(name="add", server_info=server_info, connection_timeout=300)
+
+        assert "callback_timeout" not in caplog.text
+
+    def test_client_credentials_does_not_warn(self, oauth_config, caplog):
+        server_info = StreamableHttpServerInfo(url="https://mcp.example.com/mcp", oauth_config=oauth_config)
+
+        MCPToolset(server_info=server_info, connection_timeout=5)
+
+        assert "callback_timeout" not in caplog.text

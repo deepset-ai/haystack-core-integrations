@@ -25,6 +25,7 @@ from haystack_integrations.tools.mcp import (
     SSEServerInfo,
     StreamableHttpServerInfo,
 )
+from haystack_integrations.tools.mcp.compatibility_layer import MCP_V2
 
 pytestmark = pytest.mark.integration
 
@@ -413,6 +414,12 @@ async def _sign_in(authorization_url: str) -> None:
     threading.Thread(target=visit, daemon=True).start()
 
 
+async def _failing_sign_in(_authorization_url: str) -> None:
+    message = "UI down"
+    raise RuntimeError(message)
+
+
+@pytest.mark.skipif(not MCP_V2, reason="The Authorization Code grant needs mcp>=2")
 class TestOAuthAuthorizationCode:
     @pytest.mark.parametrize("transport", ["streamable-http", "sse"])
     def test_tool_call_with_dynamic_client_registration(self, oauth_mcp_server, mcp_tool_cleanup, transport):
@@ -477,6 +484,64 @@ class TestOAuthAuthorizationCode:
         (token_request,) = stats["token_requests"]
         assert token_request["form"]["grant_type"] == "authorization_code"
         assert token_request["basic_auth"]
+
+    def test_pre_registered_client_bound_to_its_issuer(self, oauth_mcp_server, client_secret, mcp_tool_cleanup):
+        server = oauth_mcp_server("streamable-http")
+        oauth_config = OAuthConfig(
+            grant_type="authorization_code",
+            client_id=CLIENT_ID,
+            client_secret=client_secret,
+            issuer=server.issuer,
+            redirect_uri=f"http://127.0.0.1:{_free_port()}/callback",
+            on_authorization_url=_sign_in,
+        )
+        server_info = StreamableHttpServerInfo(url=server.url, oauth_config=oauth_config)
+
+        tool = mcp_tool_cleanup(MCPTool(name="add", server_info=server_info))
+
+        assert _add(tool, 3, 4) == "7"
+        stats = server.stats()
+        assert stats["registered_clients"] == {}
+        (token_request,) = stats["token_requests"]
+        assert token_request["basic_auth"]
+
+    def test_client_secret_is_not_sent_to_another_authorization_server(
+        self, oauth_mcp_server, client_secret, mcp_tool_cleanup
+    ):
+        # The client is registered with another authorization server than the one the MCP server names
+        server = oauth_mcp_server("streamable-http")
+        oauth_config = OAuthConfig(
+            grant_type="authorization_code",
+            client_id=CLIENT_ID,
+            client_secret=client_secret,
+            issuer="https://auth.example.com",
+            redirect_uri=f"http://127.0.0.1:{_free_port()}/callback",
+            on_authorization_url=_sign_in,
+        )
+        server_info = StreamableHttpServerInfo(url=server.url, oauth_config=oauth_config)
+
+        tool = mcp_tool_cleanup(MCPTool(name="add", server_info=server_info))
+
+        # The SDK drops the pre-registered client and registers a public client instead
+        assert _add(tool, 1, 2) == "3"
+        stats = server.stats()
+        assert list(stats["registered_clients"]) == ["registered-client-1"]
+        assert [r["client_id"] for r in stats["authorize_requests"]] == ["registered-client-1"]
+        (token_request,) = stats["token_requests"]
+        assert not token_request["basic_auth"]
+        assert "client_secret" not in token_request["form"]
+
+    def test_failing_authorization_url_handler_fails_fast(self, oauth_mcp_server, mcp_tool_cleanup):
+        server = oauth_mcp_server("streamable-http")
+        oauth_config = OAuthConfig(grant_type="authorization_code", on_authorization_url=_failing_sign_in)
+        server_info = StreamableHttpServerInfo(url=server.url, oauth_config=oauth_config)
+
+        tool = mcp_tool_cleanup(MCPTool(name="add", server_info=server_info, connection_timeout=30))
+        start = time.monotonic()
+        with pytest.raises(MCPConnectionError, match="`on_authorization_url` failed: UI down"):
+            tool.warm_up()
+
+        assert time.monotonic() - start < 15
 
     def test_denied_authorization_fails_fast(self, oauth_mcp_server, mcp_tool_cleanup):
         server = oauth_mcp_server("streamable-http")
