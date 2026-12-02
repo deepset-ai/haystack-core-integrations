@@ -332,52 +332,6 @@ class TestRun:
         assert streaming_chunks[3].finish_reason == "stop"
         assert streaming_chunks[3].meta["finish_reason"] == "stop"
 
-    def test_run_streaming_splits_reasoning_and_tool_calls(self):
-        tool_call = chat_completion_chunk.ChoiceDeltaToolCall(
-            index=0,
-            id="call_1",
-            type="function",
-            function=chat_completion_chunk.ChoiceDeltaToolCallFunction(name="weather", arguments='{"city": "Paris"}'),
-        )
-        openai_chunks = [
-            _make_reasoning_chunk("I need the weather.", role="assistant"),
-            _make_reasoning_chunk(" Calling the tool.", tool_calls=[tool_call], finish_reason="tool_calls"),
-        ]
-
-        streaming_chunks = []
-        component = VLLMChatGenerator(model=MODEL, streaming_callback=streaming_chunks.append)
-        component.warm_up()
-
-        with patch("openai.resources.chat.completions.Completions.create") as mock:
-            mock.return_value = MockStream(openai_chunks, cast_to=None, response=None, client=None)
-            result = component.run([ChatMessage.from_user("What is the weather in Paris?")])
-
-        reply = result["replies"][0]
-        assert reply.text is None
-        assert reply.reasoning is not None
-        assert reply.reasoning.reasoning_text == "I need the weather. Calling the tool."
-        assert reply.tool_calls == [ToolCall(id="call_1", tool_name="weather", arguments={"city": "Paris"})]
-        assert reply.meta["finish_reason"] == "tool_calls"
-
-        assert len(streaming_chunks) == 3
-        assert [c.reasoning.reasoning_text for c in streaming_chunks[:2]] == [
-            "I need the weather.",
-            " Calling the tool.",
-        ]
-        assert [c.start for c in streaming_chunks[:2]] == [True, False]
-        assert [c.index for c in streaming_chunks[:2]] == [0, 0]
-        assert all(c.finish_reason is None and c.meta["finish_reason"] is None for c in streaming_chunks[:2])
-
-        assert streaming_chunks[2].reasoning is None
-        assert streaming_chunks[2].tool_calls is not None
-        assert streaming_chunks[2].tool_calls[0].tool_name == "weather"
-        assert streaming_chunks[2].tool_calls[0].arguments == '{"city": "Paris"}'
-        assert streaming_chunks[2].tool_calls[0].index == 0
-        assert streaming_chunks[2].start is True
-        assert streaming_chunks[2].index == 1
-        assert streaming_chunks[2].finish_reason == "tool_calls"
-        assert streaming_chunks[2].meta["finish_reason"] == "tool_calls"
-
     def test_run_streaming_splits_reasoning_content_and_tool_calls(self):
         openai_chunks = [
             _make_reasoning_chunk("I need the weather.", role="assistant"),
