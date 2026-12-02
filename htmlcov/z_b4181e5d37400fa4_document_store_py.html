@@ -66,8 +66,8 @@
             <a id="indexLink" class="nav" href="index.html">&Hat; index</a> &nbsp; &nbsp;
             <a id="nextFileLink" class="nav" href="z_b4181e5d37400fa4_filters_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
-            <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-11-20 14:05 +0000
+            <a class="nav" href="https://coverage.readthedocs.io/en/7.17.5">coverage.py v7.17.5</a>,
+            created at 2026-12-02 13:40 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -2267,8 +2267,8 @@
     <p class="pln"><span class="n"><a id="t2183" href="#t2183">2183</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t2184" href="#t2184">2184</a></span><span class="t">        <span class="key">if</span> <span class="nam">search_term</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t2185" href="#t2185">2185</a></span><span class="t">            <span class="com"># Case-insensitive substring match against the metadata field&#x27;s own (text) value.</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t2186" href="#t2186">2186</a></span><span class="t">            <span class="nam">sql_where</span> <span class="op">+=</span> <span class="nam">SQL</span><span class="op">(</span><span class="str">&quot; AND meta-&gt;&gt;{} ILIKE %s&quot;</span><span class="op">)</span><span class="op">.</span><span class="nam">format</span><span class="op">(</span><span class="nam">field_literal</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t2187" href="#t2187">2187</a></span><span class="t">            <span class="nam">params</span> <span class="op">+=</span> <span class="op">(</span><span class="fst">f&quot;</span><span class="fst">%</span><span class="op">{</span><span class="nam">search_term</span><span class="op">}</span><span class="fst">%</span><span class="fst">&quot;</span><span class="op">,</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t2186" href="#t2186">2186</a></span><span class="t">            <span class="nam">sql_where</span> <span class="op">+=</span> <span class="nam">SQL</span><span class="op">(</span><span class="str">&quot; AND strpos(lower(meta-&gt;&gt;{}), lower(%s)) &gt; 0&quot;</span><span class="op">)</span><span class="op">.</span><span class="nam">format</span><span class="op">(</span><span class="nam">field_literal</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t2187" href="#t2187">2187</a></span><span class="t">            <span class="nam">params</span> <span class="op">+=</span> <span class="op">(</span><span class="nam">search_term</span><span class="op">,</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t2188" href="#t2188">2188</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t2189" href="#t2189">2189</a></span><span class="t">        <span class="com"># count query</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t2190" href="#t2190">2190</a></span><span class="t">        <span class="nam">sql_count</span> <span class="op">=</span> <span class="nam">SQL</span><span class="op">(</span><span class="str">&quot;SELECT COUNT(DISTINCT meta-&gt;{} ) AS total&quot;</span><span class="op">)</span><span class="op">.</span><span class="nam">format</span><span class="op">(</span><span class="nam">field_literal</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
@@ -2411,8 +2411,8 @@
             <a class="nav" href="index.html">&Hat; index</a> &nbsp; &nbsp;
             <a class="nav" href="z_b4181e5d37400fa4_filters_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
-            <a class="nav" href="https://coverage.readthedocs.io/en/7.17.3">coverage.py v7.17.3</a>,
-            created at 2026-11-20 14:05 +0000
+            <a class="nav" href="https://coverage.readthedocs.io/en/7.17.5">coverage.py v7.17.5</a>,
+            created at 2026-12-02 13:40 +0000
         </p>
     </div>
 </footer>
