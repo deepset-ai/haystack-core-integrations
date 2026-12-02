@@ -4,10 +4,10 @@
 
 | Name                                                                            |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |-------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/embedders/ollama/document\_embedder.py    |       95 |       28 |       24 |        2 |     68% |135, 141-157, 210-211, 238-251, 271-289 |
+| src/haystack\_integrations/components/embedders/ollama/document\_embedder.py    |       95 |        5 |       24 |        4 |     92% |144, 210-211, 240, 278 |
 | src/haystack\_integrations/components/embedders/ollama/text\_embedder.py        |       40 |        0 |        8 |        0 |    100% |           |
 | src/haystack\_integrations/components/generators/ollama/chat/chat\_generator.py |      267 |        6 |       86 |        8 |     95% |166-\>168, 168-\>170, 170-\>178, 454-\>458, 522-523, 536-\>540, 544-546, 747 |
-| **TOTAL**                                                                       |  **402** |   **34** |  **118** |   **10** | **90%** |           |
+| **TOTAL**                                                                       |  **402** |   **11** |  **118** |   **12** | **95%** |           |
 
 
 ## Setup coverage badge
