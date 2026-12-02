@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 FINISH_REASON_MAPPING: dict[str, FinishReason] = {
     "STOP": "stop",
     "MAX_TOKENS": "length",
+    "RECITATION": "content_filter",
     "SAFETY": "content_filter",
     "BLOCKLIST": "content_filter",
     "PROHIBITED_CONTENT": "content_filter",
@@ -527,6 +528,27 @@ def _convert_usage_metadata_to_serializable(
     return result
 
 
+def _get_finish_reason(response: types.GenerateContentResponse, *, has_tool_calls: bool) -> FinishReason | None:
+    if response.candidates:
+        reason = FINISH_REASON_MAPPING.get(response.candidates[0].finish_reason or "")
+        # Google uses STOP for both text completions and tool calls.
+        return "tool_calls" if reason == "stop" and has_tool_calls else reason
+
+    feedback = response.prompt_feedback
+    # The Gemini API and the Python SDK use different spellings for the unspecified reason.
+    if (
+        feedback
+        and feedback.block_reason
+        and feedback.block_reason
+        not in (
+            "BLOCK_REASON_UNSPECIFIED",
+            types.BlockedReason.BLOCKED_REASON_UNSPECIFIED,
+        )
+    ):
+        return "content_filter"
+    return None
+
+
 def _convert_google_genai_response_to_chatmessage(response: types.GenerateContentResponse, model: str) -> ChatMessage:
     """
     Converts a Google Gen AI response to a Haystack ChatMessage.
@@ -541,10 +563,8 @@ def _convert_google_genai_response_to_chatmessage(response: types.GenerateConten
     thought_signatures = []  # Store thought signatures for multi-turn context
 
     # Extract text, function calls, thoughts, and thought signatures from response
-    finish_reason = None
     if response.candidates:
         candidate = response.candidates[0]
-        finish_reason = getattr(candidate, "finish_reason", None)
         if candidate.content is not None and candidate.content.parts is not None:
             for i, part in enumerate(candidate.content.parts):
                 # Check for thought signature on this part
@@ -598,16 +618,10 @@ def _convert_google_genai_response_to_chatmessage(response: types.GenerateConten
 
     usage.update(_convert_usage_metadata_to_serializable(usage_metadata))
 
-    # Remap finish_reason to "tool_calls" when tool calls are present, since Google GenAI returns
-    # "STOP" for both normal completions and tool calls (no dedicated FUNCTION_CALL finish reason).
-    mapped_finish_reason = FINISH_REASON_MAPPING.get(finish_reason or "")
-    if mapped_finish_reason == "stop" and tool_calls:
-        mapped_finish_reason = "tool_calls"
-
     # Create meta with reasoning content and thought signatures if available
     meta: dict[str, Any] = {
         "model": model,
-        "finish_reason": mapped_finish_reason,
+        "finish_reason": _get_finish_reason(response, has_tool_calls=bool(tool_calls)),
         "usage": usage,
     }
 
@@ -651,13 +665,8 @@ def _convert_google_chunk_to_streaming_chunk(
     """
     content = ""
     tool_calls: list[ToolCallDelta] = []
-    finish_reason = None
     reasoning_deltas: list[str] = []
     thought_signature_deltas: list[dict[str, Any]] = []  # Track thought signatures in streaming
-
-    if chunk.candidates:
-        candidate = chunk.candidates[0]
-        finish_reason = getattr(candidate, "finish_reason", None)
 
     usage_metadata = chunk.usage_metadata
 
@@ -676,7 +685,8 @@ def _convert_google_chunk_to_streaming_chunk(
     if cached_content_token_count is not None:
         usage["cached_content_token_count"] = cached_content_token_count
 
-    if chunk.candidates and candidate.content and candidate.content.parts:
+    candidate = chunk.candidates[0] if chunk.candidates else None
+    if candidate and candidate.content and candidate.content.parts:
         tc_index = tool_call_index_offset - 1
         for part_index, part in enumerate(candidate.content.parts):
             # Check for thought signature on this part (for multi-turn context)
@@ -732,21 +742,13 @@ def _convert_google_chunk_to_streaming_chunk(
     # Determine the effective content: tool_calls and reasoning take priority.
     effective_content = "" if tool_calls or reasoning else content
 
-    # Remap finish_reason to "tool_calls" when tool calls are present, since Google GenAI returns
-    # "STOP" for both normal completions and tool calls (no dedicated FUNCTION_CALL finish reason).
-    # Gemini 3 models send the finish reason in its own chunk, after the one holding the tool call, so we also
-    # consider tool calls from earlier chunks of the same stream.
-    mapped_finish_reason = FINISH_REASON_MAPPING.get(finish_reason or "")
-    if mapped_finish_reason == "stop" and (tool_calls or tool_calls_seen):
-        mapped_finish_reason = "tool_calls"
-
     return StreamingChunk(
         content=effective_content,
         tool_calls=tool_calls,
         component_info=component_info,
         index=index,
         start=start,
-        finish_reason=mapped_finish_reason,
+        finish_reason=_get_finish_reason(chunk, has_tool_calls=tool_calls_seen or bool(tool_calls)),
         meta=meta,
         reasoning=reasoning,
     )
