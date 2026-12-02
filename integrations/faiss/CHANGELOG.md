@@ -1,5 +1,20 @@
 # Changelog
 
+## [integrations/faiss-v3.2.0] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Treat top_k=0 as no documents instead of the init default (#4290)
+
+
+## [integrations/faiss-v3.1.1] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Raise on repeated IDs within a batch under DuplicatePolicy.FAIL (#4332)
+- *(faiss)* [**breaking**] Score closer documents higher for all index types (#4342)
+
+
 ## [integrations/faiss-v3.1.0] - 2026-11-27
 
 ### 🐛 Bug Fixes

@@ -104,9 +104,9 @@ class TestCreateDspyLm:
         mock_lm = MagicMock()
         mock_lm_class.return_value = mock_lm
 
-        result = _create_dspy_lm(model="openai/gpt-5-mini")
+        result = _create_dspy_lm(model="openai/gpt-6.1-terra")
 
-        mock_lm_class.assert_called_once_with(model="openai/gpt-5-mini")
+        mock_lm_class.assert_called_once_with(model="openai/gpt-6.1-terra")
         assert result is mock_lm
 
     @patch("dspy.LM")
@@ -114,9 +114,9 @@ class TestCreateDspyLm:
         mock_lm = MagicMock()
         mock_lm_class.return_value = mock_lm
 
-        _create_dspy_lm(model="openai/gpt-5-mini", temperature=0.7, max_tokens=100)
+        _create_dspy_lm(model="openai/gpt-6.1-terra", temperature=0.7, max_tokens=100)
 
-        mock_lm_class.assert_called_once_with(model="openai/gpt-5-mini", temperature=0.7, max_tokens=100)
+        mock_lm_class.assert_called_once_with(model="openai/gpt-6.1-terra", temperature=0.7, max_tokens=100)
 
     @patch("dspy.LM")
     def test_passes_api_base(self, mock_lm_class):
@@ -132,15 +132,15 @@ class TestCreateDspyLm:
         mock_lm = MagicMock()
         mock_lm_class.return_value = mock_lm
 
-        _create_dspy_lm(model="openai/gpt-5-mini")
+        _create_dspy_lm(model="openai/gpt-6.1-terra")
 
-        mock_lm_class.assert_called_once_with(model="openai/gpt-5-mini")
+        mock_lm_class.assert_called_once_with(model="openai/gpt-6.1-terra")
 
 
 class TestDSPySignatureChatGenerator:
     def test_init_default(self, mock_dspy_module):
         component = DSPySignatureChatGenerator(signature="question -> answer")
-        assert component.model == "openai/gpt-5-mini"
+        assert component.model == "openai/gpt-6.1-terra"
         assert component.signature == "question -> answer"
         assert component.module_type == "ChainOfThought"
         assert component.output_field == "answer"
@@ -209,7 +209,7 @@ class TestDSPySignatureChatGenerator:
             "type": "haystack_integrations.components.generators.dspy.chat.chat_generator.DSPySignatureChatGenerator",
             "init_parameters": {
                 "signature": {"type": "str", "value": "question -> answer"},
-                "model": "openai/gpt-5-mini",
+                "model": "openai/gpt-6.1-terra",
                 "api_base": None,
                 "module_type": "ChainOfThought",
                 "output_field": "answer",
@@ -304,7 +304,7 @@ class TestDSPySignatureChatGenerator:
             "type": "haystack_integrations.components.generators.dspy.chat.chat_generator.DSPySignatureChatGenerator",
             "init_parameters": {
                 "signature": {"type": "class", "value": "dspy.Signature"},
-                "model": "openai/gpt-5-mini",
+                "model": "openai/gpt-6.1-terra",
                 "module_type": "Predict",
                 "output_field": "answer",
                 "generation_kwargs": {},
@@ -328,7 +328,7 @@ class TestDSPySignatureChatGenerator:
             "type": "haystack_integrations.components.generators.dspy.chat.chat_generator.DSPySignatureChatGenerator",
             "init_parameters": {
                 "signature": {"type": "class", "value": f"{__name__}.UntrustedQASignature"},
-                "model": "openai/gpt-5-mini",
+                "model": "openai/gpt-6.1-terra",
                 "module_type": "Predict",
                 "output_field": "answer",
                 "generation_kwargs": {},
@@ -345,7 +345,7 @@ class TestDSPySignatureChatGenerator:
             "type": "haystack_integrations.components.generators.dspy.chat.chat_generator.DSPySignatureChatGenerator",
             "init_parameters": {
                 "signature": {"type": "unknown", "value": "question -> answer"},
-                "model": "openai/gpt-5-mini",
+                "model": "openai/gpt-6.1-terra",
                 "module_type": "Predict",
                 "output_field": "answer",
                 "generation_kwargs": {},
