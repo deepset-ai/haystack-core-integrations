@@ -223,6 +223,7 @@ class TestRun:
             await embedder.run_async([Document(content="hello")])
 
         assert exc_info.value.__cause__ is error
+
     @pytest.mark.parametrize(
         "runtime_kwargs, expected_options",
         [
