@@ -1729,10 +1729,11 @@ class WeaviateDocumentStore:
             msg = "Can't use 'distance' and 'certainty' parameters together"
             raise ValueError(msg)
 
-        properties = [p.name for p in self.collection.config.get().properties]
+        config = self.collection.config.get()
+        properties = [p.name for p in config.properties]
         result = self.collection.query.near_vector(
             near_vector=query_embedding,
-            target_vector="default",
+            target_vector=_DENSE_VECTOR if config.vector_config else None,
             distance=distance,
             certainty=certainty,
             include_vector=True,
@@ -1761,7 +1762,7 @@ class WeaviateDocumentStore:
         properties = [p.name for p in config.properties]
         result = await collection.query.near_vector(
             near_vector=query_embedding,
-            target_vector="default",
+            target_vector=_DENSE_VECTOR if config.vector_config else None,
             distance=distance,
             certainty=certainty,
             include_vector=True,
