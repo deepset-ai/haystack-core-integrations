@@ -103,7 +103,8 @@ class TransformersPromptInjectionRouter:
             The injection score, between 0 and 1, at or above which the messages are routed to `injection`.
         :param roles:
             The roles of the messages to check. Defaults to `[ChatRole.USER]`.
-            Include `ChatRole.TOOL` to check tool results for indirect prompt injections.
+            Include `ChatRole.TOOL` to check tool results for indirect prompt injections. Note that the default model
+            was trained on user prompts, so it can flag harmless tool results, such as code, as injections.
         :param last_message_only:
             If `True`, only the last message with one of the `roles` is checked. If that message is a tool result,
             all the tool results right before it are checked too, so every result of parallel tool calls is checked.
