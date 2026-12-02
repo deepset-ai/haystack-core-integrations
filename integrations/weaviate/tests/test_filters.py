@@ -62,6 +62,15 @@ def test_not_inverts_its_conditions_with_de_morgan():
     assert not _uses_native_not(result)
 
 
+@pytest.mark.parametrize("field", ["meta.profile.meta.rank", "profile.meta.rank"])
+def test_not_over_nested_range_preserves_meta_property(field):
+    result = convert_filters({"operator": "NOT", "conditions": [{"field": field, "operator": ">", "value": 5}]})
+
+    prop = weaviate.classes.query.Filter.by_property("profile.meta.rank")
+    assert result.operator == _Operator.OR
+    assert result.filters == [prop.less_or_equal(5), prop.is_none(True)]
+
+
 def test_nested_not_is_not_double_negated():
     """NOT(NOT(x)) must mean x, not NOT(x)."""
     inner = {"operator": "NOT", "conditions": [{"field": "meta.number", "operator": "==", "value": 100}]}

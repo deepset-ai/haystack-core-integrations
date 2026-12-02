@@ -6,6 +6,7 @@ from typing import Any
 
 from dateutil import parser
 from haystack.errors import FilterError
+from haystack.utils.misc import _normalize_metadata_field_name
 
 import weaviate
 from weaviate.collections.classes.filters import Filter, FilterReturn
@@ -29,6 +30,8 @@ def convert_filters(filters: dict[str, Any]) -> FilterReturn:
 
     Supported comparison operators: ``==``, ``!=``, ``>``, ``>=``, ``<``, ``<=``,
     ``in``, ``not in``, ``contains``.
+
+    A leading ``meta.`` is optional. Remaining path components identify properties in Weaviate.
 
     Note: The ``contains`` operator performs substring matching and is
     **case-sensitive**. For case-insensitive matching, normalize the value
@@ -103,7 +106,7 @@ def _negate(condition: dict[str, Any]) -> FilterReturn:
             if operator in RANGE_OPERATORS:
                 # A range comparison is false for documents without the field (and for a None value), so its
                 # negation must match them too. The inverse operator alone would drop them.
-                field = condition["field"].replace("meta.", "")
+                field = _normalize_metadata_field_name(condition["field"])
                 if condition.get("value") is None:
                     return _match_all_documents(field)
                 return inverse | weaviate.classes.query.Filter.by_property(field).is_none(True)
@@ -287,15 +290,7 @@ COMPARISON_OPERATORS = {
 
 
 def _parse_comparison_condition(condition: dict[str, Any]) -> FilterReturn:
-    field: str = condition["field"]
-
-    if field.startswith("meta."):
-        # Documents are flattened otherwise we wouldn't be able to properly query them.
-        # We're forced to flatten because Weaviate doesn't support querying of nested properties
-        # as of now. If we don't flatten the documents we can't filter them.
-        # As time of writing this they have it in their backlog, see:
-        # https://github.com/weaviate/weaviate/issues/3694
-        field = field.replace("meta.", "")
+    field = _normalize_metadata_field_name(condition["field"])
 
     if "operator" not in condition:
         msg = f"'operator' key missing in {condition}"
