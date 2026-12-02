@@ -14,22 +14,19 @@ from haystack.utils.hf import deserialize_hf_model_kwargs, serialize_hf_model_kw
 from haystack_integrations.common.transformers.utils import _resolve_hf_pipeline_kwargs, _with_hf_token
 from transformers import Pipeline as HfPipeline
 from transformers import pipeline
+from transformers.tokenization_utils_base import VERY_LARGE_INTEGER
 
 logger = logging.getLogger(__name__)
 
-# Tokens shared by consecutive windows, so an injection split across a window boundary is still seen whole.
-_WINDOW_OVERLAP = 64
 # Re-tokenizing a decoded window can add tokens (e.g. "ignore" cut mid-word as "ore"), so windows leave room
 _DECODE_MARGIN = 8
-# Some tokenizers report a huge sentinel instead of a real limit; above this we fall back to the model config.
-_MAX_SANE_MODEL_LENGTH = 100_000
 # RoBERTa-like models count 2 extra positions (the padding offset) in `max_position_embeddings`: 514 means 512 tokens.
 # Subtracting it for every model is safe, other models just get slightly smaller windows.
 _POSITION_OFFSET = 2
 
 
 @component
-class PromptInjectionClassifier:
+class TransformersPromptInjectionRouter:
     """
     Classifies chat messages to detect prompt injection attacks and routes them accordingly.
 
@@ -83,7 +80,6 @@ class PromptInjectionClassifier:
         self,
         *,
         model: str = "ProtectAI/deberta-v3-base-prompt-injection-v2",
-        labels: list[str] | None = None,
         injection_labels: list[str] | None = None,
         threshold: float = 0.5,
         roles: list[ChatRole] | None = None,
@@ -93,6 +89,7 @@ class PromptInjectionClassifier:
         token: Secret | None = Secret.from_env_var(["HF_API_TOKEN", "HF_TOKEN"], strict=False),
         huggingface_pipeline_kwargs: dict[str, Any] | None = None,
         max_length: int | None = None,
+        window_overlap: int = 64,
     ) -> None:
         """
         Initializes the PromptInjectionClassifier.
@@ -100,14 +97,11 @@ class PromptInjectionClassifier:
         :param model:
             The name or path of a Hugging Face model for text classification.
             Default is "ProtectAI/deberta-v3-base-prompt-injection-v2".
-        :param labels:
-            The labels of the model. If provided, `injection_labels` are checked against them here, and they must
-            match the model's labels when it is loaded. If not provided, `injection_labels` are checked against the
-            model's labels when it is loaded in `warm_up()`.
         :param injection_labels:
             The model labels that indicate an injection. Their scores are summed into the injection score.
             Defaults to `["INJECTION"]`, the attack label of the default model.
-            Check the model card for the labels of other models.
+            Check the model card for the labels of other models. They are checked against the model's labels in
+            `warm_up()`.
         :param threshold:
             The injection score, between 0 and 1, at or above which the messages are routed to `injection`.
         :param roles:
@@ -134,12 +128,18 @@ class PromptInjectionClassifier:
             Hugging Face pipeline for text classification.
         :param max_length:
             The maximum sequence length for the model. Longer texts are split into overlapping windows.
-            If not provided, it is determined from the tokenizer when the model is loaded.
+            If not provided, it is determined when the model is loaded, as the smaller of the tokenizer's limit and
+            the model's number of positions (`max_position_embeddings`).
+        :param window_overlap:
+            The number of tokens shared by consecutive windows when a text is split. An injection of up to this
+            many tokens is always seen whole in at least one window, even if it falls on a window boundary.
+            A larger overlap catches longer injections split across windows, but means more windows to classify.
+            Must be smaller than the window size, which is `max_length` minus a few tokens; this is checked in
+            `warm_up()`.
 
         :raises ValueError:
-            If `threshold` is not between 0 and 1, if `injection_labels` or `roles` is empty, if `on_error` is not
-            `"raise"` or `"injection"`, or if `labels` is provided and any of the `injection_labels` is not one of
-            them.
+            If `threshold` is not between 0 and 1, if `injection_labels` or `roles` is empty, if `on_error` is
+            not `"raise"` or `"injection"`, or if `window_overlap` is negative.
         """
         if not 0 <= threshold <= 1:
             msg = f"`threshold` must be between 0 and 1, got {threshold}."
@@ -147,14 +147,14 @@ class PromptInjectionClassifier:
         if on_error not in ("raise", "injection"):
             msg = f"`on_error` must be 'raise' or 'injection', got {on_error!r}."
             raise ValueError(msg)
+        if window_overlap < 0:
+            msg = f"`window_overlap` must not be negative, got {window_overlap}."
+            raise ValueError(msg)
 
-        self.labels = labels
         self.injection_labels = injection_labels if injection_labels is not None else ["INJECTION"]
         if not self.injection_labels:
             msg = "`injection_labels` must not be empty."
             raise ValueError(msg)
-        if labels is not None:
-            self._check_injection_labels(labels)
 
         self.roles = [ChatRole(role) for role in roles] if roles is not None else [ChatRole.USER]
         if not self.roles:
@@ -165,6 +165,7 @@ class PromptInjectionClassifier:
         self.last_message_only = last_message_only
         self.on_error = on_error
         self.max_length = max_length
+        self.window_overlap = window_overlap
         # Resolved in warm_up() when `max_length` is None; kept apart so to_dict() saves only the user's value
         self._effective_max_length = max_length
 
@@ -187,14 +188,14 @@ class PromptInjectionClassifier:
 
     def warm_up(self) -> None:
         """
-        Loads the model and checks the labels against it.
+        Loads the model and checks `injection_labels` against its labels.
 
-        If `max_length` was not provided, it is determined from the tokenizer.
+        If `max_length` was not provided, it is the smaller of the tokenizer's limit and the model's number of
+        positions.
 
         :raises ValueError:
-            If `labels` was provided and does not match the model's labels, if any of the `injection_labels` is
-            not one of the model's labels, if `max_length` was not provided and can't be determined from the model,
-            or if `max_length` is too small for overlapping windows.
+            If any of the `injection_labels` is not one of the model's labels, if `max_length` was not provided
+            and can't be determined from the model, or if the window size is not larger than `window_overlap`.
         """
         if self.pipeline is not None:
             return
@@ -202,43 +203,40 @@ class PromptInjectionClassifier:
         hf_pipeline = pipeline(**_with_hf_token(self.huggingface_pipeline_kwargs, self.token))
 
         model_labels = list(hf_pipeline.model.config.label2id or {})
-        if self.labels is not None and set(self.labels) != set(model_labels):
+        unknown_labels = set(self.injection_labels) - set(model_labels)
+        if unknown_labels:
             msg = (
-                f"The provided labels do not match the labels of the model. "
-                f"Provided labels: {self.labels}. Model labels: {model_labels}."
+                f"The injection labels {sorted(unknown_labels)} are not labels of the model. "
+                f"Model labels: {model_labels}. Set `injection_labels` to the model's attack labels."
             )
             raise ValueError(msg)
-        self._check_injection_labels(model_labels)
 
         if self._effective_max_length is None:
-            max_length = hf_pipeline.tokenizer.model_max_length if hf_pipeline.tokenizer else None
-            if max_length is None or max_length > _MAX_SANE_MODEL_LENGTH:
-                max_positions = getattr(hf_pipeline.model.config, "max_position_embeddings", None)
-                if max_positions is None:
-                    msg = "Could not determine the maximum input length of the model. Set `max_length` explicitly."
-                    raise ValueError(msg)
-                max_length = max_positions - _POSITION_OFFSET
-            self._effective_max_length = max_length
+            limits = []
+            # Tokenizers without a configured limit, like the default model's, report VERY_LARGE_INTEGER (1e30)
+            if hf_pipeline.tokenizer and hf_pipeline.tokenizer.model_max_length < VERY_LARGE_INTEGER:
+                limits.append(hf_pipeline.tokenizer.model_max_length)
+            max_positions = getattr(hf_pipeline.model.config, "max_position_embeddings", None)
+            if max_positions is not None:
+                limits.append(max_positions - _POSITION_OFFSET)
+            if not limits:
+                msg = "Could not determine the maximum input length of the model. Set `max_length` explicitly."
+                raise ValueError(msg)
+            self._effective_max_length = min(limits)
 
         # A window must be longer than the overlap, otherwise long texts get no windows and are never checked
         tokenizer = hf_pipeline.tokenizer
         if tokenizer and (
-            self._effective_max_length - tokenizer.num_special_tokens_to_add() - _DECODE_MARGIN <= _WINDOW_OVERLAP
+            self._effective_max_length - tokenizer.num_special_tokens_to_add() - _DECODE_MARGIN <= self.window_overlap
         ):
-            msg = f"`max_length` is too small for windows overlapping by {_WINDOW_OVERLAP} tokens."
+            msg = (
+                f"`max_length` {self._effective_max_length} is too small for windows overlapping by "
+                f"{self.window_overlap} tokens. Lower `window_overlap` or raise `max_length`."
+            )
             raise ValueError(msg)
 
         # Set only once every check passed, so a failed warm_up() can be retried
         self.pipeline = hf_pipeline
-
-    def _check_injection_labels(self, labels: list[str]) -> None:
-        unknown_labels = set(self.injection_labels) - set(labels)
-        if unknown_labels:
-            msg = (
-                f"The injection labels {sorted(unknown_labels)} are not labels of the model. "
-                f"Model labels: {labels}. Set `injection_labels` to the model's attack labels."
-            )
-            raise ValueError(msg)
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -255,7 +253,6 @@ class PromptInjectionClassifier:
         return default_to_dict(
             self,
             model=self.huggingface_pipeline_kwargs["model"],
-            labels=self.labels,
             injection_labels=self.injection_labels,
             threshold=self.threshold,
             roles=[role.value for role in self.roles],
@@ -264,10 +261,11 @@ class PromptInjectionClassifier:
             token=self.token,
             huggingface_pipeline_kwargs=huggingface_pipeline_kwargs,
             max_length=self.max_length,
+            window_overlap=self.window_overlap,
         )
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "PromptInjectionClassifier":
+    def from_dict(cls, data: dict[str, Any]) -> "TransformersPromptInjectionRouter":
         """
         Deserializes the component from a dictionary.
 
@@ -368,9 +366,9 @@ class PromptInjectionClassifier:
         if len(token_ids) <= window_size:
             return [text]
 
-        step = window_size - _WINDOW_OVERLAP
+        step = window_size - self.window_overlap
         return tokenizer.batch_decode(
-            [token_ids[start : start + window_size] for start in range(0, len(token_ids) - _WINDOW_OVERLAP, step)]
+            [token_ids[start : start + window_size] for start in range(0, len(token_ids) - self.window_overlap, step)]
         )
 
 

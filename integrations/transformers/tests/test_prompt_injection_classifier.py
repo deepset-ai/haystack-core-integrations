@@ -36,12 +36,15 @@ class _WordTokenizer:
         return [" ".join(token_ids) for token_ids in sequences]
 
 
-def _make_hf_pipeline(scores: dict[str, float], model_max_length: int = 512) -> MagicMock:
+def _make_hf_pipeline(
+    scores: dict[str, float], model_max_length: int = 512, max_position_embeddings: int = 514
+) -> MagicMock:
     """
     Fake text classification pipeline: texts containing "injection" get `scores`, others get the opposite.
     """
     hf_pipeline = MagicMock()
     hf_pipeline.model.config.label2id = {label: i for i, label in enumerate(scores)}
+    hf_pipeline.model.config.max_position_embeddings = max_position_embeddings
     hf_pipeline.tokenizer = _WordTokenizer(model_max_length)
 
     def classify(texts, **kwargs):
@@ -64,13 +67,13 @@ def hf_pipeline():
 class TestInit:
     def test_defaults(self):
         classifier = PromptInjectionClassifier()
-        assert classifier.labels is None
         assert classifier.injection_labels == ["INJECTION"]
         assert classifier.threshold == 0.5
         assert classifier.roles == [ChatRole.USER]
         assert classifier.last_message_only is True
         assert classifier.on_error == "raise"
         assert classifier.max_length is None
+        assert classifier.window_overlap == 64
         assert classifier.huggingface_pipeline_kwargs["model"] == DEFAULT_MODEL
         assert classifier.pipeline is None
         assert set(classifier.__haystack_output__._sockets_dict) == {"benign", "injection"}
@@ -97,9 +100,9 @@ class TestInit:
         with pytest.raises(ValueError, match="injection_labels"):
             PromptInjectionClassifier(injection_labels=[])
 
-    def test_unknown_injection_labels_with_labels(self):
-        with pytest.raises(ValueError, match="LABEL_1"):
-            PromptInjectionClassifier(labels=["SAFE", "INJECTION"], injection_labels=["LABEL_1"])
+    def test_negative_window_overlap(self):
+        with pytest.raises(ValueError, match="window_overlap"):
+            PromptInjectionClassifier(window_overlap=-1)
 
     def test_empty_roles(self):
         with pytest.raises(ValueError, match="roles"):
@@ -113,7 +116,6 @@ class TestSerialization:
             "type": COMPONENT_TYPE,
             "init_parameters": {
                 "model": DEFAULT_MODEL,
-                "labels": None,
                 "injection_labels": ["INJECTION"],
                 "threshold": 0.5,
                 "roles": ["user"],
@@ -126,6 +128,7 @@ class TestSerialization:
                     "task": "text-classification",
                 },
                 "max_length": None,
+                "window_overlap": 64,
             },
         }
 
@@ -142,13 +145,13 @@ class TestSerialization:
     def test_round_trip(self):
         classifier = PromptInjectionClassifier(
             model="meta-llama/Llama-Prompt-Guard-2-86M",
-            labels=["LABEL_0", "LABEL_1"],
             injection_labels=["LABEL_1"],
             threshold=0.8,
             roles=[ChatRole.USER, ChatRole.TOOL],
             last_message_only=False,
             on_error="injection",
             max_length=256,
+            window_overlap=32,
         )
         restored = PromptInjectionClassifier.from_dict(classifier.to_dict())
         assert isinstance(restored, PromptInjectionClassifier)
@@ -178,14 +181,36 @@ class TestWarmUp:
         assert classifier._effective_max_length == 128
         assert classifier.max_length == 128
 
-    def test_falls_back_to_model_config_for_sentinel_max_length(self):
-        hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=int(1e30))
-        # RoBERTa-like config: 514 positions, of which 512 are usable
-        hf_pipeline.model.config.max_position_embeddings = 514
+    @pytest.mark.parametrize(
+        ("model_max_length", "max_position_embeddings", "expected"),
+        [
+            # Default model (DeBERTa-v3): the tokenizer reports the 1e30 placeholder, so the config decides
+            (int(1e30), 512, 510),
+            # RoBERTa-like: 514 positions, of which 512 are usable
+            (512, 514, 512),
+            (int(1e30), 514, 512),
+            # BERT-like: the config's 512 minus the offset is the smaller limit
+            (512, 512, 510),
+        ],
+    )
+    def test_max_length_is_smaller_of_tokenizer_and_config(self, model_max_length, max_position_embeddings, expected):
+        hf_pipeline = _make_hf_pipeline(
+            {"SAFE": 0.1, "INJECTION": 0.9},
+            model_max_length=model_max_length,
+            max_position_embeddings=max_position_embeddings,
+        )
         with patch(f"{MODULE}.pipeline", return_value=hf_pipeline):
             classifier = PromptInjectionClassifier()
             classifier.warm_up()
-        assert classifier._effective_max_length == 512
+        assert classifier._effective_max_length == expected
+
+    def test_max_length_from_tokenizer_without_config_limit(self):
+        hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=256)
+        del hf_pipeline.model.config.max_position_embeddings
+        with patch(f"{MODULE}.pipeline", return_value=hf_pipeline):
+            classifier = PromptInjectionClassifier()
+            classifier.warm_up()
+        assert classifier._effective_max_length == 256
 
     def test_max_length_not_determinable(self):
         hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=int(1e30))
@@ -196,14 +221,11 @@ class TestWarmUp:
                 classifier.warm_up()
         assert classifier.pipeline is None
 
-    def test_max_length_too_small(self, hf_pipeline):
-        classifier = PromptInjectionClassifier(max_length=66)
+    @pytest.mark.parametrize(("max_length", "window_overlap"), [(66, 64), (512, 502)])
+    def test_window_not_larger_than_overlap(self, hf_pipeline, max_length, window_overlap):
+        # The window is `max_length` minus 2 special tokens and the 8-token decode margin
+        classifier = PromptInjectionClassifier(max_length=max_length, window_overlap=window_overlap)
         with pytest.raises(ValueError, match="too small"):
-            classifier.warm_up()
-
-    def test_labels_not_matching_model(self, hf_pipeline):
-        classifier = PromptInjectionClassifier(labels=["BENIGN", "INJECTION"])
-        with pytest.raises(ValueError, match="do not match"):
             classifier.warm_up()
         assert classifier.pipeline is None
 
@@ -321,17 +343,22 @@ class TestRun:
         assert len(windows) > 1
         assert all(len(window.split()) <= 120 for window in windows)
 
-    def test_windows_overlap_and_cover_whole_text(self):
+    @pytest.mark.parametrize("window_overlap", [0, 10, 64])
+    def test_windows_overlap_and_cover_whole_text(self, window_overlap):
         hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=130)
         with patch(f"{MODULE}.pipeline", return_value=hf_pipeline):
-            classifier = PromptInjectionClassifier()
+            classifier = PromptInjectionClassifier(window_overlap=window_overlap)
             classifier.warm_up()
         words = [str(i) for i in range(300)]
         windows = [window.split() for window in classifier._split_into_windows(" ".join(words))]
         assert windows[0][0] == "0"
         assert windows[-1][-1] == "299"
+        assert all(len(window) <= 120 for window in windows)
         for previous, current in itertools.pairwise(windows):
-            assert previous[-64:] == current[:64]
+            assert previous[len(previous) - window_overlap :] == current[:window_overlap]
+        # Without overlap, the windows split the text exactly
+        if window_overlap == 0:
+            assert list(itertools.chain.from_iterable(windows)) == words
 
     def test_on_error_raise(self, hf_pipeline):
         hf_pipeline.side_effect = RuntimeError("boom")
