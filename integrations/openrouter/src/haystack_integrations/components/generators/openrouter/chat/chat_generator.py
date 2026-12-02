@@ -190,7 +190,7 @@ class OpenRouterChatGenerator(OpenAIChatGenerator):
     messages = [ChatMessage.from_user("What's Natural Language Processing?")]
 
     client = OpenRouterChatGenerator(
-        model="deepseek/deepseek-r1",
+        model="deepseek/deepseek-r1-0528",
         generation_kwargs={"reasoning": {"effort": "high"}},
     )
     response = client.run(messages)

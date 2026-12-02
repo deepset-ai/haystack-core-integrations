@@ -366,7 +366,7 @@ class TestOpenRouterChatGeneratorIntegration:
         callback = CollectorCallback() if streaming else None
         chat_messages = [ChatMessage.from_user("If x + 3 = 7, what is x?")]
         component = OpenRouterChatGenerator(
-            model="deepseek/deepseek-r1",
+            model="deepseek/deepseek-r1-0528",
             streaming_callback=callback,
             generation_kwargs={"reasoning": {"effort": "high"}, "max_tokens": 1000},
         )
