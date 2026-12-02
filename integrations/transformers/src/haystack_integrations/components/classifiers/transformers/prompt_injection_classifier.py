@@ -121,6 +121,8 @@ class PromptInjectionClassifier:
             What to do when classification fails. `"raise"` raises the exception.
             `"injection"` logs the error and routes the messages to `injection`, adding the error to the
             `prompt_injection_error` metadata field of the checked messages.
+            It applies to errors while classifying in `run()`; errors loading the model in `warm_up()` are always
+            raised.
         :param device:
             The device on which the model is loaded. If `None`, the default device is automatically
             selected. If a device/device map is specified in `huggingface_pipeline_kwargs`, it overrides this parameter.
