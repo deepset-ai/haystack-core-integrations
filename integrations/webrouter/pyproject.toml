@@ -52,7 +52,6 @@ fmt-check = "ruff check {args} && ruff format --check {args}"
 
 [tool.hatch.envs.test]
 dependencies = [
-    "httpx",
     "pytest",
     "pytest-asyncio",
     "pytest-cov",

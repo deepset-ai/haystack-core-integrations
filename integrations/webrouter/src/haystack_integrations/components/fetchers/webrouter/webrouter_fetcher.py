@@ -6,9 +6,15 @@ from typing import Any, Literal
 
 from haystack import Document, component, default_from_dict, default_to_dict, logging
 from haystack.utils import Secret
-from web_router import AsyncWebRouter, ExtractResponse, WebRouter
+from web_router import AsyncWebRouter, ConfigurationError, ExtractResponse, WebRouter
 
 logger = logging.getLogger(__name__)
+
+_CONFIGURATION_ERROR = (
+    "WebRouter provider configuration failed. Configure API keys through this component's provider_keys mapping, "
+    "for example provider_keys={'tavily': Secret.from_env_var('TAVILY_API_KEY')}. "
+    "Environment credentials are not discovered automatically."
+)
 
 
 @component
@@ -21,7 +27,7 @@ class WebRouterFetcher:
 
     No API key is required. By default only keyless providers are used; credentials in the process environment
     are not discovered automatically. To use a keyed provider, pass its key explicitly through `provider_keys`,
-    for example `provider_keys={"tavily": Secret.from_env_var("MY_TAVILY_KEY")}`. Only the named Secrets are resolved.
+    for example `provider_keys={"tavily": Secret.from_env_var("TAVILY_API_KEY")}`. Only the named Secrets are resolved.
     See the [WebRouter documentation](https://docs.webrouter.net) for the providers.
 
     ### Usage example
@@ -155,7 +161,10 @@ class WebRouterFetcher:
         self.warm_up()
         assert self._router is not None  # noqa: S101
 
-        response = self._router.extract(urls, **self._params(extract_params))
+        try:
+            response = self._router.extract(urls, **self._params(extract_params))
+        except ConfigurationError as error:
+            raise ConfigurationError(_CONFIGURATION_ERROR) from error
         return self._parse_response(response)
 
     @component.output_types(documents=list[Document], meta=dict[str, Any])
@@ -184,7 +193,10 @@ class WebRouterFetcher:
         await self.warm_up_async()
         assert self._async_router is not None  # noqa: S101
 
-        response = await self._async_router.extract(urls, **self._params(extract_params))
+        try:
+            response = await self._async_router.extract(urls, **self._params(extract_params))
+        except ConfigurationError as error:
+            raise ConfigurationError(_CONFIGURATION_ERROR) from error
         return self._parse_response(response)
 
     def _params(self, extract_params: dict[str, Any] | None) -> dict[str, Any]:

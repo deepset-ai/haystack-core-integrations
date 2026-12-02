@@ -104,8 +104,7 @@ jobs:
           path: python-coverage-comment-action-webrouter.txt
 
       - name: Run integration tests
-        # If integration tests consume API credits, run them only on Linux and on the minimum Python version supported
-        # if: matrix.python-version == '3.11' && runner.os == 'Linux'
+        if: matrix.python-version == '3.11' && runner.os == 'Linux'
         run: hatch run test:integration-cov-append-retry
 
       - name: Store combined coverage
