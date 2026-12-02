@@ -14,4 +14,4 @@ Refer to the general [Contribution Guidelines](https://github.com/deepset-ai/hay
 
 To run integration tests locally, you need Docker containers running a few Text Embeddings Inference (TEI) servers. Use the provided `docker-compose.yml` file to start the containers: `docker compose up -d`.
 
-The tests that call the Hugging Face Inference API are skipped unless `HF_TOKEN` is set as an evironment variable.
+The tests that call the Hugging Face Inference API are skipped unless `HF_TOKEN` is set as an environment variable.

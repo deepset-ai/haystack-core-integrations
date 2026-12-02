@@ -55,7 +55,7 @@ class LaraDocumentTranslator:
         reasoning: bool = False,
     ) -> None:
         """
-        Creats an instance of the LaraDocumentTranslator component.
+        Creates an instance of the LaraDocumentTranslator component.
 
         :param access_key_id:
             Lara API access key ID. Defaults to the `LARA_ACCESS_KEY_ID` environment variable.
