@@ -239,6 +239,11 @@ class TestDocumentStoreUnit:
         assert result == {"ok": "x", "also_ok": None}
         assert "bad" in caplog.text and "worse" in caplog.text
 
+    def test_filter_metadata_keeps_list_values(self):
+        meta = {"tags": ["a", "b"], "pages": [1, 2], "mixed": ["a", 1], "empty": []}
+        result = ChromaDocumentStore._filter_metadata(meta)
+        assert result == {"tags": ["a", "b"], "pages": [1, 2]}
+
     def test_convert_document_to_chroma_rejects_non_document(self):
         with pytest.raises(ValueError, match="must contain a list of objects of type Document"):
             ChromaDocumentStore._convert_document_to_chroma("not a document")  # type: ignore[arg-type]
@@ -336,6 +341,24 @@ class TestDocumentStore(
         )
 
         assert [document.id for document in document_store.filter_documents(filters=filters)] == expected_ids
+
+    def test_update_by_filter_with_list_metadata(self, document_store: ChromaDocumentStore):
+        document_store.write_documents(
+            [
+                Document(id="1", content="first", meta={"lang": "en", "tags": ["draft"]}),
+                Document(id="2", content="second", meta={"lang": "de", "tags": ["draft"]}),
+            ]
+        )
+
+        updated = document_store.update_by_filter(
+            filters={"field": "meta.lang", "operator": "==", "value": "en"},
+            meta={"tags": ["draft", "reviewed"]},
+        )
+
+        assert updated == 1
+        documents = {document.id: document for document in document_store.filter_documents()}
+        assert documents["1"].meta["tags"] == ["draft", "reviewed"]
+        assert documents["2"].meta["tags"] == ["draft"]
 
     def test_delete_by_filter_metadata_id(self, document_store: ChromaDocumentStore):
         document_store.write_documents(
