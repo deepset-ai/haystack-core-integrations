@@ -1,5 +1,26 @@
 # Changelog
 
+## [integrations/ollama-v7.2.2] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - keep the underlying error in OllamaDocumentEmbedder.run_async (#4357)
+
+
+## [integrations/ollama-v7.2.1] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - send tool_name with tool results (#4338)
+
+
+## [integrations/ollama-v7.2.0] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - apply init generation_kwargs in OllamaTextEmbedder and OllamaDocumentEmbedder (#4266)
+
+
 ## [integrations/ollama-v7.1.1] - 2026-11-26
 
 ### 🐛 Bug Fixes

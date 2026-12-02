@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/mariadb-v1.0.2] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- *(mariadb)* Handle empty lists in 'in' and 'not in' filters (#4340)
+
+
 ## [integrations/mariadb-v1.0.1] - 2026-11-13
 
 ### 🐛 Bug Fixes
