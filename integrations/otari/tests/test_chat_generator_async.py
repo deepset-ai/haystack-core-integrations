@@ -15,7 +15,7 @@ from haystack_integrations.components.generators.otari import OtariChatGenerator
 
 from .conftest import OTARI_API_BASE_URL, requires_api_key
 
-DEFAULT_MODEL = "openai:gpt-5-mini"
+DEFAULT_MODEL = "openai:gpt-6.1-terra"
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def mock_async_chat_completion():
     ) as mock_chat_completion_create:
         mock_chat_completion_create.return_value = ChatCompletion(
             id="foo",
-            model="gpt-5-mini-2025-08-07",
+            model="gpt-6.1-terra",
             object="chat.completion",
             choices=[
                 Choice(
@@ -73,6 +73,36 @@ class TestOtariChatGeneratorAsync:
         assert reply.text == "Hello world!"
         assert reply.meta["usage"]["cost_usd"] == "0.000279"
 
+    @pytest.mark.parametrize(
+        ("model", "use_tools", "generation_kwargs", "expected_reasoning_effort"),
+        [
+            ("openai:gpt-6.1-terra", True, {}, "none"),
+            ("openai/gpt-6.1-terra", True, {}, "none"),
+            ("openai:gpt-6.1-terra", True, {"reasoning_effort": "low"}, "low"),
+            ("openai:gpt-6.1-terra", False, {}, None),
+            ("openai:gpt-4.1", True, {}, None),
+        ],
+    )
+    async def test_run_async_reasoning_effort_default_with_tools(
+        self,
+        chat_messages,
+        tools,
+        mock_async_chat_completion,
+        monkeypatch,
+        model,
+        use_tools,
+        generation_kwargs,
+        expected_reasoning_effort,
+    ):
+        monkeypatch.setenv("OTARI_API_KEY", "fake-api-key")
+        component = OtariChatGenerator(model=model)
+        await component.run_async(
+            chat_messages, tools=tools if use_tools else None, generation_kwargs=generation_kwargs
+        )
+
+        _, kwargs = mock_async_chat_completion.call_args
+        assert kwargs.get("reasoning_effort") == expected_reasoning_effort
+
     @requires_api_key
     @pytest.mark.integration
     async def test_live_run_async(self):
@@ -82,7 +112,7 @@ class TestOtariChatGeneratorAsync:
         assert len(results["replies"]) == 1
         message = results["replies"][0]
         assert "Paris" in message.text
-        assert "gpt-5-mini" in message.meta["model"]
+        assert "gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
     @requires_api_key

@@ -60,7 +60,7 @@ def mock_async_chat_completion():
     ) as mock_chat_completion_create:
         completion = ChatCompletion(
             id="foo",
-            model="openai/gpt-5-mini",
+            model="openai/gpt-6.1-terra",
             object="chat.completion",
             choices=[
                 Choice(
@@ -129,6 +129,36 @@ class TestCometAPIChatGeneratorAsync:
         assert len(response["replies"]) == 1
         assert [isinstance(reply, ChatMessage) for reply in response["replies"]]
 
+    @pytest.mark.parametrize(
+        ("model", "use_tools", "generation_kwargs", "expected_reasoning_effort"),
+        [
+            ("gpt-6.1-terra", True, {}, "none"),
+            ("gpt-6.1-terra", True, {"reasoning_effort": "low"}, "low"),
+            ("gpt-6.1-terra", False, {}, None),
+            ("gpt-4.1", True, {}, None),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_run_async_reasoning_effort_default_with_tools(
+        self,
+        chat_messages,
+        tools,
+        mock_async_chat_completion,
+        monkeypatch,
+        model,
+        use_tools,
+        generation_kwargs,
+        expected_reasoning_effort,
+    ):
+        monkeypatch.setenv("COMET_API_KEY", "fake-api-key")
+        component = CometAPIChatGenerator(model=model)
+        await component.run_async(
+            chat_messages, tools=tools if use_tools else None, generation_kwargs=generation_kwargs
+        )
+
+        _, kwargs = mock_async_chat_completion.call_args
+        assert kwargs.get("reasoning_effort") == expected_reasoning_effort
+
     @pytest.mark.skipif(
         not os.environ.get("COMET_API_KEY", None),
         reason="Export an env var called COMET_API_KEY containing the OpenAI API key to run this test.",
@@ -142,7 +172,7 @@ class TestCometAPIChatGeneratorAsync:
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
-        assert "gpt-5-mini" in message.meta["model"]
+        assert "gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
     @pytest.mark.skipif(
@@ -168,7 +198,7 @@ class TestCometAPIChatGeneratorAsync:
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
 
-        assert "gpt-5-mini" in message.meta["model"]
+        assert "gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
         assert counter > 1

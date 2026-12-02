@@ -26,18 +26,18 @@ PIIErrorAction = Literal["pass", "block", "stop"]
 
 # Marks a message the hook has already checked, so registering the hook at several points checks each message once.
 _CHECKED_META_KEY = "pii_checked"
-# Same key Haystack's own hooks use to mark synthetic reminders, which compaction then treats as non-task messages.
+# Key Haystack's own hooks use to mark synthetic reminders; the hook leaves these messages unchecked.
 _SYSTEM_REMINDER_META_KEY = "system_reminder"
 _STOP_REASON = "pii_detected"
 _SEVERITY: dict[str, int] = {"none": 0, "pass": 0, "redact": 1, "block": 2, "stop": 3}
 _DEFAULT_BLOCK_MESSAGE = "[This message was removed because it contained sensitive information.]"
-_PII_REMINDER = (
-    "A message was removed because it contained sensitive information ({entities}). "
-    "Do not ask for, repeat, or guess this information. If the user provided it, tell them it cannot be accepted."
+# Notes for the model, appended after `block_message` in a blocked message's text.
+_PII_NOTE = (
+    "Detected: {entities}. Do not ask for, repeat, or guess this information. "
+    "If the user provided it, tell them it cannot be accepted."
 )
-_ERROR_REMINDER = (
-    "A message was removed because it could not be checked for sensitive information. "
-    "Continue without it, and do not ask for it to be repeated."
+_ERROR_NOTE = (
+    "The check for sensitive information failed. Continue without this message, and do not ask for it to be repeated."
 )
 
 
@@ -112,8 +112,9 @@ class PresidioPIIHook:
     an action, and a message takes the strictest action among its entities:
 
     - `"redact"` (default): Presidio's anonymizer replaces each entity with a placeholder such as `<PERSON>`.
-    - `"block"`: The message's text is replaced with `block_message`. Mid-run, a system reminder is added telling the
-      model the message was removed; once the run is exiting, the reply is replaced without a reminder.
+    - `"block"`: The message's text is replaced with `block_message`, followed by a note telling the model which
+      entity types were found and not to ask for or repeat them. The Agent's final reply gets `block_message` alone,
+      since it goes to the user.
     - `"stop"`: The message is redacted and the run stops before the next LLM call, with `exit_reason` set to
       `"pii_detected"`.
 
@@ -136,9 +137,6 @@ class PresidioPIIHook:
       runs, so PII in the reply cannot be stopped in that mode.
     - Because the model only sees placeholders, the tool-call arguments it writes contain placeholders too, so a tool
       that needs the real value (for example, an email address to send to) receives `<EMAIL_ADDRESS>`.
-    - If the hook runs at `after_tool` and blocks the result of a tool in `exit_conditions`, the reminder becomes the
-      Agent's last message. Read the tool result from `result["messages"]` instead of `result["last_message"]`.
-    - After an `on_exit` hook keeps the run going, messages blocked later in the run get no reminder.
 
     Each run records its decision on the hook's tracing span under `haystack.agent.hook.pii.*`: how many messages it
     checked, whether anything was found, the action taken, the count of each entity type, and whether Presidio failed.
@@ -186,7 +184,8 @@ class PresidioPIIHook:
         :param on_error: What to do with a message when Presidio raises an error while checking it:
             `"block"` (default) replaces it with `block_message`, `"stop"` also stops the run, and `"pass"` leaves
             the message unchanged, which can let PII through.
-        :param block_message: The text that replaces the text of a blocked message.
+        :param block_message: The text that replaces the text of a blocked message. Except in the Agent's final reply,
+            a note for the model follows it.
         :param models: Advanced override: spaCy model configurations, each with `"lang_code"` and `"model_name"`
             keys, for example `[{"lang_code": "fr", "model_name": "fr_core_news_md"}]`. If `None`, the model is
             selected from `SPACY_DEFAULT_MODELS` based on `language`.
@@ -257,10 +256,7 @@ class PresidioPIIHook:
         if not to_check:
             return
 
-        # Exit hooks run after the final reply; a reminder appended then would become the Agent's last message.
-        mid_run = state.data.get("exit_reason") is None
         rewritten = list(messages)
-        reminders: list[ChatMessage] = []
         entity_counts: Counter[str] = Counter()
         run_action = "none"
         errored = False
@@ -269,6 +265,8 @@ class PresidioPIIHook:
 
         for index in to_check:
             message = messages[index]
+            # The final reply goes to the user, so a block there gets no note for the model.
+            final_reply = index == len(messages) - 1 and message.role == ChatRole.ASSISTANT
             texts = _checked_texts(message=message)
             inputs.extend(texts)
 
@@ -284,9 +282,8 @@ class PresidioPIIHook:
                 # Nothing was detected, so there is nothing to redact: a failed message is blocked or left as is.
                 action: str = self.on_error
                 if action != "pass":
-                    rewritten[index] = self._replace_content(message=message, replacements=repeat(self.block_message))
-                    if mid_run:
-                        reminders.append(self._reminder(text=_ERROR_REMINDER))
+                    block_text = self.block_message if final_reply else f"{self.block_message} {_ERROR_NOTE}"
+                    rewritten[index] = self._replace_content(message=message, replacements=repeat(block_text))
             else:
                 found = Counter(result.entity_type for results in findings for result in results)
                 entity_counts.update(found)
@@ -296,10 +293,9 @@ class PresidioPIIHook:
                     default="none",
                 )
                 if action == "block":
-                    rewritten[index] = self._replace_content(message=message, replacements=repeat(self.block_message))
-                    if mid_run:
-                        entity_list = ", ".join(sorted(found))
-                        reminders.append(self._reminder(text=_PII_REMINDER.format(entities=entity_list)))
+                    note = _PII_NOTE.format(entities=", ".join(sorted(found)))
+                    block_text = self.block_message if final_reply else f"{self.block_message} {note}"
+                    rewritten[index] = self._replace_content(message=message, replacements=repeat(block_text))
                 elif action in ("redact", "stop"):
                     anonymized = [self._anonymize(text=t, results=r) for t, r in zip(texts, findings, strict=True)]
                     rewritten[index] = self._replace_content(message=message, replacements=anonymized)
@@ -311,7 +307,7 @@ class PresidioPIIHook:
                 rewritten[index] = replace(message, _meta={**message.meta, _CHECKED_META_KEY: True})
             outputs.extend(_checked_texts(message=rewritten[index]))
 
-        state.set("messages", rewritten + reminders, handler_override=replace_values)
+        state.set("messages", rewritten, handler_override=replace_values)
         self._trace(
             checked=len(to_check),
             action=run_action,
@@ -394,11 +390,6 @@ class PresidioPIIHook:
         replacement_iter = iter(replacements)
         content = _map_texts(message=message, fn=lambda _: next(replacement_iter))
         return replace(message, _content=content, _meta={**message.meta, _CHECKED_META_KEY: True})
-
-    @staticmethod
-    def _reminder(text: str) -> ChatMessage:
-        """Build a system reminder the hook itself will skip on later runs."""
-        return ChatMessage.from_user(text, meta={_SYSTEM_REMINDER_META_KEY: True, _CHECKED_META_KEY: True})
 
     @staticmethod
     def _trace(

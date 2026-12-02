@@ -98,6 +98,21 @@ class TestMarkItDownConverter:
         assert result["documents"][0].content == "# Hello\n\nThis is converted markdown."
         converter._converter.convert_stream.assert_called_once()
 
+    def test_run_preserves_bytestream_metadata(self, mock_result):
+        source_meta = {"file_path": "/original/input.txt", "author": "Alice", "language": "en"}
+        bytestream = ByteStream(data=b"Hello local text", mime_type="text/plain", meta=source_meta.copy())
+        converter = MarkItDownConverter()
+        converter._converter = MagicMock()
+        converter._converter.convert_stream.return_value = mock_result
+
+        result = converter.run(sources=[bytestream])
+        assert result["documents"][0].meta == {**source_meta, "file_path": "input.txt"}
+        assert bytestream.meta == source_meta
+
+        overrides = {"file_path": "alias.txt", "author": "Bob"}
+        result = converter.run(sources=[bytestream], meta=overrides)
+        assert result["documents"][0].meta == {**source_meta, **overrides}
+
     def test_run_with_meta(self, mock_result, tmp_path):
         txt_file = tmp_path / "test.txt"
         txt_file.write_text("Hello world")
