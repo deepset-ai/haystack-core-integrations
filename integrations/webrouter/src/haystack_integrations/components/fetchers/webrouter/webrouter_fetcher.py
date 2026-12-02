@@ -13,7 +13,8 @@ logger = logging.getLogger(__name__)
 _CONFIGURATION_ERROR = (
     "WebRouter provider configuration failed. Configure API keys through this component's provider_keys mapping, "
     "for example provider_keys={'tavily': Secret.from_env_var('TAVILY_API_KEY')}. "
-    "Environment credentials are not discovered automatically."
+    "Environment credentials are not discovered automatically. Only keyless and API-key-only providers "
+    "can be configured here; providers needing other constructor credentials or settings are not supported."
 )
 
 
@@ -28,6 +29,13 @@ class WebRouterFetcher:
     No API key is required. By default only keyless providers are used; credentials in the process environment
     are not discovered automatically. To use a keyed provider, pass its key explicitly through `provider_keys`,
     for example `provider_keys={"tavily": Secret.from_env_var("TAVILY_API_KEY")}`. Only the named Secrets are resolved.
+    This component accepts only keyless or API-key-only provider configuration. Each `provider_keys` entry
+    is forwarded as `api_key`; other constructor credentials and settings are not exposed.
+    With WebRouter 0.17, API-key configuration is available for `nimble`, `tavily`, `exa`, `linkup`,
+    `firecrawl`, `webiq`, `keenable`, `deepseek`, `specstream`, `apify` and `browserbase`; keyless routing
+    and keyless providers such as `jina` are also available. `oxylabs` (username/password or `web_api_key`)
+    and `brightdata` (token plus zone) cannot be configured through this component.
+
     See the [WebRouter documentation](https://docs.webrouter.net) for the providers.
 
     ### Usage example
@@ -61,6 +69,7 @@ class WebRouterFetcher:
             A provider that cannot return the requested format is skipped, or raises an error when set as `provider`.
         :param extract_params:
             Additional keyword arguments passed to `WebRouter.extract`, such as `timeout` or `provider_options`.
+            A `format` key here takes precedence over `content_format`.
             See the [WebRouter extract reference](https://docs.webrouter.net) for the full list.
         :param provider_keys:
             Explicit mapping of provider names to API key Secrets. Resolved during warm-up and passed as

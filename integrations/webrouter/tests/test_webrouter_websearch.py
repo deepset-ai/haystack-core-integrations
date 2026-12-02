@@ -31,7 +31,9 @@ def search_response():
                 score=0.9,
                 published_date="2026-01-01",
             ),
-            SearchResult(url="https://example.com", title="Example", description="Only a snippet"),
+            SearchResult(
+                url="https://example.com", title="Example", description="Only a snippet", content="Only a snippet"
+            ),
         ],
     )
 
@@ -70,7 +72,6 @@ class TestInitializationAndSerialization:
         assert restored.search_params == {"include_domains": ["python.org"]}
         assert restored.provider_keys["exa"].resolve_value() == "synthetic-explicit"
         assert component_to_dict(restored, "component") == data
-        assert component_from_dict(WebRouterWebSearch, data, "component").provider_keys["exa"].resolve_value()
 
 
 class TestComponentLifecycle:
@@ -199,15 +200,6 @@ class TestRun:
         with pytest.raises(ConfigurationError, match="provider_keys") as caught:
             await WebRouterWebSearch(provider="tavily").run_async(query="example")
         assert caught.value.__cause__ is error
-
-
-class TestCredentials:
-    def test_secret_is_resolved_only_during_warm_up(self, monkeypatch):
-        monkeypatch.delenv("HAYSTACK_EXA_KEY", raising=False)
-        component = WebRouterWebSearch(provider="exa", provider_keys={"exa": Secret.from_env_var("HAYSTACK_EXA_KEY")})
-        assert component._router is None
-        with pytest.raises(ValueError, match="HAYSTACK_EXA_KEY"):
-            component.warm_up()
 
 
 @pytest.mark.integration

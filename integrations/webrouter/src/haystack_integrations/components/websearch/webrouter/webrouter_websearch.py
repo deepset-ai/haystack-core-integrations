@@ -13,7 +13,8 @@ logger = logging.getLogger(__name__)
 _CONFIGURATION_ERROR = (
     "WebRouter provider configuration failed. Configure API keys through this component's provider_keys mapping, "
     "for example provider_keys={'tavily': Secret.from_env_var('TAVILY_API_KEY')}. "
-    "Environment credentials are not discovered automatically."
+    "Environment credentials are not discovered automatically. Only keyless and API-key-only providers "
+    "can be configured here; providers needing other constructor credentials or settings are not supported."
 )
 
 
@@ -28,6 +29,14 @@ class WebRouterWebSearch:
     No API key is required. By default only keyless providers are used; credentials in the process environment
     are not discovered automatically. To use a keyed provider, pass its key explicitly through `provider_keys`,
     for example `provider_keys={"tavily": Secret.from_env_var("TAVILY_API_KEY")}`. Only the named Secrets are resolved.
+    This component accepts only keyless or API-key-only provider configuration. Each `provider_keys` entry
+    is forwarded as `api_key`; other constructor credentials and settings are not exposed.
+    With WebRouter 0.17, API-key configuration is available for `nimble`, `tavily`, `you`, `brave`, `exa`,
+    `parallel`, `perplexity`, `linkup`, `seltz`, `webiq`, `octen`, `keirolabs`, `keenable`, `deepseek`,
+    `valyu`, `specstream`, `firecrawl` and `apify`; `you-mcp`, `exa-mcp` and `parallel-mcp` work keylessly.
+    `agentcore` and the LiteLLM proxy providers need additional credentials or endpoint settings and cannot
+    be configured through this component.
+
     See the [WebRouter documentation](https://docs.webrouter.net) for the providers.
 
     ### Usage example
@@ -150,6 +159,10 @@ class WebRouterWebSearch:
             - `documents`: One Document per result. `content` holds the fullest text the provider returned for
               the result, and `meta` holds `title`, `url`, `provider` and, when known, `published_date`.
             - `links`: The URLs of the results.
+        :raises web_router.ConfigurationError:
+            The selected provider cannot be configured; supported API keys are supplied through `provider_keys`.
+        :raises web_router.WebRouterError:
+            No provider can serve the search or the backend request fails.
         """
         self.warm_up()
         assert self._router is not None  # noqa: S101
@@ -176,6 +189,10 @@ class WebRouterWebSearch:
             - `documents`: One Document per result. `content` holds the fullest text the provider returned for
               the result, and `meta` holds `title`, `url`, `provider` and, when known, `published_date`.
             - `links`: The URLs of the results.
+        :raises web_router.ConfigurationError:
+            The selected provider cannot be configured; supported API keys are supplied through `provider_keys`.
+        :raises web_router.WebRouterError:
+            No provider can serve the search or the backend request fails.
         """
         await self.warm_up_async()
         assert self._async_router is not None  # noqa: S101
@@ -202,7 +219,7 @@ class WebRouterWebSearch:
             meta: dict[str, Any] = {"title": result.title, "url": result.url, "provider": response.provider}
             if result.published_date:
                 meta["published_date"] = result.published_date
-            documents.append(Document(content=result.content or result.description, meta=meta, score=result.score))
+            documents.append(Document(content=result.content, meta=meta, score=result.score))
             links.append(result.url)
 
         logger.debug(
