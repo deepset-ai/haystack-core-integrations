@@ -45,11 +45,11 @@ class TestGoogleGenAIDecisionsTextRouter:
         router = GoogleGenAIDecisionsTextRouter(labels=["billing", "technical"])
         assert router.model == "gemini-decision-1"
         assert router.min_confidence is None
-        assert set(router.__haystack_output__._sockets_dict) == {"billing", "technical"}
+        assert set(router.__haystack_output__._sockets_dict) == {"billing", "technical", "refused"}
 
     def test_init_with_min_confidence_adds_low_confidence_output(self):
         router = GoogleGenAIDecisionsTextRouter(labels=LABELS, min_confidence=0.6)
-        assert set(router.__haystack_output__._sockets_dict) == {"billing", "technical", "low_confidence"}
+        assert set(router.__haystack_output__._sockets_dict) == {"billing", "technical", "refused", "low_confidence"}
 
     def test_init_builds_choice_question(self):
         router = GoogleGenAIDecisionsTextRouter(labels=["billing", "technical"], instructions="Which team?")
@@ -66,6 +66,7 @@ class TestGoogleGenAIDecisionsTextRouter:
             {"labels": ["billing", "billing"]},
             {"labels": ["billing", ""]},
             {"labels": ["a", "low_confidence"]},
+            {"labels": ["a", "refused"]},
             {"labels": ["a", "b"], "min_confidence": 1.5},
             {"labels": ["a", "b"], "min_confidence": -0.1},
         ],
@@ -111,7 +112,7 @@ class TestGoogleGenAIDecisionsTextRouter:
         router = GoogleGenAIDecisionsTextRouter(labels=LABELS)
         router._client = MagicMock()
         router._client.decisions.create.return_value = _response("sales")
-        with pytest.raises(ValueError, match="configured labels"):
+        with pytest.raises(ValueError, match="unexpected answer"):
             router.run(text="hi")
 
     def test_close(self):
@@ -160,14 +161,29 @@ class TestGoogleGenAIDecisionsTextRouter:
         router._client.decisions.create.return_value = _response(confidence=0.8)
         assert router.run(text="ok") == {"billing": "ok"}
 
-    def test_run_no_answer_raises(self):
-        router = GoogleGenAIDecisionsTextRouter(labels=LABELS)
+    @pytest.mark.parametrize("min_confidence", [None, 0.9])
+    def test_run_blocked_prompt_goes_to_refused(self, min_confidence):
+        router = GoogleGenAIDecisionsTextRouter(labels=LABELS, min_confidence=min_confidence)
         router._client = MagicMock()
         router._client.decisions.create.return_value = CreateDecisionResponse.model_validate(
             {"prompt_feedback": {"block_reason": "safety"}}
         )
-        with pytest.raises(ValueError, match="safety"):
-            router.run(text="blocked")
+        assert router.run(text="blocked") == {"refused": "blocked"}
+
+    def test_run_no_answer_without_block_reason_raises(self):
+        router = GoogleGenAIDecisionsTextRouter(labels=LABELS)
+        router._client = MagicMock()
+        router._client.decisions.create.return_value = CreateDecisionResponse.model_validate({})
+        with pytest.raises(ValueError, match="no answer"):
+            router.run(text="hi")
+
+    async def test_run_async_blocked_prompt_goes_to_refused(self):
+        router = GoogleGenAIDecisionsTextRouter(labels=LABELS)
+        router._async_client = MagicMock()
+        router._async_client.decisions.create = AsyncMock(
+            return_value=CreateDecisionResponse.model_validate({"prompt_feedback": {"block_reason": "safety"}})
+        )
+        assert await router.run_async(text="blocked") == {"refused": "blocked"}
 
     def test_run_invalid_input(self):
         with pytest.raises(TypeError):

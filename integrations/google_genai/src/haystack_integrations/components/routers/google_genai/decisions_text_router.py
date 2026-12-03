@@ -16,6 +16,8 @@ from haystack_integrations.common.google_genai.utils import (
 )
 
 _LOW_CONFIDENCE = "low_confidence"
+_REFUSED = "refused"
+_RESERVED_OUTPUT_NAMES = (_LOW_CONFIDENCE, _REFUSED)
 _QUESTION_ID = "route"
 
 
@@ -28,6 +30,10 @@ class GoogleGenAIDecisionsTextRouter:
     probabilities. The component has one output per label. When `min_confidence` is set, it also has a
     `low_confidence` output that receives the text whenever the answer's `confidence` is below the threshold, so
     uncertain texts can go to a fallback such as an LLM or a human.
+
+    The component always has a `refused` output. Gemini has no refusal answer, so a text goes there when the API
+    blocks the prompt (the response has no answers and a `prompt_feedback.block_reason`), independently of
+    `min_confidence`.
 
     ### Usage example
 
@@ -66,7 +72,7 @@ class GoogleGenAIDecisionsTextRouter:
         :param labels:
             The labels to route between, each becoming an output connection. Pass a dict of label to description to
             tell the model what each label means. Requires between 2 and 255 unique, non-empty string labels.
-            `low_confidence` is reserved and can't be used as a label.
+            `low_confidence` and `refused` are reserved output names and can't be used as labels.
         :param instructions:
             The question the model answers by picking one of the labels.
         :param model:
@@ -82,8 +88,7 @@ class GoogleGenAIDecisionsTextRouter:
             Maximum number of retries after a failed request. If `None`, the SDK default is used.
         :raises ValueError:
             If `labels` has fewer than two or more than 255 entries, has empty or duplicated labels, or contains
-            `low_confidence`, or if `min_confidence` is outside
-            0 to 1.
+            a reserved output name (`low_confidence`, `refused`), or if `min_confidence` is outside 0 to 1.
         """
         if not 2 <= len(labels) <= 255 or any(not isinstance(label, str) or not label for label in labels):  # noqa: PLR2004
             msg = "`labels` must contain between 2 and 255 non-empty string labels."
@@ -91,8 +96,8 @@ class GoogleGenAIDecisionsTextRouter:
         if len(set(labels)) != len(labels):
             msg = "`labels` must be unique."
             raise ValueError(msg)
-        if _LOW_CONFIDENCE in labels:
-            msg = f"`{_LOW_CONFIDENCE}` is reserved for the low confidence output and can't be used as a label."
+        if set(labels).intersection(_RESERVED_OUTPUT_NAMES):
+            msg = "`low_confidence` and `refused` are reserved output names and can't be used as labels."
             raise ValueError(msg)
         if min_confidence is not None and not 0 <= min_confidence <= 1:
             msg = f"`min_confidence` must be between 0 and 1, got {min_confidence}."
@@ -116,7 +121,7 @@ class GoogleGenAIDecisionsTextRouter:
             "criteria": {label: description or "" for label, description in criteria.items()},
         }
 
-        outputs = list(labels)
+        outputs = [*labels, _REFUSED]
         if min_confidence is not None:
             outputs.append(_LOW_CONFIDENCE)
         component.set_output_types(self, **dict.fromkeys(outputs, str))
@@ -193,16 +198,21 @@ class GoogleGenAIDecisionsTextRouter:
         :param response:
             The Decisions API response for the text.
         :returns:
-            A dictionary mapping `low_confidence` to the text if `min_confidence` is set and the answer's `confidence`
-            is below it, otherwise mapping the picked label to the text.
+            A dictionary mapping `refused` to the text if the API blocked the prompt, or `low_confidence` if
+            `min_confidence` is set and the answer's `confidence` is below it, otherwise mapping the picked label to
+            the text.
         :raises ValueError:
-            If the response has no answer for a configured label, for example because the prompt was blocked.
+            If the response has no answer for a configured label and the prompt wasn't blocked.
         """
         answer = (response.answers or {}).get(_QUESTION_ID)
-        if answer is None or getattr(answer, "type", None) != "choice" or answer.choice not in self.labels:
+        if answer is None:
             feedback = response.prompt_feedback
-            reason = f" (block reason: {feedback.block_reason})" if feedback and feedback.block_reason else ""
-            msg = f"The Decisions API returned no answer for one of the configured labels{reason}."
+            if feedback and feedback.block_reason:
+                return {_REFUSED: text}
+            msg = "The Decisions API returned no answer for the text."
+            raise ValueError(msg)
+        if getattr(answer, "type", None) != "choice" or answer.choice not in self.labels:
+            msg = "The Decisions API returned an unexpected answer instead of a configured label."
             raise ValueError(msg)
         if self.min_confidence is not None and answer.confidence < self.min_confidence:
             return {_LOW_CONFIDENCE: text}
@@ -215,11 +225,11 @@ class GoogleGenAIDecisionsTextRouter:
         :param text:
             The text to route.
         :returns:
-            A dictionary with a single key, the picked label or `low_confidence`, mapped to the input text.
+            A dictionary with a single key, the picked label, `low_confidence` or `refused`, mapped to the input text.
         :raises TypeError:
             If `text` is not a string.
         :raises ValueError:
-            If the Decisions API returns no answer for a configured label.
+            If the Decisions API returns no answer, or one that isn't a configured label, without blocking the prompt.
         """
         if not isinstance(text, str):
             msg = "GoogleGenAIDecisionsTextRouter expects a str as input."
@@ -245,11 +255,11 @@ class GoogleGenAIDecisionsTextRouter:
         :param text:
             The text to route.
         :returns:
-            A dictionary with a single key, the picked label or `low_confidence`, mapped to the input text.
+            A dictionary with a single key, the picked label, `low_confidence` or `refused`, mapped to the input text.
         :raises TypeError:
             If `text` is not a string.
         :raises ValueError:
-            If the Decisions API returns no answer for a configured label.
+            If the Decisions API returns no answer, or one that isn't a configured label, without blocking the prompt.
         """
         if not isinstance(text, str):
             msg = "GoogleGenAIDecisionsTextRouter expects a str as input."
