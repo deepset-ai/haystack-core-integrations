@@ -162,6 +162,8 @@ class WebRouterFetcher:
               `published_date` in `meta`.
             - `meta`: Request-level metadata: `provider`, the provider that served the call, and `failures`,
               a list of `{"url": ..., "error": ...}` for the URLs that could not be read.
+        :raises web_router.ConfigurationError:
+            The selected provider cannot be configured; supported API keys are supplied through `provider_keys`.
         :raises web_router.WebRouterError:
             If no URL could be read, or no provider could serve the call.
         """
@@ -194,6 +196,8 @@ class WebRouterFetcher:
               `published_date` in `meta`.
             - `meta`: Request-level metadata: `provider`, the provider that served the call, and `failures`,
               a list of `{"url": ..., "error": ...}` for the URLs that could not be read.
+        :raises web_router.ConfigurationError:
+            The selected provider cannot be configured; supported API keys are supplied through `provider_keys`.
         :raises web_router.WebRouterError:
             If no URL could be read, or no provider could serve the call.
         """
