@@ -347,7 +347,7 @@ class TestMistralChatGeneratorAsync:
     @pytest.mark.asyncio
     async def test_handle_async_stream_response_with_thinking_blocks(self):
         def make_chunk(content, role=None, finish_reason=None):
-            # the OpenAI SDK builds stream chunks without validation, so Mistral's list `content` stays a list
+            # built without validation, so a list `content` stays a list
             delta = ChoiceDelta.model_construct(role=role, content=content, tool_calls=None)
             choice = ChoiceChunk.model_construct(index=0, delta=delta, finish_reason=finish_reason, logprobs=None)
             return ChatCompletionChunk.model_construct(
@@ -356,7 +356,7 @@ class TestMistralChatGeneratorAsync:
 
         async def stream():
             yield make_chunk("", role="assistant")
-            # the switch from thinking to text arrives as both blocks in one delta
+            # thinking and text in one delta
             yield make_chunk(
                 [
                     {

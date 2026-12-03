@@ -111,15 +111,13 @@ def _convert_mistral_chunk_to_streaming_chunks(
     """
     Convert a Mistral streaming chunk to StreamingChunks, splitting thinking from text.
 
-    Reasoning models stream `delta.content` as a list of typed `thinking` and `text` blocks instead of a string.
-    A `StreamingChunk` holds only one of reasoning or text, so such a delta becomes a reasoning chunk followed by a
-    text chunk. String deltas pass through the OpenAI converter, with `index` and `start` adjusted when text
-    follows reasoning.
+    Reasoning models stream `delta.content` as a list of `thinking` and `text` blocks. A delta with both becomes a
+    reasoning chunk followed by a text chunk.
     """
     choice = chunk.choices[0] if chunk.choices else None
     reasoning: ReasoningContent | None = None
     if choice is not None and isinstance(choice.delta.content, list):
-        # replace the block list with its joined text so the OpenAI converter fills meta, finish reason and tool calls
+        # pass only the text on to the OpenAI converter
         text, reasoning = _parse_mistral_content(choice.delta.content)
         delta = choice.delta.model_copy(update={"content": text})
         chunk = chunk.model_copy(update={"choices": [choice.model_copy(update={"delta": delta})]})
@@ -128,12 +126,12 @@ def _convert_mistral_chunk_to_streaming_chunks(
         chunk=chunk, previous_chunks=previous_chunks, component_info=component_info
     )
     has_payload = bool(payload_chunk.content or payload_chunk.tool_calls)
-    # the last chunk with reasoning, text or tool calls tells which block the stream is currently in
+    # the block the stream is currently in
     last_block = next((c for c in reversed(previous_chunks) if c.reasoning or c.content or c.tool_calls), None)
 
     streaming_chunks: list[StreamingChunk] = []
     if reasoning is not None:
-        # reasoning continues the current reasoning block, or opens a new block after text or tool calls
+        # continue a reasoning block, or open a new one
         if last_block is None:
             index, start = 0, True
         elif last_block.reasoning is not None:
@@ -145,7 +143,7 @@ def _convert_mistral_chunk_to_streaming_chunks(
             reasoning=reasoning,
             index=index,
             start=start,
-            # a reasoning-only delta replaces the converted chunk, so it carries the finish reason and meta
+            # a reasoning-only delta carries the finish reason
             finish_reason=None if has_payload else payload_chunk.finish_reason,
             component_info=component_info,
             meta=payload_chunk.meta if not has_payload else {**payload_chunk.meta, "finish_reason": None},
@@ -156,11 +154,19 @@ def _convert_mistral_chunk_to_streaming_chunks(
         last_block = reasoning_chunk
 
     if payload_chunk.content and last_block is not None:
-        # the OpenAI converter puts all text at index 0 and marks only the second chunk of a stream as start
+        # text after reasoning opens a new block
         if last_block.reasoning is not None:
             payload_chunk = replace(payload_chunk, index=(last_block.index or 0) + 1, start=True)
         elif last_block.content:
             payload_chunk = replace(payload_chunk, index=last_block.index, start=False)
+    elif payload_chunk.tool_calls and last_block is not None:
+        # move tool calls past the previous block; later tool calls keep the same shift
+        previous_tool_chunk = next((c for c in reversed(previous_chunks) if c.tool_calls), None)
+        if previous_tool_chunk is not None and previous_tool_chunk.tool_calls:
+            offset = (previous_tool_chunk.index or 0) - previous_tool_chunk.tool_calls[0].index
+        else:
+            offset = (last_block.index or 0) + 1
+        payload_chunk = replace(payload_chunk, index=payload_chunk.tool_calls[0].index + offset)
     streaming_chunks.append(payload_chunk)
     return streaming_chunks
 
@@ -540,12 +546,12 @@ class MistralChatGenerator(OpenAIChatGenerator):
                     chunk=chunk, previous_chunks=chunks, component_info=component_info
                 ):
                     chunks.append(streaming_chunk)
-                    # sync callbacks are also accepted in async runs, so only await async ones
+                    # sync callbacks are allowed here too
                     callback_result = callback(streaming_chunk)
                     if inspect.isawaitable(callback_result):
                         await callback_result
         except asyncio.CancelledError:
-            # shield the close so the stream is released even though the task is being cancelled
+            # close the stream even though the task is cancelled
             await asyncio.shield(chat_completion.close())
             raise
         return [_convert_streaming_chunks_to_chat_message(chunks=chunks)]
