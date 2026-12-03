@@ -625,7 +625,7 @@ def test_build_config_skips_auto_language_detection_when_already_set() -> None:
 @patch(CONVERTER_MODULE + ".extract_file_sync")
 def test_run_expands_directory_sources(mock_extract: MagicMock, tmp_path: Path, make_mock_result) -> None:
     (tmp_path / "a.txt").write_text("a")
-    (tmp_path / "b.txt").write_text("b")
+    (tmp_path / "b").write_text("b")
     mock_extract.return_value = make_mock_result(content="text")
 
     converter = KreuzbergConverter(batch=False)
