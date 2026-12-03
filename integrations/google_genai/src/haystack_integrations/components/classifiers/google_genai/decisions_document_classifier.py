@@ -9,31 +9,22 @@ from typing import Any
 
 from google.genai import Client
 from google.genai.client import AsyncClient
-from google.genai.errors import APIError
 
-# The Decisions API raises its own error type, which the SDK doesn't export publicly yet
-from google.genai._gaos.errors import GenAiError  # isort: skip
+# The Decisions API raises its own errors, which the SDK doesn't export publicly yet
+from google.genai._interactions_errors import GeminiNextGenAPIClientError  # isort: skip
 from haystack import Document, component, default_to_dict, logging
 from haystack.utils import Secret
 
-from haystack_integrations.common.google_genai.utils import _get_client
+from haystack_integrations.common.google_genai.utils import (
+    _DECISIONS_API_VERSION,
+    _decisions_model_name,
+    _get_client,
+)
 
 logger = logging.getLogger(__name__)
 
 _QUESTION_TYPES = ("choice", "score", "noul")
 _ERROR_FIELD = "classification_error"
-_REQUEST_ERRORS = (GenAiError, APIError)
-
-
-# The Decisions API is served from v1beta
-_API_VERSION = "v1beta"
-
-
-def _model_name(model: str) -> str:
-    """
-    Returns the model name in the `models/{model}` format the Decisions API expects.
-    """
-    return model if model.startswith("models/") else f"models/{model}"
 
 
 def _prepare_question(question: dict[str, Any]) -> dict[str, Any]:
@@ -200,6 +191,22 @@ class GoogleGenAIDecisionsDocumentClassifier:
                 async_client=True,
             )
 
+    def close(self) -> None:
+        """
+        Closes the synchronous Google GenAI client.
+        """
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    async def close_async(self) -> None:
+        """
+        Closes the asynchronous Google GenAI client.
+        """
+        if self._async_client is not None:
+            await self._async_client.aclose()
+            self._async_client = None
+
     def to_dict(self) -> dict[str, Any]:
         """
         Serializes the component to a dictionary.
@@ -230,8 +237,8 @@ class GoogleGenAIDecisionsDocumentClassifier:
             The Decisions API response for the document.
         :returns:
             A copy of the document with the answers under `meta[metadata_field]` and no `classification_error`, and
-            `True` to mark it as classified. If the prompt was blocked or an answer is missing, a copy with the
-            reason under `meta["classification_error"]` and `False`.
+            `True` to mark it as classified. If the response has no answers, for example because the prompt was
+            blocked, a copy with the reason under `meta["classification_error"]` and `False`.
         """
         answers = response.answers or {}
         if not answers:
@@ -245,8 +252,12 @@ class GoogleGenAIDecisionsDocumentClassifier:
         meta = {key: value for key, value in document.meta.items() if key != _ERROR_FIELD}
         return replace(document, meta={**meta, self.metadata_field: serialized}), True
 
-    def _text(self, document: Document) -> Any:
-        return document.content if self.classification_field is None else document.meta.get(self.classification_field)
+    def _text_to_classify(self, document: Document) -> str | None:
+        """
+        Returns `content`, or `meta[classification_field]` if set; `None` if missing, empty, or not a string.
+        """
+        text = document.content if self.classification_field is None else document.meta.get(self.classification_field)
+        return text if isinstance(text, str) and text else None
 
     def _classify(self, client: Client, document: Document) -> tuple[Document, bool]:
         """
@@ -259,17 +270,20 @@ class GoogleGenAIDecisionsDocumentClassifier:
         :returns:
             A copy of the document with the answers under `meta[metadata_field]` and `True`, or a copy with the reason
             under `meta["classification_error"]` and `False` if the document has no text or its request failed.
-        :raises GenAiError:
+        :raises GeminiNextGenAPIClientError:
             If the request fails and `raise_on_failure` is `True`.
         """
-        text = self._text(document)
-        if not text:
+        text = self._text_to_classify(document)
+        if text is None:
             return replace(document, meta={**document.meta, _ERROR_FIELD: "Document has no text to classify."}), False
         try:
             response = client.decisions.create(
-                model=_model_name(self.model), api_version=_API_VERSION, input=text, questions=self._api_questions
+                model=_decisions_model_name(self.model),
+                api_version=_DECISIONS_API_VERSION,
+                input=text,
+                questions=self._api_questions,
             )
-        except _REQUEST_ERRORS as error:
+        except GeminiNextGenAPIClientError as error:
             if self.raise_on_failure:
                 raise
             logger.warning("Classifying document {document_id} failed: {error}", document_id=document.id, error=error)
@@ -291,18 +305,21 @@ class GoogleGenAIDecisionsDocumentClassifier:
         :returns:
             A copy of the document with the answers under `meta[metadata_field]` and `True`, or a copy with the reason
             under `meta["classification_error"]` and `False` if the document has no text or its request failed.
-        :raises GenAiError:
+        :raises GeminiNextGenAPIClientError:
             If the request fails and `raise_on_failure` is `True`.
         """
-        text = self._text(document)
-        if not text:
+        text = self._text_to_classify(document)
+        if text is None:
             return replace(document, meta={**document.meta, _ERROR_FIELD: "Document has no text to classify."}), False
         try:
             async with semaphore:
                 response = await client.decisions.create(
-                    model=_model_name(self.model), api_version=_API_VERSION, input=text, questions=self._api_questions
+                    model=_decisions_model_name(self.model),
+                    api_version=_DECISIONS_API_VERSION,
+                    input=text,
+                    questions=self._api_questions,
                 )
-        except _REQUEST_ERRORS as error:
+        except GeminiNextGenAPIClientError as error:
             if self.raise_on_failure:
                 raise
             logger.warning("Classifying document {document_id} failed: {error}", document_id=document.id, error=error)
@@ -324,7 +341,7 @@ class GoogleGenAIDecisionsDocumentClassifier:
               answer.
             - `failed_documents`: The documents that have no text to classify or whose request failed, with the
               reason in `meta["classification_error"]`.
-        :raises GenAiError:
+        :raises GeminiNextGenAPIClientError:
             If a request fails and `raise_on_failure` is `True`.
         """
         self.warm_up()
@@ -354,7 +371,7 @@ class GoogleGenAIDecisionsDocumentClassifier:
               answer.
             - `failed_documents`: The documents that have no text to classify or whose request failed, with the
               reason in `meta["classification_error"]`.
-        :raises GenAiError:
+        :raises GeminiNextGenAPIClientError:
             If a request fails and `raise_on_failure` is `True`.
         """
         await self.warm_up_async()

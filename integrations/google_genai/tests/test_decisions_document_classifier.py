@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-from google.genai._gaos.errors import GenAiError
 from google.genai._gaos.types.decisions.createdecisionresponse import CreateDecisionResponse
+from google.genai._interactions_errors import GeminiNextGenAPIClientError, NotFoundError
 from haystack import Document, Pipeline
+from haystack.utils import Secret
 
 from haystack_integrations.components.classifiers.google_genai import GoogleGenAIDecisionsDocumentClassifier
 
@@ -47,8 +48,13 @@ ANSWERS = {
 }
 
 
-def _error(message: str = "boom") -> GenAiError:
-    return GenAiError(message, raw_response=httpx.Response(500, text=message))
+def _error(message: str = "boom") -> NotFoundError:
+    # The error the Decisions API raises for an unknown model
+    return NotFoundError(
+        message,
+        response=httpx.Response(404, text=message, request=httpx.Request("POST", "https://example.com")),
+        body=None,
+    )
 
 
 def _response(data: dict | None = None) -> CreateDecisionResponse:
@@ -109,11 +115,24 @@ class TestGoogleGenAIDecisionsDocumentClassifier:
         assert params["max_workers"] == 5
         assert params["metadata_field"] == "google_genai_decisions"
 
-    def test_pipeline_serialization_round_trip(self):
+    def test_pipeline_serialization_round_trip(self, monkeypatch):
+        monkeypatch.setenv("CUSTOM_API_KEY", "custom-key")
+        clf = GoogleGenAIDecisionsDocumentClassifier(
+            questions=QUESTIONS,
+            model="custom-model",
+            api_key=Secret.from_env_var("CUSTOM_API_KEY", strict=False),
+            classification_field="summary",
+            metadata_field="answers",
+            timeout=10,
+            max_retries=2,
+            max_workers=5,
+            raise_on_failure=True,
+        )
         pipeline = Pipeline()
-        pipeline.add_component("clf", GoogleGenAIDecisionsDocumentClassifier(questions=QUESTIONS))
-        loaded = Pipeline.loads(pipeline.dumps())
-        assert loaded.get_component("clf").questions == QUESTIONS
+        pipeline.add_component("clf", clf)
+        loaded = Pipeline.loads(pipeline.dumps()).get_component("clf")
+        assert loaded.to_dict() == clf.to_dict()
+        assert loaded.api_key.resolve_value() == "custom-key"
 
     def test_run_stores_answers_in_meta(self, classifier):
         doc = Document(content="Charged twice, refund please", meta={"source": "a"})
@@ -146,6 +165,27 @@ class TestGoogleGenAIDecisionsDocumentClassifier:
         assert clf._client.decisions.create.call_args.kwargs["input"] == "from meta"
         assert len(result["documents"]) == 1
 
+    def test_run_non_string_classification_field_is_failed(self):
+        clf = GoogleGenAIDecisionsDocumentClassifier(questions=QUESTIONS, classification_field="n")
+        clf._client = MagicMock()
+        result = clf.run(documents=[Document(content="ignored", meta={"n": 3})])
+        assert len(result["failed_documents"]) == 1
+        clf._client.decisions.create.assert_not_called()
+
+    def test_close(self, classifier):
+        client = classifier._client
+        classifier.close()
+        client.close.assert_called_once()
+        assert classifier._client is None
+
+    async def test_close_async(self):
+        clf = GoogleGenAIDecisionsDocumentClassifier(questions=QUESTIONS)
+        client = clf._async_client = MagicMock()
+        client.aclose = AsyncMock()
+        await clf.close_async()
+        client.aclose.assert_awaited_once()
+        assert clf._async_client is None
+
     def test_run_document_without_text_is_failed(self, classifier):
         result = classifier.run(documents=[Document(content=None), Document(content="ok")])
         assert len(result["documents"]) == 1
@@ -162,7 +202,7 @@ class TestGoogleGenAIDecisionsDocumentClassifier:
         clf = GoogleGenAIDecisionsDocumentClassifier(questions=QUESTIONS, raise_on_failure=True)
         clf._client = MagicMock()
         clf._client.decisions.create.side_effect = _error()
-        with pytest.raises(GenAiError):
+        with pytest.raises(GeminiNextGenAPIClientError):
             clf.run(documents=[Document(content="text")])
 
     def test_run_blocked_prompt_goes_to_failed_documents(self, classifier):

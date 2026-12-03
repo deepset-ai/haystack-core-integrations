@@ -9,21 +9,14 @@ from google.genai.client import AsyncClient
 from haystack import component, default_to_dict
 from haystack.utils import Secret
 
-from haystack_integrations.common.google_genai.utils import _get_client
+from haystack_integrations.common.google_genai.utils import (
+    _DECISIONS_API_VERSION,
+    _decisions_model_name,
+    _get_client,
+)
 
 _LOW_CONFIDENCE = "low_confidence"
 _QUESTION_ID = "route"
-
-
-# The Decisions API is served from v1beta
-_API_VERSION = "v1beta"
-
-
-def _model_name(model: str) -> str:
-    """
-    Returns the model name in the `models/{model}` format the Decisions API expects.
-    """
-    return model if model.startswith("models/") else f"models/{model}"
 
 
 @component
@@ -72,7 +65,8 @@ class GoogleGenAIDecisionsTextRouter:
 
         :param labels:
             The labels to route between, each becoming an output connection. Pass a dict of label to description to
-            tell the model what each label means. `low_confidence` is reserved and can't be used as a label.
+            tell the model what each label means. Requires between 2 and 255 unique, non-empty string labels.
+            `low_confidence` is reserved and can't be used as a label.
         :param instructions:
             The question the model answers by picking one of the labels.
         :param model:
@@ -87,11 +81,15 @@ class GoogleGenAIDecisionsTextRouter:
         :param max_retries:
             Maximum number of retries after a failed request. If `None`, the SDK default is used.
         :raises ValueError:
-            If `labels` has fewer than two entries or contains `low_confidence`, or if `min_confidence` is outside
+            If `labels` has fewer than two or more than 255 entries, has empty or duplicated labels, or contains
+            `low_confidence`, or if `min_confidence` is outside
             0 to 1.
         """
-        if len(labels) < 2:  # noqa: PLR2004
-            msg = "`labels` must contain at least two labels."
+        if not 2 <= len(labels) <= 255 or any(not isinstance(label, str) or not label for label in labels):  # noqa: PLR2004
+            msg = "`labels` must contain between 2 and 255 non-empty string labels."
+            raise ValueError(msg)
+        if len(set(labels)) != len(labels):
+            msg = "`labels` must be unique."
             raise ValueError(msg)
         if _LOW_CONFIDENCE in labels:
             msg = f"`{_LOW_CONFIDENCE}` is reserved for the low confidence output and can't be used as a label."
@@ -152,6 +150,22 @@ class GoogleGenAIDecisionsTextRouter:
                 async_client=True,
             )
 
+    def close(self) -> None:
+        """
+        Closes the synchronous Google GenAI client.
+        """
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    async def close_async(self) -> None:
+        """
+        Closes the asynchronous Google GenAI client.
+        """
+        if self._async_client is not None:
+            await self._async_client.aclose()
+            self._async_client = None
+
     def to_dict(self) -> dict[str, Any]:
         """
         Serializes the component to a dictionary.
@@ -182,13 +196,13 @@ class GoogleGenAIDecisionsTextRouter:
             A dictionary mapping `low_confidence` to the text if `min_confidence` is set and the answer's `confidence`
             is below it, otherwise mapping the picked label to the text.
         :raises ValueError:
-            If the response has no usable answer, for example because the prompt was blocked.
+            If the response has no answer for a configured label, for example because the prompt was blocked.
         """
         answer = (response.answers or {}).get(_QUESTION_ID)
-        if answer is None or getattr(answer, "type", None) != "choice":
+        if answer is None or getattr(answer, "type", None) != "choice" or answer.choice not in self.labels:
             feedback = response.prompt_feedback
             reason = f" (block reason: {feedback.block_reason})" if feedback and feedback.block_reason else ""
-            msg = f"The Decisions API returned no answer for the text{reason}."
+            msg = f"The Decisions API returned no answer for one of the configured labels{reason}."
             raise ValueError(msg)
         if self.min_confidence is not None and answer.confidence < self.min_confidence:
             return {_LOW_CONFIDENCE: text}
@@ -205,7 +219,7 @@ class GoogleGenAIDecisionsTextRouter:
         :raises TypeError:
             If `text` is not a string.
         :raises ValueError:
-            If the Decisions API returns no answer for the text.
+            If the Decisions API returns no answer for a configured label.
         """
         if not isinstance(text, str):
             msg = "GoogleGenAIDecisionsTextRouter expects a str as input."
@@ -215,8 +229,8 @@ class GoogleGenAIDecisionsTextRouter:
         assert self._client is not None  # noqa: S101  # mypy: the client is created by warm_up above
 
         response = self._client.decisions.create(
-            model=_model_name(self.model),
-            api_version=_API_VERSION,
+            model=_decisions_model_name(self.model),
+            api_version=_DECISIONS_API_VERSION,
             input=text,
             questions={_QUESTION_ID: self._question},
         )
@@ -235,7 +249,7 @@ class GoogleGenAIDecisionsTextRouter:
         :raises TypeError:
             If `text` is not a string.
         :raises ValueError:
-            If the Decisions API returns no answer for the text.
+            If the Decisions API returns no answer for a configured label.
         """
         if not isinstance(text, str):
             msg = "GoogleGenAIDecisionsTextRouter expects a str as input."
@@ -245,8 +259,8 @@ class GoogleGenAIDecisionsTextRouter:
         assert self._async_client is not None  # noqa: S101  # mypy: the client is created by warm_up_async above
 
         response = await self._async_client.decisions.create(
-            model=_model_name(self.model),
-            api_version=_API_VERSION,
+            model=_decisions_model_name(self.model),
+            api_version=_DECISIONS_API_VERSION,
             input=text,
             questions={_QUESTION_ID: self._question},
         )
