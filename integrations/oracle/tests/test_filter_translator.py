@@ -96,6 +96,21 @@ def test_not_logical():
     assert sql.startswith("(NOT ")
 
 
+def test_not_logical_negates_all_conditions():
+    sql, params = _translate(
+        {
+            "operator": "NOT",
+            "conditions": [
+                {"field": "meta.lang", "operator": "==", "value": "de"},
+                {"field": "meta.year", "operator": "==", "value": 2020},
+            ],
+        }
+    )
+    assert sql.startswith("(NOT (")
+    assert " AND " in sql
+    assert sorted(params.values(), key=str) == [2020, "de"]
+
+
 def test_not_of_empty_in_list():
     sql, params = _translate(
         {
