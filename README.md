@@ -4,8 +4,8 @@
 
 | Name                                                                                |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |------------------------------------------------------------------------------------ | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/generators/openrouter/chat/chat\_generator.py |      143 |        3 |       64 |        4 |     97% |60-\>63, 77, 436, 450 |
-| **TOTAL**                                                                           |  **143** |    **3** |   **64** |    **4** | **97%** |           |
+| src/haystack\_integrations/components/generators/openrouter/chat/chat\_generator.py |      136 |        3 |       60 |        2 |     97% |150-\>147, 362-\>356, 364-367 |
+| **TOTAL**                                                                           |  **136** |    **3** |   **60** |    **2** | **97%** |           |
 
 
 ## Setup coverage badge
