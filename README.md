@@ -13,9 +13,9 @@
 | src/haystack\_integrations/components/retrievers/opensearch/utils.py                           |        8 |        0 |        4 |        0 |    100% |           |
 | src/haystack\_integrations/document\_stores/opensearch/auth.py                                 |       61 |        0 |        4 |        0 |    100% |           |
 | src/haystack\_integrations/document\_stores/opensearch/document\_store.py                      |      830 |       61 |      270 |       31 |     91% |254-\>257, 259-\>exit, 315-\>318, 333-\>335, 337, 398, 425-426, 435-444, 518, 620-\>630, 623, 706-\>709, 738-741, 758-764, 983-985, 1014-1016, 1050-1052, 1086-1088, 1101-1103, 1272, 1390-1392, 1420, 1422-\>1421, 1530, 1549-1551, 1554-\>1558, 1635, 1654-1656, 1659-\>1663, 1731-1732, 1911-\>1910, 1948-\>1947, 1950-\>1947, 1979-1980, 1985, 2023-2024, 2029, 2206, 2258, 2280 |
-| src/haystack\_integrations/document\_stores/opensearch/filters.py                              |      201 |        3 |      118 |        3 |     98% |19-20, 26-\>28, 55 |
+| src/haystack\_integrations/document\_stores/opensearch/filters.py                              |      204 |        3 |      120 |        3 |     98% |19-20, 26-\>28, 55 |
 | src/haystack\_integrations/document\_stores/opensearch/opensearch\_scripts.py                  |        2 |        0 |        0 |        0 |    100% |           |
-| **TOTAL**                                                                                      | **1525** |   **73** |  **486** |   **48** | **94%** |           |
+| **TOTAL**                                                                                      | **1528** |   **73** |  **488** |   **48** | **94%** |           |
 
 
 ## Setup coverage badge
