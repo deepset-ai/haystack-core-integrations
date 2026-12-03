@@ -354,6 +354,9 @@ class TransformersPromptInjectionRouter:
         )
 
     def _split_into_windows(self, text: str) -> list[str]:
+        """
+        Splits `text` into overlapping windows that fit the model, or one window if it fits or there's no tokenizer.
+        """
         assert self.pipeline is not None and self._effective_max_length is not None  # noqa: S101
         tokenizer = self.pipeline.tokenizer
         if tokenizer is None:
@@ -371,6 +374,9 @@ class TransformersPromptInjectionRouter:
 
 
 def _message_texts(message: ChatMessage) -> list[str]:
+    """
+    Returns the texts of `message` to classify: its text parts and the text of its tool call results.
+    """
     texts = list(message.texts)
     for tool_call_result in message.tool_call_results:
         if isinstance(tool_call_result.result, str):
@@ -381,6 +387,9 @@ def _message_texts(message: ChatMessage) -> list[str]:
 
 
 def _with_meta(messages: list[ChatMessage], metas: dict[int, dict[str, Any]]) -> list[ChatMessage]:
+    """
+    Returns copies of `messages` with `metas[i]` merged into the meta of message `i`, leaving the input unchanged.
+    """
     return [
         replace(message, _meta={**message.meta, **metas[i]}) if i in metas else message
         for i, message in enumerate(messages)
