@@ -555,6 +555,11 @@ topic:DX:
 topic:security:
   - changed-files:
       - any-glob-to-any-file: ["SECURITY.md"]
+integration:webrouter:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/webrouter/**/*"
+      - any-glob-to-any-file: ".github/workflows/webrouter.yml"
+
 integration:whisper:
   - changed-files:
       - any-glob-to-any-file: "integrations/whisper/**/*"
