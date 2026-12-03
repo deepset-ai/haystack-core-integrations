@@ -478,18 +478,37 @@ class ChromaDocumentStore:
         return self._get_result_to_documents(result)
 
     @staticmethod
-    def _filter_metadata(meta: dict[str, Any]) -> dict[str, str | int | float | bool | None]:
+    def _is_supported_metadata_value(value: Any) -> bool:
+        """
+        Checks whether Chroma can store a metadata value.
+
+        Chroma stores `str`, `int`, `float` and `bool` values, and non-empty lists whose items all share one of those
+        types.
+        """
+        if isinstance(value, SUPPORTED_TYPES_FOR_METADATA_VALUES):
+            return True
+        return (
+            isinstance(value, list)
+            and len(value) > 0
+            and type(value[0]) in SUPPORTED_TYPES_FOR_METADATA_VALUES
+            and all(isinstance(item, type(value[0])) for item in value)
+        )
+
+    @staticmethod
+    def _filter_metadata(
+        meta: dict[str, Any],
+    ) -> dict[str, SUPPORTED_METADATA_VALUES_TYPE | list[SUPPORTED_METADATA_VALUES_TYPE] | None]:
         """
         Filters metadata to only include supported types for Chroma.
 
         returns:
             A new dictionary with only valid metadata values.
         """
-        valid_meta: dict[str, str | int | float | bool | None] = {}
+        valid_meta: dict[str, SUPPORTED_METADATA_VALUES_TYPE | list[SUPPORTED_METADATA_VALUES_TYPE] | None] = {}
         discarded_keys = []
 
         for k, v in meta.items():
-            if v is None or isinstance(v, SUPPORTED_TYPES_FOR_METADATA_VALUES):
+            if v is None or ChromaDocumentStore._is_supported_metadata_value(v):
                 valid_meta[k] = v
             else:
                 discarded_keys.append(k)
@@ -557,16 +576,7 @@ class ChromaDocumentStore:
             discarded_keys = []
 
             for k, v in doc.meta.items():
-                if isinstance(v, SUPPORTED_TYPES_FOR_METADATA_VALUES):
-                    valid_meta[k] = v
-                # For list metadata values, list must not be empty, must be of all same type
-                # and be one of `SUPPORTED_TYPES_FOR_METADATA_VALUES`
-                elif (
-                    isinstance(v, list)
-                    and len(v) > 0
-                    and (first_type := type(v[0])) in SUPPORTED_TYPES_FOR_METADATA_VALUES
-                    and all(isinstance(item, first_type) for item in v)
-                ):
+                if ChromaDocumentStore._is_supported_metadata_value(v):
                     valid_meta[k] = v
                 else:
                     discarded_keys.append(k)
