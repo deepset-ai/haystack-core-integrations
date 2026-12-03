@@ -261,7 +261,7 @@ class OllamaChatGenerator:
 
     Usage example:
     ```python
-    from haystack_integrations.components.generators.ollama.chat import OllamaChatGenerator
+    from haystack_integrations.components.generators.ollama import OllamaChatGenerator
     from haystack.dataclasses import ChatMessage
 
     llm = OllamaChatGenerator(model="qwen3:0.6b")

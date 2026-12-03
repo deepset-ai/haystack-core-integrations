@@ -24,7 +24,7 @@ class PgvectorKeywordRetriever:
 
     Usage example:
     ```python
-    from haystack.document_stores import DuplicatePolicy
+    from haystack.document_stores.types import DuplicatePolicy
     from haystack import Document
 
     from haystack_integrations.document_stores.pgvector import PgvectorDocumentStore

@@ -976,7 +976,7 @@ class MCPTool(Tool):
     Example using SSE (deprecated):
     ```python
     import json
-    from haystack.tools import MCPTool, SSEServerInfo
+    from haystack_integrations.tools.mcp import MCPTool, SSEServerInfo
 
     # Create tool instance
     tool = MCPTool(
@@ -992,7 +992,7 @@ class MCPTool(Tool):
     Example using stdio:
     ```python
     import json
-    from haystack.tools import MCPTool, StdioServerInfo
+    from haystack_integrations.tools.mcp import MCPTool, StdioServerInfo
 
     # Create tool instance
     tool = MCPTool(
