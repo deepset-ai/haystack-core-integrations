@@ -4,8 +4,8 @@ loaders:
       - haystack_integrations.components.extractors.transformers.named_entity_extractor
       - haystack_integrations.components.generators.transformers.chat.chat_generator
       - haystack_integrations.components.readers.transformers.extractive_reader
+      - haystack_integrations.components.routers.transformers.prompt_injection_router
       - haystack_integrations.components.routers.transformers.text_router
-      - haystack_integrations.components.routers.transformers.prompt_injection_classifier
       - haystack_integrations.components.routers.transformers.zero_shot_text_router
     search_path: [../src]
 processors:

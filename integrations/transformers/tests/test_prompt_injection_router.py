@@ -13,7 +13,7 @@ from haystack.utils import ComponentDevice, Secret
 
 from haystack_integrations.components.routers.transformers import TransformersPromptInjectionRouter
 
-MODULE = "haystack_integrations.components.routers.transformers.prompt_injection_classifier"
+MODULE = "haystack_integrations.components.routers.transformers.prompt_injection_router"
 COMPONENT_TYPE = f"{MODULE}.TransformersPromptInjectionRouter"
 DEFAULT_MODEL = "ProtectAI/deberta-v3-base-prompt-injection-v2"
 
