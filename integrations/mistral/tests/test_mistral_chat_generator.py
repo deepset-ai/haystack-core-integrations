@@ -1,5 +1,4 @@
 import json
-import logging
 import os
 from unittest.mock import ANY, AsyncMock, patch
 
@@ -1133,19 +1132,44 @@ class TestReasoningSupport:
         assert "prompt_mode" not in api_args
         assert api_args["extra_body"]["prompt_mode"] == "reasoning"
 
-    def test_streaming_with_reasoning_logs_warning(self, monkeypatch, caplog):
-        monkeypatch.setenv("MISTRAL_API_KEY", "fake-api-key")
-        component = MistralChatGenerator(
-            generation_kwargs={"reasoning_effort": "high"},
-            streaming_callback=print_streaming_chunk,
-        )
+    def test_handle_stream_response_with_thinking_blocks(self):
+        def make_chunk(content, role=None, finish_reason=None):
+            # the OpenAI SDK builds stream chunks without validation, so Mistral's list `content` stays a list
+            delta = ChoiceDelta.model_construct(role=role, content=content, tool_calls=None)
+            choice = ChoiceChunk.model_construct(index=0, delta=delta, finish_reason=finish_reason, logprobs=None)
+            return ChatCompletionChunk.model_construct(
+                id="1", object="chat.completion.chunk", created=0, model="mistral-large-latest", choices=[choice]
+            )
 
-        with (
-            caplog.at_level(logging.WARNING),
-            patch.object(component, "_prepare_api_call", side_effect=RuntimeError),
-            pytest.raises(RuntimeError),
-        ):
-            component.run([ChatMessage.from_user("test")])
+        mistral_chunks = [
+            make_chunk("", role="assistant"),
+            make_chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "The user "}], "closed": True}]),
+            # the switch from thinking to text arrives as both blocks in one delta
+            make_chunk(
+                [
+                    {"type": "thinking", "thinking": [{"type": "text", "text": "says hello."}], "closed": True},
+                    {"type": "text", "text": "Hello"},
+                ]
+            ),
+            make_chunk("! How can I help?"),
+            make_chunk("", finish_reason="stop"),
+        ]
+
+        collector_callback = CollectorCallback()
+        llm = MistralChatGenerator(api_key=Secret.from_token("test-api-key"))
+        result = llm._handle_stream_response(mistral_chunks, callback=collector_callback)[0]  # type: ignore
+
+        assert [(c.content, c.reasoning, c.index, c.start, c.finish_reason) for c in collector_callback.chunks] == [
+            ("", None, None, False, None),
+            ("", ReasoningContent(reasoning_text="The user "), 0, True, None),
+            ("", ReasoningContent(reasoning_text="says hello."), 0, False, None),
+            ("Hello", None, 1, True, None),
+            ("! How can I help?", None, 1, False, None),
+            ("", None, 0, False, "stop"),
+        ]
+        assert result.text == "Hello! How can I help?"
+        assert result.reasoning == ReasoningContent(reasoning_text="The user says hello.")
+        assert result.meta["finish_reason"] == "stop"
 
     def test_prepare_api_call_preserves_reasoning(self, monkeypatch):
         monkeypatch.setenv("MISTRAL_API_KEY", "fake-api-key")

@@ -1,5 +1,4 @@
 import json
-import logging
 import os
 from unittest.mock import AsyncMock, patch
 
@@ -7,10 +6,15 @@ import pytest
 from haystack.dataclasses import (
     ChatMessage,
     ChatRole,
+    ReasoningContent,
     StreamingChunk,
 )
 from haystack.tools import Tool
+from haystack.utils.auth import Secret
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import Choice as ChoiceChunk
+from openai.types.chat.chat_completion_chunk import ChoiceDelta
 
 from haystack_integrations.components.generators.mistral.chat.chat_generator import (
     MistralChatGenerator,
@@ -341,20 +345,43 @@ class TestMistralChatGeneratorAsync:
         assert response == {"replies": []}
 
     @pytest.mark.asyncio
-    async def test_run_async_streaming_with_reasoning_logs_warning(self, monkeypatch, caplog):
-        monkeypatch.setenv("MISTRAL_API_KEY", "fake-api-key")
+    async def test_handle_async_stream_response_with_thinking_blocks(self):
+        def make_chunk(content, role=None, finish_reason=None):
+            # the OpenAI SDK builds stream chunks without validation, so Mistral's list `content` stays a list
+            delta = ChoiceDelta.model_construct(role=role, content=content, tool_calls=None)
+            choice = ChoiceChunk.model_construct(index=0, delta=delta, finish_reason=finish_reason, logprobs=None)
+            return ChatCompletionChunk.model_construct(
+                id="1", object="chat.completion.chunk", created=0, model="mistral-large-latest", choices=[choice]
+            )
+
+        async def stream():
+            yield make_chunk("", role="assistant")
+            # the switch from thinking to text arrives as both blocks in one delta
+            yield make_chunk(
+                [
+                    {
+                        "type": "thinking",
+                        "thinking": [{"type": "text", "text": "The user says hello."}],
+                        "closed": True,
+                    },
+                    {"type": "text", "text": "Hello"},
+                ]
+            )
+            yield make_chunk("! How can I help?", finish_reason="stop")
+
+        received: list[StreamingChunk] = []
 
         async def async_callback(chunk: StreamingChunk):
-            pass
+            received.append(chunk)
 
-        component = MistralChatGenerator(
-            generation_kwargs={"reasoning_effort": "high"},
-            streaming_callback=async_callback,
-        )
+        llm = MistralChatGenerator(api_key=Secret.from_token("test-api-key"))
+        result = (await llm._handle_async_stream_response(stream(), async_callback))[0]  # type: ignore
 
-        with (
-            caplog.at_level(logging.WARNING),
-            patch.object(component, "_prepare_api_call", side_effect=RuntimeError),
-            pytest.raises(RuntimeError),
-        ):
-            await component.run_async([ChatMessage.from_user("test")])
+        assert [(c.content, c.reasoning, c.index, c.start) for c in received] == [
+            ("", None, None, False),
+            ("", ReasoningContent(reasoning_text="The user says hello."), 0, True),
+            ("Hello", None, 1, True),
+            ("! How can I help?", None, 1, False),
+        ]
+        assert result.text == "Hello! How can I help?"
+        assert result.reasoning == ReasoningContent(reasoning_text="The user says hello.")
