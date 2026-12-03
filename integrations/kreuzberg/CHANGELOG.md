@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/kreuzberg-v2.1.1] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- Kreuzberg dir expansion from including dotted subdirectories (#4373)
+
+
 ## [integrations/kreuzberg-v2.1.0] - 2026-11-13
 
 ### 🚀 Features
