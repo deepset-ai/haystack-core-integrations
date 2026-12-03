@@ -1,5 +1,17 @@
 # Changelog
 
+## [integrations/opensearch-v10.0.1] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- OpenSearch - apply scale_score to BM25 retrieval results (#4337)
+- OpenSearch - raise FilterError for unknown comparison operators (#4391)
+
+### 📚 Documentation
+
+- Document content filter semantics in full-text document stores (#4301)
+
+
 ## [integrations/opensearch-v10.0.0] - 2026-11-19
 
 ### 🐛 Bug Fixes

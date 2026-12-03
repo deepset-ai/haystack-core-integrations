@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/faiss-v3.2.0] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Treat top_k=0 as no documents instead of the init default (#4290)
+
+
 ## [integrations/faiss-v3.1.1] - 2026-11-30
 
 ### 🐛 Bug Fixes

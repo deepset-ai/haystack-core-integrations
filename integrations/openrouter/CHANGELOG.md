@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/openrouter-v3.0.0] - 2026-12-03
+
+### 🧹 Chores
+
+- [**breaking**] OpenRouter - change default model from gpt-5-mini to gpt-6.1-terra (#4362)
+
+
 ## [integrations/openrouter-v2.1.0] - 2026-11-19
 
 ### 🐛 Bug Fixes

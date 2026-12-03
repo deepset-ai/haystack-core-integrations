@@ -403,6 +403,23 @@ class TestGoogleGenAIChatGeneratorRun:
         assert results["replies"][0].meta["finish_reason"] == "stop"
         component._client.models.generate_content.assert_called_once()
 
+    @pytest.mark.parametrize(
+        "response",
+        [
+            {"candidates": [{"finish_reason": "RECITATION"}]},
+            {"prompt_feedback": {"block_reason": "SAFETY"}},
+            {"prompt_feedback": {"block_reason": "OTHER"}},
+        ],
+    )
+    def test_run_content_filter(self, response):
+        component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
+        component._client.models.generate_content.return_value = types.GenerateContentResponse.model_validate(response)
+
+        reply = component.run("Hello")["replies"][0]
+
+        assert reply.meta["finish_reason"] == "content_filter"
+
     def test_run_streaming(self, mock_streaming_chunk):
         component = GoogleGenAIChatGenerator()
         component._client = MagicMock()
@@ -424,6 +441,26 @@ class TestGoogleGenAIChatGeneratorRun:
         assert "Hello" in results["replies"][0].text
         assert " world" in results["replies"][0].text
         assert len(callback_chunks) == 2
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            {"candidates": [{"finish_reason": "RECITATION"}]},
+            {"prompt_feedback": {"block_reason": "SAFETY"}},
+            {"prompt_feedback": {"block_reason": "OTHER"}},
+        ],
+    )
+    def test_run_streaming_content_filter(self, response):
+        component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
+        chunk = types.GenerateContentResponse.model_validate(response)
+        component._client.models.generate_content_stream.return_value = iter([chunk])
+        chunks = []
+
+        reply = component.run("Hello", streaming_callback=chunks.append)["replies"][0]
+
+        assert [chunk.finish_reason for chunk in chunks] == ["content_filter"]
+        assert reply.meta["finish_reason"] == "content_filter"
 
     def test_run_streaming_gemini_3_tool_call_finish_reason(self):
         """

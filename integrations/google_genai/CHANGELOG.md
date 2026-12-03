@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/google_genai-v8.0.1] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- GoogleGenAIChatGenerator - improve content filter handling (#4375)
+
+
 ## [integrations/google_genai-v8.0.0] - 2026-11-25
 
 ### 🧹 Chores
