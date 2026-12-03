@@ -10,23 +10,19 @@ from haystack.dataclasses import StreamingCallbackT
 from haystack.tools import ToolsType
 from haystack.utils.auth import Secret
 
-from haystack_integrations.components.generators.mistral.chat.chat_generator import MistralChatGenerator
-
 
 @component
 class MistralResponsesChatGenerator(OpenAIResponsesChatGenerator):
     """
-    Generates text with Mistral AI models through the Mistral Responses API.
+    Completes chats using Mistral AI models.
 
-    The Responses API returns reasoning as its own output item, so reasoning models produce a `ReasoningContent`
-    on the reply in both streaming and non-streaming mode, and the reasoning is sent back to the model in
-    multi-turn conversations.
+    Powered by the Mistral Responses API (`POST /v1/responses`, OpenAI Responses-compatible).
+    See the [Mistral API docs](https://docs.mistral.ai/api/) for details.
 
-    Pass any parameter the Mistral Responses API accepts through `generation_kwargs`, in `__init__` or in `run`.
-    The API uses OpenAI Responses parameter names: enable reasoning with `{"reasoning": {"effort": "high"}}`.
-    It ignores the Chat Completions parameters `reasoning_effort` and `prompt_mode`.
-
-    For supported models, see [Mistral AI docs](https://docs.mistral.ai/getting-started/models).
+    It uses the [ChatMessage](https://docs.haystack.deepset.ai/docs/chatmessage) format in input and output.
+    You can customize generation by passing Mistral Responses API parameters through `generation_kwargs`.
+    Enable reasoning with `{"reasoning": {"effort": "high"}}`. The API ignores the `reasoning_effort` and
+    `prompt_mode` parameters that `MistralChatGenerator` uses.
 
     ### Usage example
 
@@ -48,8 +44,38 @@ class MistralResponsesChatGenerator(OpenAIResponsesChatGenerator):
     ```
     """
 
-    SUPPORTED_MODELS: ClassVar[list[str]] = MistralChatGenerator.SUPPORTED_MODELS
-    """A list of models supported by Mistral AI,
+    SUPPORTED_MODELS: ClassVar[list[str]] = [
+        "mistral-medium-latest",
+        "mistral-medium",
+        "mistral-medium-2604",
+        "mistral-medium-3",
+        "mistral-medium-3-5",
+        "mistral-medium-3.5",
+        "mistral-vibe-cli-with-tools",
+        "codestral-2508",
+        "codestral-latest",
+        "mistral-code-latest",
+        "mistral-code-fim-latest",
+        "mistral-vibe-cli-latest",
+        "mistral-small-latest",
+        "mistral-small-2603",
+        "mistral-vibe-cli-fast",
+        "magistral-medium-latest",
+        "magistral-small-latest",
+        "voxtral-small-2507",
+        "voxtral-small-latest",
+        "mistral-large-2512",
+        "mistral-large-latest",
+        "mistral-large-4",
+        "mistral-large-4-0",
+        "ministral-3b-2512",
+        "ministral-3b-latest",
+        "ministral-8b-2512",
+        "ministral-8b-latest",
+        "ministral-14b-2512",
+        "ministral-14b-latest",
+    ]
+    """A list of models supported by Mistral AI
     see [Mistral AI docs](https://docs.mistral.ai/getting-started/models) for more information
     and send a GET HTTP request to "https://api.mistral.ai/v1/models" for a full list of model IDs."""
 
