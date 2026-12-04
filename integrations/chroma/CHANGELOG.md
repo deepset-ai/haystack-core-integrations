@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/chroma-v5.1.3] - 2026-12-04
+
+### 🐛 Bug Fixes
+
+- Chroma - OVERWRITE fully replaces the document metadata (#4396)
+
+
 ## [integrations/chroma-v5.1.2] - 2026-12-03
 
 ### 🐛 Bug Fixes
