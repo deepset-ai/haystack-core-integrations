@@ -645,18 +645,17 @@ class ChromaDocumentStore:
         if not chroma_payloads:
             return 0
 
-        if policy in (DuplicatePolicy.FAIL, DuplicatePolicy.SKIP):
-            existing = self._collection.get(ids=list(dict.fromkeys(p["ids"][0] for p in chroma_payloads)))
-            existing_ids = set(existing["ids"])
-            payloads_to_write = self._apply_duplicate_policy(chroma_payloads, existing_ids, policy)
-        else:
-            payloads_to_write = chroma_payloads
-
-        for payload in payloads_to_write:
-            if policy == DuplicatePolicy.OVERWRITE:
+        ids = list(dict.fromkeys(payload["ids"][0] for payload in chroma_payloads))
+        if policy == DuplicatePolicy.OVERWRITE:
+            existing = self._collection.get(ids=ids, include=["metadatas"])
+            for payload in self._overwrite_payloads(chroma_payloads, existing):
                 self._collection.upsert(**payload)
-            else:
-                self._collection.add(**payload)
+            return len(chroma_payloads)
+
+        existing = self._collection.get(ids=ids)
+        payloads_to_write = self._apply_duplicate_policy(chroma_payloads, set(existing["ids"]), policy)
+        for payload in payloads_to_write:
+            self._collection.add(**payload)
 
         return len(payloads_to_write)
 
@@ -701,20 +700,45 @@ class ChromaDocumentStore:
         if not chroma_payloads:
             return 0
 
-        if policy in (DuplicatePolicy.FAIL, DuplicatePolicy.SKIP):
-            existing = await self._async_collection.get(ids=list(dict.fromkeys(p["ids"][0] for p in chroma_payloads)))
-            existing_ids = set(existing["ids"])
-            payloads_to_write = self._apply_duplicate_policy(chroma_payloads, existing_ids, policy)
-        else:
-            payloads_to_write = chroma_payloads
-
-        for payload in payloads_to_write:
-            if policy == DuplicatePolicy.OVERWRITE:
+        ids = list(dict.fromkeys(payload["ids"][0] for payload in chroma_payloads))
+        if policy == DuplicatePolicy.OVERWRITE:
+            existing = await self._async_collection.get(ids=ids, include=["metadatas"])
+            for payload in self._overwrite_payloads(chroma_payloads, existing):
                 await self._async_collection.upsert(**payload)
-            else:
-                await self._async_collection.add(**payload)
+            return len(chroma_payloads)
+
+        existing = await self._async_collection.get(ids=ids)
+        payloads_to_write = self._apply_duplicate_policy(chroma_payloads, set(existing["ids"]), policy)
+        for payload in payloads_to_write:
+            await self._async_collection.add(**payload)
 
         return len(payloads_to_write)
+
+    @staticmethod
+    def _overwrite_payloads(payloads: list[dict[str, Any]], existing: GetResult) -> list[dict[str, Any]]:
+        """Prepare upsert payloads that clear obsolete metadata keys."""
+        prepared = []
+        stored_metadata = dict(zip(existing["ids"], existing["metadatas"] or [], strict=True))
+        for payload in payloads:
+            doc_id = payload["ids"][0]
+            new_metadata = payload["metadatas"][0] if "metadatas" in payload else {}
+            previous_metadata = stored_metadata.get(doc_id) or {}
+
+            # Chroma removes a key only when the upsert explicitly sets it to None.
+            metadata_update = new_metadata.copy()
+            for key in previous_metadata:
+                if key not in new_metadata:
+                    metadata_update[key] = None
+
+            if metadata_update:
+                prepared.append({**payload, "metadatas": [metadata_update]})
+            else:
+                prepared.append(payload)
+
+            # A repeated ID replaces the preceding version in this batch.
+            stored_metadata[doc_id] = new_metadata
+
+        return prepared
 
     @staticmethod
     def _apply_duplicate_policy(

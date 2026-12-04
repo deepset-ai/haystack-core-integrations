@@ -739,6 +739,17 @@ class TestDocumentStore(
         assert len(result_empty_filters) == 1
         assert len(result_empty_filters[0]) == 2
 
+    @pytest.mark.parametrize("new_meta", [{"lang": "de"}, {}], ids=["replace-one-key", "clear-all-keys"])
+    def test_write_documents_overwrite_replaces_meta(self, document_store: ChromaDocumentStore, new_meta):
+        original = Document(id="1", content="old", meta={"lang": "en", "draft": True})
+        replacement = Document(id="1", content="new", meta=new_meta)
+        document_store.write_documents([original])
+        document_store.write_documents([replacement], policy=DuplicatePolicy.OVERWRITE)
+
+        [stored] = document_store.filter_documents()
+        assert stored.content == replacement.content
+        assert stored.meta == new_meta
+
     def test_write_documents_skip_drops_ids_repeated_in_the_batch(self, document_store: ChromaDocumentStore):
         docs = [Document(content="refund policy"), Document(content="shipping"), Document(content="refund policy")]
 
