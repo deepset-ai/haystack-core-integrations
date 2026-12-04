@@ -123,6 +123,27 @@ class TestDocumentStoreAsync(
         await document_store.write_documents_async([doc])
         assert await document_store.count_documents_async() == 1
 
+    async def test_write_documents_async_overwrite_replaces_meta(self, document_store: ChromaDocumentStore):
+        await document_store.write_documents_async(
+            [Document(id="1", content="old", meta={"lang": "en", "draft": True})]
+        )
+
+        await document_store.write_documents_async(
+            [Document(id="1", content="new", meta={"lang": "de"})], policy=DuplicatePolicy.OVERWRITE
+        )
+        docs = await document_store.filter_documents_async()
+        assert len(docs) == 1
+        assert docs[0].content == "new"
+        assert docs[0].meta == {"lang": "de"}
+
+        await document_store.write_documents_async(
+            [Document(id="1", content="newer")], policy=DuplicatePolicy.OVERWRITE
+        )
+        docs = await document_store.filter_documents_async()
+        assert len(docs) == 1
+        assert docs[0].content == "newer"
+        assert docs[0].meta == {}
+
     # ── Chroma-specific tests (not covered by mixins) ──────────────────────
 
     async def test_client_settings_applied_async(self):

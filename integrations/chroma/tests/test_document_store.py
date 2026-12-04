@@ -763,6 +763,23 @@ class TestDocumentStore(
         assert document_store.write_documents(docs, policy=DuplicatePolicy.SKIP) == 1
         assert document_store.count_documents() == 2
 
+    def test_write_documents_overwrite_replaces_meta(self, document_store: ChromaDocumentStore):
+        document_store.write_documents([Document(id="1", content="old", meta={"lang": "en", "draft": True})])
+
+        document_store.write_documents(
+            [Document(id="1", content="new", meta={"lang": "de"})], policy=DuplicatePolicy.OVERWRITE
+        )
+        docs = document_store.filter_documents()
+        assert len(docs) == 1
+        assert docs[0].content == "new"
+        assert docs[0].meta == {"lang": "de"}
+
+        document_store.write_documents([Document(id="1", content="newer")], policy=DuplicatePolicy.OVERWRITE)
+        docs = document_store.filter_documents()
+        assert len(docs) == 1
+        assert docs[0].content == "newer"
+        assert docs[0].meta == {}
+
 
 @pytest.mark.integration
 class TestMetadataOperations:

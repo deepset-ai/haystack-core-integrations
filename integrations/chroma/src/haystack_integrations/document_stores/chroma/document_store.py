@@ -654,9 +654,10 @@ class ChromaDocumentStore:
 
         for payload in payloads_to_write:
             if policy == DuplicatePolicy.OVERWRITE:
-                self._collection.upsert(**payload)
-            else:
-                self._collection.add(**payload)
+                # Chroma's upsert merges the new metadata into the old one,
+                # so delete the old document first to fully replace it
+                self._collection.delete(ids=payload["ids"])
+            self._collection.add(**payload)
 
         return len(payloads_to_write)
 
@@ -710,9 +711,10 @@ class ChromaDocumentStore:
 
         for payload in payloads_to_write:
             if policy == DuplicatePolicy.OVERWRITE:
-                await self._async_collection.upsert(**payload)
-            else:
-                await self._async_collection.add(**payload)
+                # Chroma's upsert merges the new metadata into the old one,
+                # so delete the old document first to fully replace it
+                await self._async_collection.delete(ids=payload["ids"])
+            await self._async_collection.add(**payload)
 
         return len(payloads_to_write)
 
