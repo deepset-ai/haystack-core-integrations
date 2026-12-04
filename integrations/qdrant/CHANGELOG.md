@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/qdrant-v14.0.1] - 2026-12-04
+
+### 🐛 Bug Fixes
+
+- Qdrant - warn when an in-memory store mixes sync and async clients (#4347)
+
+
 ## [integrations/qdrant-v14.0.0] - 2026-11-25
 
 ### 🚀 Features
