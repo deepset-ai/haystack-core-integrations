@@ -5,11 +5,11 @@
 | Name                                                                  |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |---------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/retrievers/chroma/retriever.py  |       63 |        0 |        4 |        0 |    100% |           |
-| src/haystack\_integrations/document\_stores/chroma/document\_store.py |      572 |       33 |      194 |       16 |     93% |203-209, 254-255, 405, 653, 657, 702, 748, 799, 802-\>804, 805, 816-818, 847, 850-\>852, 853, 863-865, 903-905, 929, 945-947, 987-989, 1028-1030, 1449-\>1452, 1495-\>1500 |
+| src/haystack\_integrations/document\_stores/chroma/document\_store.py |      591 |       31 |      202 |       14 |     94% |203-209, 254-255, 405, 701, 772, 823, 826-\>828, 829, 840-842, 871, 874-\>876, 877, 887-889, 927-929, 953, 969-971, 1011-1013, 1052-1054, 1473-\>1476, 1519-\>1524 |
 | src/haystack\_integrations/document\_stores/chroma/errors.py          |        8 |        0 |        0 |        0 |    100% |           |
 | src/haystack\_integrations/document\_stores/chroma/filters.py         |       83 |        1 |       36 |        1 |     98% |        59 |
 | src/haystack\_integrations/document\_stores/chroma/utils.py           |       11 |        0 |        0 |        0 |    100% |           |
-| **TOTAL**                                                             |  **737** |   **34** |  **234** |   **17** | **95%** |           |
+| **TOTAL**                                                             |  **756** |   **32** |  **242** |   **15** | **95%** |           |
 
 
 ## Setup coverage badge
