@@ -524,6 +524,11 @@ def test_normalize_filters_invalid_operator():
         normalize_filters({"operator": "INVALID", "conditions": []})
 
 
+def test_normalize_filters_unknown_comparison_operator():
+    with pytest.raises(FilterError, match="Unknown comparison operator 'icontains'"):
+        normalize_filters({"field": "meta.type", "operator": "icontains", "value": "article"})
+
+
 def test_normalize_filters_malformed():
     # Missing operator
     with pytest.raises(FilterError):

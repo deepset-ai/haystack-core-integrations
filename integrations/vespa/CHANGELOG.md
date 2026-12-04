@@ -1,5 +1,11 @@
 # Changelog
 
+## [integrations/vespa-v3.0.1] - 2026-12-01
+
+### 🌀 Miscellaneous
+
+- *(vespa)* Remove httpr pin and require pyvespa>=1.2.9 (#4365)
+
 ## [integrations/vespa-v3.0.0] - 2026-11-25
 
 ### 🐛 Bug Fixes

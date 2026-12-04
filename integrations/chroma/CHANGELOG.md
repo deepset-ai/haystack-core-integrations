@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/chroma-v5.1.2] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- Chroma - keep list metadata values in update_by_filter (#4386)
+
+
 ## [integrations/chroma-v5.1.1] - 2026-11-19
 
 ### 🐛 Bug Fixes

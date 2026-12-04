@@ -36,6 +36,11 @@ from pydantic import BaseModel
 
 from haystack_integrations.common.otari.utils import _warn_if_eu_key_on_default_url
 
+# These models accept function tools over Chat Completions only with `reasoning_effort="none"` and return HTTP 400
+# otherwise. Haystack's OpenAIChatGenerator applies this default for its own list of models, but matches the start of
+# the model name, so it misses Otari selectors such as `openai:gpt-6.1-terra`.
+_NO_REASONING_TOOL_CALL_MODEL_PREFIXES = ("gpt-6.1-terra",)
+
 
 def _reasoning_content(message_or_delta: Any) -> ReasoningContent | None:
     """
@@ -77,7 +82,7 @@ class OtariChatGenerator(OpenAIChatGenerator):
     region, whose API keys start with `otk_v1_eu_`, set `api_base_url` to `"https://eu.api.otari.ai/api/v1"`.
     To call a gateway you run yourself, set `api_base_url`, for example to `"http://localhost:8000/api/v1"`.
 
-    Name models with a selector the gateway accepts, such as `provider:model` (`"openai:gpt-5-mini"`,
+    Name models with a selector the gateway accepts, such as `provider:model` (`"openai:gpt-6.1-terra"`,
     `"anthropic:claude-sonnet-4-6"`), a model alias, or a routing policy name. For details, see the
     [Otari model docs](https://github.com/mozilla-ai/otari/blob/main/docs/models.md).
 
@@ -114,7 +119,7 @@ class OtariChatGenerator(OpenAIChatGenerator):
         self,
         *,
         api_key: Secret = Secret.from_env_var("OTARI_API_KEY"),
-        model: str = "openai:gpt-5-mini",
+        model: str = "openai:gpt-6.1-terra",
         streaming_callback: StreamingCallbackT | None = None,
         api_base_url: str = "https://api.otari.ai/api/v1",
         generation_kwargs: dict[str, Any] | None = None,
@@ -131,7 +136,7 @@ class OtariChatGenerator(OpenAIChatGenerator):
             The Otari API key: a key issued by your gateway, or an otari.ai API key.
             Defaults to the `OTARI_API_KEY` environment variable.
         :param model:
-            The model selector, for example `"openai:gpt-5-mini"`. The gateway must have the provider configured.
+            The model selector, for example `"openai:gpt-6.1-terra"`. The gateway must have the provider configured.
         :param streaming_callback:
             A callback function that is called when a new token is received from the stream.
             The callback function accepts StreamingChunk as an argument.
@@ -333,6 +338,12 @@ class OtariChatGenerator(OpenAIChatGenerator):
             tools_strict=tools_strict,
         )
         api_args["messages"] = [self._convert_message_to_api_format(message) for message in messages]
+        # Not part of the haystack-ai < 3.5 bridge above: keep this when the bridge is removed.
+        # Strip the provider from selectors like "openai:gpt-6.1-terra" or "openai/gpt-6.1-terra"
+        model_id = self.model.split(":", 1)[-1].rsplit("/", 1)[-1]
+        # setdefault keeps a reasoning_effort the user set explicitly
+        if "tools" in api_args and model_id.startswith(_NO_REASONING_TOOL_CALL_MODEL_PREFIXES):
+            api_args.setdefault("reasoning_effort", "none")
         return api_args
 
     @component.output_types(replies=list[ChatMessage])

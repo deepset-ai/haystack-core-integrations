@@ -1,5 +1,13 @@
 # Changelog
 
+## [integrations/vllm-v3.2.1] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- Preserve per-document embeddings for repeated IDs in vLLM (#4354)
+- VLLM - keep content and tool calls that arrive in the same delta as reasoning (#4280)
+
+
 ## [integrations/vllm-v3.2.0] - 2026-11-17
 
 ### 🚜 Refactor

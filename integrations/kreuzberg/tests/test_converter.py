@@ -625,7 +625,7 @@ def test_build_config_skips_auto_language_detection_when_already_set() -> None:
 @patch(CONVERTER_MODULE + ".extract_file_sync")
 def test_run_expands_directory_sources(mock_extract: MagicMock, tmp_path: Path, make_mock_result) -> None:
     (tmp_path / "a.txt").write_text("a")
-    (tmp_path / "b.txt").write_text("b")
+    (tmp_path / "b").write_text("b")
     mock_extract.return_value = make_mock_result(content="text")
 
     converter = KreuzbergConverter(batch=False)
@@ -633,6 +633,16 @@ def test_run_expands_directory_sources(mock_extract: MagicMock, tmp_path: Path, 
 
     assert len(result["documents"]) == 2
     assert mock_extract.call_count == 2
+
+
+@patch(CONVERTER_MODULE + ".get_bytestream_from_source")
+def test_run_skips_dotted_subdirectory(mock_get_bytestream: MagicMock, tmp_path: Path) -> None:
+    (tmp_path / "archive.v1").mkdir()
+
+    KreuzbergConverter().run(sources=[tmp_path])
+
+    # The converter should never try to read the dotted subdirectory as a file.
+    mock_get_bytestream.assert_not_called()
 
 
 @patch(CONVERTER_MODULE + ".extract_bytes_sync")

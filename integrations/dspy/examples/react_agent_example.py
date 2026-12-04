@@ -36,7 +36,7 @@ def react_agent_example():
     """Use ReAct to answer a question that requires tool calls."""
 
     generator = DSPySignatureChatGenerator(
-        model="openai/gpt-5-mini",
+        model="openai/gpt-6.1-terra",
         signature=CityInfoSignature,
         module_type="ReAct",
         output_field="answer",
@@ -57,7 +57,7 @@ def react_string_signature_example():
     """ReAct with a string signature and tools."""
 
     generator = DSPySignatureChatGenerator(
-        model="openai/gpt-5-mini",
+        model="openai/gpt-6.1-terra",
         signature="question -> answer",
         module_type="ReAct",
         output_field="answer",

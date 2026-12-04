@@ -87,7 +87,7 @@ class TestOpenRouterChatGeneratorUnit:
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-api-key")
         component = OpenRouterChatGenerator()
         assert component.api_key.resolve_value() == "test-api-key"
-        assert component.model == "openai/gpt-5-mini"
+        assert component.model == "openai/gpt-6.1-terra"
         assert component.api_base_url == "https://openrouter.ai/api/v1"
         assert component.streaming_callback is None
         assert not component.generation_kwargs
@@ -117,7 +117,7 @@ class TestOpenRouterChatGeneratorUnit:
 
         expected_params = {
             "api_key": {"env_vars": ["OPENROUTER_API_KEY"], "strict": True, "type": "env_var"},
-            "model": "openai/gpt-5-mini",
+            "model": "openai/gpt-6.1-terra",
             "streaming_callback": None,
             "api_base_url": "https://openrouter.ai/api/v1",
             "generation_kwargs": {},
@@ -176,7 +176,7 @@ class TestOpenRouterChatGeneratorUnit:
             ),
             "init_parameters": {
                 "api_key": {"env_vars": ["OPENROUTER_API_KEY"], "strict": True, "type": "env_var"},
-                "model": "openai/gpt-5-mini",
+                "model": "openai/gpt-6.1-terra",
                 "api_base_url": "test-base-url",
                 "streaming_callback": "haystack.components.generators.utils.print_streaming_chunk",
                 "generation_kwargs": {"max_tokens": 10, "some_test_param": "test-params"},
@@ -188,7 +188,7 @@ class TestOpenRouterChatGeneratorUnit:
             },
         }
         component = OpenRouterChatGenerator.from_dict(data)
-        assert component.model == "openai/gpt-5-mini"
+        assert component.model == "openai/gpt-6.1-terra"
         assert component.streaming_callback is print_streaming_chunk
         assert component.api_base_url == "test-base-url"
         assert component.generation_kwargs == {"max_tokens": 10, "some_test_param": "test-params"}
@@ -246,7 +246,7 @@ class TestOpenRouterChatGeneratorUnit:
                     ),
                     "init_parameters": {
                         "api_key": {"type": "env_var", "env_vars": ["OPENROUTER_API_KEY"], "strict": True},
-                        "model": "openai/gpt-5-mini",
+                        "model": "openai/gpt-6.1-terra",
                         "streaming_callback": "haystack.components.generators.utils.print_streaming_chunk",
                         "api_base_url": "https://openrouter.ai/api/v1",
                         "generation_kwargs": {"temperature": 0.7},
@@ -294,7 +294,7 @@ class TestOpenRouterChatGeneratorIntegration:
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
-        assert "openai/gpt-5-mini" in message.meta["model"]
+        assert "openai/gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
         if streaming:
@@ -366,7 +366,7 @@ class TestOpenRouterChatGeneratorIntegration:
         callback = CollectorCallback() if streaming else None
         chat_messages = [ChatMessage.from_user("If x + 3 = 7, what is x?")]
         component = OpenRouterChatGenerator(
-            model="deepseek/deepseek-r1",
+            model="deepseek/deepseek-r1-0528",
             streaming_callback=callback,
             generation_kwargs={"reasoning": {"effort": "high"}, "max_tokens": 1000},
         )
@@ -403,7 +403,8 @@ class TestOpenRouterChatGeneratorIntegration:
         }
 
         # Use a more explicit prompt that emphasizes JSON structure requirement
-        # gpt-5-mini is very rarely flaky but to harden CI we'll be more explicit
+        # Model switched from gpt-5-mini to gpt-6.1-terra on 2026-11-30;
+        # this prompt is explicit to harden CI against flakiness
         chat_messages = [
             ChatMessage.from_user(
                 "What's the capital of France? "
@@ -411,7 +412,7 @@ class TestOpenRouterChatGeneratorIntegration:
             )
         ]
         comp = OpenRouterChatGenerator(
-            model="openai/gpt-5-mini", generation_kwargs={"response_format": response_schema, "max_tokens": 1000}
+            model="openai/gpt-6.1-terra", generation_kwargs={"response_format": response_schema, "max_tokens": 1000}
         )
         results = comp.run(chat_messages)
         assert len(results["replies"]) == 1
@@ -443,7 +444,7 @@ class TestOpenRouterChatGeneratorIntegration:
             )
         ]
         component = OpenRouterChatGenerator(
-            model="openai/gpt-5-mini", generation_kwargs={"response_format": CalendarEvent, "max_tokens": 1000}
+            model="openai/gpt-6.1-terra", generation_kwargs={"response_format": CalendarEvent, "max_tokens": 1000}
         )
         results = component.run(chat_messages)
         assert len(results["replies"]) == 1
@@ -538,7 +539,7 @@ class TestChatCompletionChunkConversion:
                     ChoiceChunk(delta=ChoiceDelta(content="", role="assistant"), index=0, native_finish_reason=None)
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -563,7 +564,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -587,7 +588,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -611,7 +612,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -635,7 +636,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -659,7 +660,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -684,7 +685,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 service_tier=None,
                 system_fingerprint="fp_34a54ae93c",
@@ -711,7 +712,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -735,7 +736,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -759,7 +760,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -783,7 +784,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -799,7 +800,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -814,7 +815,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 usage=CompletionUsage(
                     completion_tokens=42,
@@ -844,7 +845,7 @@ class TestChatCompletionChunkConversion:
         assert result.tool_calls[1].arguments == {"city": "Berlin"}
 
         # Verify meta information
-        assert result.meta["model"] == "openai/gpt-5-mini"
+        assert result.meta["model"] == "openai/gpt-6.1-terra"
         assert result.meta["finish_reason"] == "tool_calls"
         assert result.meta["index"] == 0
         assert result.meta["completion_start_time"] is not None
@@ -993,7 +994,7 @@ class TestReasoningSupport:
     def test_convert_completion_without_reasoning(self):
         completion = ChatCompletion(
             id="test-no-reasoning",
-            model="openai/gpt-5-mini",
+            model="openai/gpt-6.1-terra",
             object="chat.completion",
             choices=[
                 Choice(
