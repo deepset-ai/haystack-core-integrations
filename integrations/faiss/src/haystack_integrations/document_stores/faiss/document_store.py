@@ -123,6 +123,24 @@ class FAISSDocumentStore:
             return getattr(doc, field)
         return doc.meta.get(field)
 
+    @staticmethod
+    def _get_filter_value(doc: Document, field: str) -> Any:
+        """
+        Helper to get the value a filter condition compares against.
+
+        Fields starting with 'meta.' are resolved as nested paths, e.g. 'meta.author.team' reads
+        `doc.meta["author"]["team"]`. If a level is missing or is not a dictionary, the value is `None`,
+        matching the behavior of Haystack's reference filter implementation.
+        """
+        if not field.startswith("meta."):
+            return FAISSDocumentStore._get_doc_value(doc, field)
+        value: Any = doc.meta
+        for key in field[5:].split("."):
+            if not isinstance(value, dict):
+                return None
+            value = value.get(key)
+        return value
+
     def write_documents(self, documents: list[Document], policy: DuplicatePolicy = DuplicatePolicy.FAIL) -> int:
         """
         Writes documents to the store.
@@ -334,7 +352,7 @@ class FAISSDocumentStore:
             raise FilterError(msg)
         value = condition.get("value")
 
-        doc_val = FAISSDocumentStore._get_doc_value(doc, field)
+        doc_val = FAISSDocumentStore._get_filter_value(doc, field)
 
         # Type check for comparison operators
         if operator in [">", ">=", "<", "<="]:
