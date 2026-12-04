@@ -39,7 +39,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
 
 from .compatibility_layer import is_reconnectable, mcp_field_value
-from .oauth import OAuthConfig, _FailFastAuth
+from .oauth import OAuthConfig, _FailFastAuth, _warn_if_sign_in_can_time_out
 
 logger = logging.getLogger(__name__)
 
@@ -1049,6 +1049,7 @@ class MCPTool(Tool):
         self._server_info = server_info
         self._connection_timeout = connection_timeout
         self._invocation_timeout = invocation_timeout
+        _warn_if_sign_in_can_time_out(server_info, connection_timeout)
         self._eager_connect = eager_connect
         self._outputs_to_string = outputs_to_string
         self._inputs_from_state = inputs_from_state
