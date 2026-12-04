@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -56,6 +57,21 @@ class TestQdrantDocumentStoreAsyncUnit:
 
         assert client.call_args.kwargs["check_compatibility"] is False
         assert client.call_args.kwargs["port"] == 8333
+
+    @pytest.mark.parametrize("sync_first", [True, False])
+    async def test_in_memory_store_warns_once_when_mixing_sync_and_async(self, caplog, sync_first):
+        document_store = QdrantDocumentStore(location=":memory:")
+        with caplog.at_level(logging.WARNING):
+            if sync_first:
+                document_store.count_documents()
+            else:
+                await document_store.count_documents_async()
+            assert "don't share data" not in caplog.text
+
+            await document_store.count_documents_async()
+            document_store.count_documents()
+
+        assert caplog.text.count("don't share data") == 1
 
     async def test_query_hybrid_search_batch_failure_async(self):
         document_store = QdrantDocumentStore(location=":memory:", use_sparse_embeddings=True)

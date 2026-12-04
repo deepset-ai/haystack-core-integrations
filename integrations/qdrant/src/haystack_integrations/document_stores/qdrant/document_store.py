@@ -325,6 +325,7 @@ class QdrantDocumentStore:
                 self.on_disk,
                 self.payload_fields_to_index,
             )
+            self._warn_if_in_memory_clients_are_mixed()
 
     async def _initialize_async_client(self) -> None:
         """
@@ -344,6 +345,14 @@ class QdrantDocumentStore:
                 self.sparse_idf,
                 self.on_disk,
                 self.payload_fields_to_index,
+            )
+            self._warn_if_in_memory_clients_are_mixed()
+
+    def _warn_if_in_memory_clients_are_mixed(self) -> None:
+        """Warns when an in-memory store has both a sync and an async client, which don't share data."""
+        if self.location == ":memory:" and self._client is not None and self._async_client is not None:
+            logger.warning(
+                "In-memory sync and async clients don't share data; use `url` or `host` to mix sync and async calls."
             )
 
     def close(self) -> None:
