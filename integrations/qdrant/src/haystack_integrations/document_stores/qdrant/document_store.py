@@ -349,17 +349,10 @@ class QdrantDocumentStore:
             self._warn_if_in_memory_clients_are_mixed()
 
     def _warn_if_in_memory_clients_are_mixed(self) -> None:
-        """
-        Warns when an in-memory store ends up with both a synchronous and an asynchronous client.
-
-        In qdrant-client's local mode each `:memory:` client is its own instance, so the two clients don't share data.
-        """
+        """Warns when an in-memory store has both a sync and an async client, which don't share data."""
         if self.location == ":memory:" and self._client is not None and self._async_client is not None:
             logger.warning(
-                "QdrantDocumentStore with location=':memory:' is being used with both sync and async methods. "
-                "The sync and async clients are separate in-memory instances and don't share data, so documents "
-                "written with one are not visible to the other. To mix sync and async calls, connect to a Qdrant "
-                "server via `url` or `host`.",
+                "In-memory sync and async clients don't share data; use `url` or `host` to mix sync and async calls."
             )
 
     def close(self) -> None:
