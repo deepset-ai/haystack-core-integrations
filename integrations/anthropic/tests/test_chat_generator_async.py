@@ -2,8 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import inspect
 import os
 
+import anthropic
 import pytest
 from haystack.dataclasses import (
     ChatMessage,
@@ -15,6 +17,9 @@ from haystack.utils.auth import Secret
 from haystack_integrations.components.generators.anthropic.chat.chat_generator import (
     AnthropicChatGenerator,
 )
+
+# The real `AsyncMessages.create`, saved before the fixtures patch it: a mock accepts any keyword argument.
+_ASYNC_MESSAGES_CREATE = anthropic.resources.messages.AsyncMessages.create
 
 
 class TestUnit:
@@ -57,14 +62,17 @@ class TestUnit:
         Test that the async run method of AnthropicChatGenerator works with parameters.
         """
         component = AnthropicChatGenerator(
-            api_key=Secret.from_token("test-api-key"), generation_kwargs={"max_tokens": 10, "temperature": 0.5}
+            api_key=Secret.from_token("test-api-key"),
+            generation_kwargs={"max_tokens": 10, "temperature": 0.5, "top_k": 5},
         )
         response = await component.run_async(chat_messages)
 
         # Check that the component calls the Anthropic API with the correct parameters
         _, kwargs = mock_anthropic_completion_async.call_args
+        # anthropic>=1.0 has no `temperature`/`top_p`/`top_k` arguments: every keyword must fit the installed SDK
+        inspect.signature(_ASYNC_MESSAGES_CREATE).bind(None, **kwargs)
         assert kwargs["max_tokens"] == 10
-        assert kwargs["temperature"] == 0.5
+        assert kwargs["extra_body"] == {"temperature": 0.5, "top_k": 5}
 
         # Check that the component returns the correct response
         assert isinstance(response, dict)
@@ -85,7 +93,7 @@ class TestUnit:
 
         _, kwargs = mock_anthropic_completion_async.call_args
         assert kwargs["max_tokens"] == 10
-        assert kwargs["temperature"] == 0.9
+        assert kwargs["extra_body"] == {"temperature": 0.9}
 
 
 @pytest.mark.integration
