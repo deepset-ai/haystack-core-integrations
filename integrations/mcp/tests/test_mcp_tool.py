@@ -513,8 +513,20 @@ class TestMCPTool:
         tool = MCPTool(name="add", server_info=server_info, eager_connect=True)
         mcp_tool_cleanup(tool)
 
-        with patch.object(tool._worker, "stop", side_effect=RuntimeError("stop failed")):
-            tool.close()
+        # Preserve the real worker for cleanup after the simulated failure.
+        worker = tool._worker
+        assert worker is not None
+
+        try:
+            with patch.object(worker, "stop", side_effect=RuntimeError("stop failed")) as mocked_stop:
+                tool.close()
+                mocked_stop.assert_called_once_with()
+
+            assert tool._worker is None
+        finally:
+            # Stop the original worker after the simulated failure.
+            worker.stop()
+        assert worker._worker_future.done(), "Background worker was not terminated"
 
     def test_session_manager_propagates_connect_failures(self):
         class BrokenClient(MCPClient):
