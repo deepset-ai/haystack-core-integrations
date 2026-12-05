@@ -45,6 +45,10 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_MAX_TOKENS = 8192
 
+# anthropic 1.0 removed these from the `messages.create()` signature, so passing them as keyword arguments raises a
+# TypeError. The API still accepts them on models that support sampling, so they are sent in the request body.
+_SAMPLING_PARAMS = ("temperature", "top_p", "top_k")
+
 
 @component
 class AnthropicChatGenerator:
@@ -338,6 +342,8 @@ class AnthropicChatGenerator:
                 allowed_params=self.ALLOWED_PARAMS,
             )
         generation_kwargs = {k: v for k, v in generation_kwargs.items() if k in self.ALLOWED_PARAMS}
+        if sampling_params := {k: generation_kwargs.pop(k) for k in _SAMPLING_PARAMS if k in generation_kwargs}:
+            generation_kwargs["extra_body"] = sampling_params
 
         system_messages, non_system_messages = _convert_messages_to_anthropic_format(messages)
 

@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import inspect
 import json
 import os
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -31,6 +32,9 @@ from haystack_integrations.components.generators.anthropic.chat.utils import (
     _convert_messages_to_anthropic_format,
     _has_server_tool_blocks,
 )
+
+# The real `Messages.create`, saved before the fixtures patch it: a mock accepts any keyword argument.
+_MESSAGES_CREATE = anthropic.resources.messages.Messages.create
 
 
 def hello_world():
@@ -435,14 +439,17 @@ class TestRun:
         Test that the AnthropicChatGenerator component can run with parameters.
         """
         component = AnthropicChatGenerator(
-            api_key=Secret.from_token("test-api-key"), generation_kwargs={"max_tokens": 10, "temperature": 0.5}
+            api_key=Secret.from_token("test-api-key"),
+            generation_kwargs={"max_tokens": 10, "temperature": 0.5, "top_k": 5},
         )
         response = component.run(chat_messages)
 
         # Check that the component calls the Anthropic API with the correct parameters
         _, kwargs = mock_chat_completion.call_args
+        # anthropic>=1.0 has no `temperature`/`top_p`/`top_k` arguments: every keyword must fit the installed SDK
+        inspect.signature(_MESSAGES_CREATE).bind(None, **kwargs)
         assert kwargs["max_tokens"] == 10
-        assert kwargs["temperature"] == 0.5
+        assert kwargs["extra_body"] == {"temperature": 0.5, "top_k": 5}
 
         # Check that the component returns the correct response
         assert isinstance(response, dict)
@@ -462,7 +469,7 @@ class TestRun:
 
         _, kwargs = mock_chat_completion.call_args
         assert kwargs["max_tokens"] == 10
-        assert kwargs["temperature"] == 0.9
+        assert kwargs["extra_body"] == {"temperature": 0.9}
 
     @pytest.mark.parametrize(
         "generation_kwargs,expected_kwargs",
