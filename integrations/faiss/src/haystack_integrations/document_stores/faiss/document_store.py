@@ -132,7 +132,8 @@ class FAISSDocumentStore:
         :return: The number of documents written.
         :raises ValueError: If `documents` is not an iterable of `Document` objects.
         :raises DuplicateDocumentError: If a duplicate document is found and `policy` is `DuplicatePolicy.FAIL`.
-        :raises DocumentStoreError: If the FAISS index is unexpectedly unavailable when adding embeddings.
+        :raises DocumentStoreError: If the FAISS index is unexpectedly unavailable when adding embeddings, or if
+            overwriting needs to delete embeddings from an index that doesn't support it (e.g. HNSW).
         """
         if not isinstance(documents, Iterable) or isinstance(documents, (str, bytes)):
             msg = "param 'documents' must contain an iterable of objects of type Document."
@@ -161,17 +162,21 @@ class FAISSDocumentStore:
 
         docs_written = 0
 
+        # Remove the documents being replaced before writing anything, so an index that can't delete
+        # (e.g. HNSW) fails with the store unchanged
+        if policy != DuplicatePolicy.SKIP:
+            self.delete_documents([doc.id for doc in documents if doc.id in self.documents])
+
         for doc in documents:
             if policy == DuplicatePolicy.SKIP and doc.id in self.documents:
                 continue
 
-            # Handle overwrite or new
+            # A repeat within this batch: its vector is still pending, so drop it without touching the index
             if doc.id in self.documents:
-                # If overwriting, we need to remove the old vector from index first?
-                # FAISS doesn't support easy update. We'd have to remove and add.
-                # For MVP, let's implement remove then add for overwrite.
-                self.delete_documents([doc.id])
-                pending_vectors.pop(doc.id, None)
+                stale = pending_vectors.pop(doc.id, None)
+                if stale is not None:
+                    del self.id_map[stale[0]]
+                    del self.inverse_id_map[doc.id]
 
             self.documents[doc.id] = doc
 
@@ -200,26 +205,29 @@ class FAISSDocumentStore:
         """
         Deletes documents from the store.
 
-        :raises DocumentStoreError: If the FAISS index is unexpectedly unavailable when removing embeddings.
+        :raises DocumentStoreError: If the FAISS index is unexpectedly unavailable when removing embeddings, or if it
+            doesn't support deleting embeddings (e.g. HNSW). The store is left unchanged.
         """
         if not document_ids:
             return
 
-        ids_to_remove_from_index = []
-
-        for doc_id in document_ids:
-            if doc_id in self.documents:
-                del self.documents[doc_id]
-
-                if doc_id in self.inverse_id_map:
-                    int_id = self.inverse_id_map.pop(doc_id)
-                    del self.id_map[int_id]
-                    ids_to_remove_from_index.append(int_id)
-
+        # Remove vectors first: if the index can't delete them, the store is left unchanged
+        ids_to_remove_from_index = [
+            self.inverse_id_map[doc_id] for doc_id in document_ids if doc_id in self.inverse_id_map
+        ]
         index = self._get_index_or_raise()
         if ids_to_remove_from_index and index.ntotal > 0:
-            ids_array = np.array(ids_to_remove_from_index, dtype="int64")
-            index.remove_ids(ids_array)
+            try:
+                index.remove_ids(np.array(ids_to_remove_from_index, dtype="int64"))
+            except RuntimeError as e:
+                msg = f"The FAISS index '{self.index_string}' does not support deleting embeddings."
+                raise DocumentStoreError(msg) from e
+
+        for doc_id in document_ids:
+            self.documents.pop(doc_id, None)
+            int_id = self.inverse_id_map.pop(doc_id, None)
+            if int_id is not None:
+                del self.id_map[int_id]
 
     def delete_all_documents(self) -> None:
         """
