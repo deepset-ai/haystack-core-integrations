@@ -1,6 +1,7 @@
 loaders:
   - modules:
       - haystack_integrations.components.websearch.webrouter.webrouter_websearch
+      - haystack_integrations.components.websearch.webrouter.webrouter_answer
       - haystack_integrations.components.fetchers.webrouter.webrouter_fetcher
     search_path: [../src]
 processors:
