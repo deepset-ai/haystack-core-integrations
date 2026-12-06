@@ -83,6 +83,35 @@ class TestFAISSDocumentStoreUnit:
         assert [doc.id for doc in results] == ["a", "b"]
         assert results[0].content == "new"
 
+    def test_delete_on_index_without_remove_raises_and_leaves_store_unchanged(self):
+        # HNSW indexes don't implement remove_ids
+        ds = FAISSDocumentStore(embedding_dim=2, index_string="HNSW32")
+        ds.write_documents([Document(id="a", embedding=[1.0, 0.0]), Document(id="b", embedding=[0.0, 1.0])])
+
+        with pytest.raises(DocumentStoreError, match="does not support deleting"):
+            ds.delete_documents(["a"])
+        with pytest.raises(DocumentStoreError, match="does not support deleting"):
+            ds.write_documents(
+                [Document(id="b", content="new", embedding=[0.5, 0.5])], policy=DuplicatePolicy.OVERWRITE
+            )
+
+        assert ds.count_documents() == 2
+        assert ds.index.ntotal == 2
+        assert ds.filter_documents({"field": "id", "operator": "==", "value": "b"})[0].content is None
+
+    def test_overwrite_duplicate_in_same_batch_on_index_without_remove(self):
+        ds = FAISSDocumentStore(embedding_dim=2, index_string="HNSW32")
+        ds.write_documents([Document(id="b", embedding=[5.0, 5.0])])
+        docs = [
+            Document(id="a", content="old", embedding=[0.0, 0.0]),
+            Document(id="a", content="new", embedding=[0.1, 0.1]),
+        ]
+        ds.write_documents(docs, policy=DuplicatePolicy.OVERWRITE)
+
+        assert ds.count_documents() == 2
+        assert ds.index.ntotal == 2
+        assert ds.search([0.0, 0.0], top_k=1)[0].content == "new"
+
     @pytest.mark.parametrize(
         ("filters", "error_match"),
         [
