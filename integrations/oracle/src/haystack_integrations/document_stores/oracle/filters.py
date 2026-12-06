@@ -62,9 +62,11 @@ class FilterTranslator:
             if op == "OR":
                 parts = [self.translate(c, params, counter) for c in filters["conditions"]]
                 return "(" + " OR ".join(parts) + ")"
-            # NOT
-            inner = self.translate(filters["conditions"][0], params, counter)
-            return f"(NOT {inner})"
+            # NOT negates the AND of all its conditions, not only the first one
+            parts = [self.translate(c, params, counter) for c in filters["conditions"]]
+            if len(parts) == 1:
+                return "(NOT " + parts[0] + ")"
+            return "(NOT (" + " AND ".join(parts) + "))"
 
         # Comparison leaf — validate required keys first
         if "field" not in filters:
