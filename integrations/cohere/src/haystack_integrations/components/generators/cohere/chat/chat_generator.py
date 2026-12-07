@@ -159,7 +159,7 @@ def _parse_response(chat_response: ChatResponse, model: str) -> ChatMessage:
     Extracts and organizes various response components including:
     - Text content
     - Tool calls
-    - Reasoning content (via native Cohere API)
+    - Reasoning content
     - Usage statistics
     - Citations
     - Metadata
@@ -434,6 +434,12 @@ class CohereChatGenerator:
     initializing or running the component. Any parameter that works with
      `cohere.ClientV2.chat` will work here too.
     For details, see [Cohere API](https://docs.cohere.com/reference/chat).
+
+    Reasoning models such as `command-a-reasoning-08-2025` return their thinking in the reply's
+    `reasoning` field, also when streaming. Reasoning is on by default for these models; to turn it off or
+    cap it, pass `generation_kwargs={"thinking": {"type": "disabled"}}` or
+    `generation_kwargs={"thinking": {"type": "enabled", "token_budget": 1000}}`.
+    For details, see [Cohere reasoning](https://docs.cohere.com/docs/reasoning).
 
     Below is an example of how to use the component:
 
