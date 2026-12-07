@@ -67,11 +67,12 @@ class TestMistralResponsesChatGenerator:
         assert component.tools_strict
         assert component.http_client_kwargs == {"proxy": "http://localhost:8080"}
 
-    @pytest.mark.parametrize("param", ["reasoning_effort", "prompt_mode"])
-    def test_init_warns_on_ignored_chat_completions_params(self, caplog, param):
-        MistralResponsesChatGenerator(api_key=Secret.from_token("test-api-key"), generation_kwargs={param: "high"})
+    def test_init_warns_on_reasoning_effort(self, caplog):
+        MistralResponsesChatGenerator(
+            api_key=Secret.from_token("test-api-key"), generation_kwargs={"reasoning_effort": "high"}
+        )
 
-        assert f"The Mistral Responses API ignores the `{param}` parameter" in caplog.text
+        assert "The Mistral Responses API ignores the `reasoning_effort` parameter" in caplog.text
 
     def test_to_dict_from_dict(self, monkeypatch, tools):
         monkeypatch.setenv("CUSTOM_MISTRAL_KEY", "test-api-key")

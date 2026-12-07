@@ -147,14 +147,12 @@ class MistralResponsesChatGenerator(OpenAIResponsesChatGenerator):
             http_client_kwargs=http_client_kwargs,
         )
 
-        # The Responses API accepts these Chat Completions parameters without applying them
-        for param in ("reasoning_effort", "prompt_mode"):
-            if param in self.generation_kwargs:
-                logger.warning(
-                    "The Mistral Responses API ignores the `{param}` parameter. "
-                    'Use `generation_kwargs={{"reasoning": {{"effort": ...}}}}` to enable reasoning.',
-                    param=param,
-                )
+        # The Responses API accepts the Chat Completions `reasoning_effort` parameter without applying it
+        if "reasoning_effort" in self.generation_kwargs:
+            logger.warning(
+                "The Mistral Responses API ignores the `reasoning_effort` parameter. "
+                'Use `generation_kwargs={"reasoning": {"effort": ...}}` instead.'
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """
