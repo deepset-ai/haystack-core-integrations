@@ -181,8 +181,7 @@ class OAuthConfig:
         """
         data = data.copy()
         deserialize_secrets_inplace(data, keys=["client_secret"])
-        # Configurations serialized before `issuer` was required may store it as None or not at all; fall through to
-        # the explanatory error in `__post_init__` rather than a bare missing-argument TypeError
+        # Older configs may lack `issuer`; raise the ValueError from `__post_init__`, not a TypeError
         data.setdefault("issuer", None)
         return cls(**data)
 
