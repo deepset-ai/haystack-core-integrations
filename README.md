@@ -2,13 +2,14 @@
 
 [Full report](https://htmlpreview.github.io/?https://github.com/deepset-ai/haystack-core-integrations/blob/python-coverage-comment-action-data-mistral/htmlcov/index.html)
 
-| Name                                                                                 |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
-|------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/converters/mistral/ocr\_document\_converter.py |      106 |        2 |       26 |        0 |     98% |   438-439 |
-| src/haystack\_integrations/components/embedders/mistral/document\_embedder.py        |       12 |        0 |        0 |        0 |    100% |           |
-| src/haystack\_integrations/components/embedders/mistral/text\_embedder.py            |       12 |        0 |        0 |        0 |    100% |           |
-| src/haystack\_integrations/components/generators/mistral/chat/chat\_generator.py     |      186 |       10 |       80 |        9 |     93% |57-\>56, 59-\>51, 140, 160-\>170, 166, 370, 444-445, 507-508, 551-\>545, 553-556 |
-| **TOTAL**                                                                            |  **316** |   **12** |  **106** |    **9** | **95%** |           |
+| Name                                                                                        |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
+|-------------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
+| src/haystack\_integrations/components/converters/mistral/ocr\_document\_converter.py        |      106 |        2 |       26 |        0 |     98% |   438-439 |
+| src/haystack\_integrations/components/embedders/mistral/document\_embedder.py               |       12 |        0 |        0 |        0 |    100% |           |
+| src/haystack\_integrations/components/embedders/mistral/text\_embedder.py                   |       12 |        0 |        0 |        0 |    100% |           |
+| src/haystack\_integrations/components/generators/mistral/chat/chat\_generator.py            |      186 |       10 |       80 |        9 |     93% |57-\>56, 59-\>51, 140, 160-\>170, 166, 370, 444-445, 507-508, 551-\>545, 553-556 |
+| src/haystack\_integrations/components/generators/mistral/chat/responses\_chat\_generator.py |       19 |        0 |        2 |        0 |    100% |           |
+| **TOTAL**                                                                                   |  **335** |   **12** |  **108** |    **9** | **95%** |           |
 
 
 ## Setup coverage badge
