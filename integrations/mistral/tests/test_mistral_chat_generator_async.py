@@ -12,9 +12,6 @@ from haystack.dataclasses import (
 from haystack.tools import Tool
 from haystack.utils.auth import Secret
 from openai import AsyncOpenAI
-from openai.types.chat import ChatCompletionChunk
-from openai.types.chat.chat_completion_chunk import Choice as ChoiceChunk
-from openai.types.chat.chat_completion_chunk import ChoiceDelta
 
 from haystack_integrations.components.generators.mistral.chat.chat_generator import (
     MistralChatGenerator,
@@ -345,15 +342,7 @@ class TestMistralChatGeneratorAsync:
         assert response == {"replies": []}
 
     @pytest.mark.asyncio
-    async def test_handle_async_stream_response_with_thinking_blocks(self):
-        def make_chunk(content, role=None, finish_reason=None):
-            # built without validation, so a list `content` stays a list
-            delta = ChoiceDelta.model_construct(role=role, content=content, tool_calls=None)
-            choice = ChoiceChunk.model_construct(index=0, delta=delta, finish_reason=finish_reason, logprobs=None)
-            return ChatCompletionChunk.model_construct(
-                id="1", object="chat.completion.chunk", created=0, model="mistral-large-latest", choices=[choice]
-            )
-
+    async def test_handle_async_stream_response_with_thinking_blocks(self, make_chunk):
         async def stream():
             yield make_chunk("", role="assistant")
             # thinking and text in one delta

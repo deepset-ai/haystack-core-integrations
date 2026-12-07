@@ -42,15 +42,6 @@ class CollectorCallback:
         self.chunks.append(chunk)
 
 
-def _make_chunk(content, role=None, finish_reason=None, tool_calls=None):
-    """Build a stream chunk without validation, so a list `content` stays a list."""
-    delta = ChoiceDelta.model_construct(role=role, content=content, tool_calls=tool_calls)
-    choice = ChoiceChunk.model_construct(index=0, delta=delta, finish_reason=finish_reason, logprobs=None)
-    return ChatCompletionChunk.model_construct(
-        id="1", object="chat.completion.chunk", created=0, model="mistral-large-latest", choices=[choice]
-    )
-
-
 @pytest.fixture
 def chat_messages():
     return [
@@ -1141,19 +1132,19 @@ class TestReasoningSupport:
         assert "prompt_mode" not in api_args
         assert api_args["extra_body"]["prompt_mode"] == "reasoning"
 
-    def test_handle_stream_response_with_thinking_blocks(self):
+    def test_handle_stream_response_with_thinking_blocks(self, make_chunk):
         mistral_chunks = [
-            _make_chunk("", role="assistant"),
-            _make_chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "The user "}], "closed": True}]),
+            make_chunk("", role="assistant"),
+            make_chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "The user "}], "closed": True}]),
             # thinking and text in one delta
-            _make_chunk(
+            make_chunk(
                 [
                     {"type": "thinking", "thinking": [{"type": "text", "text": "says hello."}], "closed": True},
                     {"type": "text", "text": "Hello"},
                 ]
             ),
-            _make_chunk("! How can I help?"),
-            _make_chunk("", finish_reason="stop"),
+            make_chunk("! How can I help?"),
+            make_chunk("", finish_reason="stop"),
         ]
 
         collector_callback = CollectorCallback()
@@ -1181,7 +1172,9 @@ class TestReasoningSupport:
             ([[{"type": "text", "text": "Let me check."}], " One moment."], 2),
         ],
     )
-    def test_handle_stream_response_shifts_tool_call_index_after_thinking(self, text_deltas, expected_tool_index):
+    def test_handle_stream_response_shifts_tool_call_index_after_thinking(
+        self, text_deltas, expected_tool_index, make_chunk
+    ):
         tool_calls = [
             ChoiceDeltaToolCall(
                 index=i, id=f"call_{i}", function=ChoiceDeltaToolCallFunction(name="weather", arguments=arguments)
@@ -1189,12 +1182,10 @@ class TestReasoningSupport:
             for i, arguments in enumerate(['{"city": "Paris"}', '{"city": "Berlin"}'])
         ]
         mistral_chunks = [
-            _make_chunk("", role="assistant"),
-            _make_chunk(
-                [{"type": "thinking", "thinking": [{"type": "text", "text": "Use the tool."}], "closed": True}]
-            ),
-            *[_make_chunk(text) for text in text_deltas],
-            _make_chunk("", tool_calls=tool_calls, finish_reason="tool_calls"),
+            make_chunk("", role="assistant"),
+            make_chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "Use the tool."}], "closed": True}]),
+            *[make_chunk(text) for text in text_deltas],
+            make_chunk("", tool_calls=tool_calls, finish_reason="tool_calls"),
         ]
 
         collector_callback = CollectorCallback()
