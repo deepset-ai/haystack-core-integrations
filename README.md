@@ -7,8 +7,8 @@
 | src/haystack\_integrations/components/converters/mistral/ocr\_document\_converter.py |      106 |        2 |       26 |        0 |     98% |   438-439 |
 | src/haystack\_integrations/components/embedders/mistral/document\_embedder.py        |       12 |        0 |        0 |        0 |    100% |           |
 | src/haystack\_integrations/components/embedders/mistral/text\_embedder.py            |       12 |        0 |        0 |        0 |    100% |           |
-| src/haystack\_integrations/components/generators/mistral/chat/chat\_generator.py     |      130 |        1 |       58 |        3 |     98% |46-\>45, 48-\>40, 293 |
-| **TOTAL**                                                                            |  **260** |    **3** |   **84** |    **3** | **98%** |           |
+| src/haystack\_integrations/components/generators/mistral/chat/chat\_generator.py     |      186 |        6 |       80 |        7 |     95% |57-\>56, 59-\>51, 140, 160-\>170, 166, 370, 551-\>545, 553-556 |
+| **TOTAL**                                                                            |  **316** |    **8** |  **106** |    **7** | **96%** |           |
 
 
 ## Setup coverage badge
