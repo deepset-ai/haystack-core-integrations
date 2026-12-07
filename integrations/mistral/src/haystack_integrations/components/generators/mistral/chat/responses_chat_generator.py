@@ -4,11 +4,13 @@
 
 from typing import Any, ClassVar
 
-from haystack import component
+from haystack import component, logging
 from haystack.components.generators.chat import OpenAIResponsesChatGenerator
 from haystack.dataclasses import StreamingCallbackT
 from haystack.tools import ToolsType
 from haystack.utils.auth import Secret
+
+logger = logging.getLogger(__name__)
 
 
 @component
@@ -144,6 +146,15 @@ class MistralResponsesChatGenerator(OpenAIResponsesChatGenerator):
             tools_strict=tools_strict,
             http_client_kwargs=http_client_kwargs,
         )
+
+        # The Responses API accepts these Chat Completions parameters without applying them
+        for param in ("reasoning_effort", "prompt_mode"):
+            if param in self.generation_kwargs:
+                logger.warning(
+                    "The Mistral Responses API ignores the `{param}` parameter. "
+                    'Use `generation_kwargs={{"reasoning": {{"effort": ...}}}}` to enable reasoning.',
+                    param=param,
+                )
 
     def to_dict(self) -> dict[str, Any]:
         """
