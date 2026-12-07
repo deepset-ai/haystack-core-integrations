@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
+import math
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -304,13 +305,25 @@ class TestQdrantDocumentStoreAsyncUnit:
         assert document_store._async_client is None
 
     @pytest.mark.parametrize(
-        "method_name, query_kwargs",
+        "method_name, query_kwargs, scale_score, expected_score",
         [
-            ("_query_by_embedding_async", {"query_embedding": [0.1] * 768}),
-            ("_query_by_sparse_async", {"query_sparse_embedding": SparseEmbedding(indices=[0], values=[0.1])}),
+            ("_query_by_embedding_async", {"query_embedding": [0.1] * 768}, True, 0.75),
+            ("_query_by_embedding_async", {"query_embedding": [0.1] * 768}, False, 0.5),
+            # sparse vectors are compared with dot product, whatever the dense `similarity` is
+            (
+                "_query_by_sparse_async",
+                {"query_sparse_embedding": SparseEmbedding(indices=[0], values=[0.1])},
+                True,
+                pytest.approx(1 / (1 + math.exp(-0.5 / 100))),
+            ),
+            (
+                "_query_by_sparse_async",
+                {"query_sparse_embedding": SparseEmbedding(indices=[0], values=[0.1])},
+                False,
+                0.5,
+            ),
         ],
     )
-    @pytest.mark.parametrize("scale_score, expected_score", [(True, 0.75), (False, 0.5)])
     async def test_query_with_group_by_scale_score_async(self, method_name, query_kwargs, scale_score, expected_score):
         document_store = QdrantDocumentStore(location=":memory:", similarity="cosine", use_sparse_embeddings=True)
         mock_client = AsyncMock()
@@ -323,6 +336,24 @@ class TestQdrantDocumentStoreAsyncUnit:
         )
 
         assert [doc.score for doc in result] == [expected_score]
+
+    async def test_query_by_embedding_async_scale_score_l2_keeps_closer_documents_higher(self):
+        document_store = QdrantDocumentStore(location=":memory:", embedding_dim=2, similarity="l2")
+        await document_store.write_documents_async(
+            [
+                Document(id="near", content="near", embedding=[1.0, 0.0]),
+                Document(id="mid", content="mid", embedding=[0.0, 1.0]),
+                Document(id="far", content="far", embedding=[-1.0, 0.0]),
+            ]
+        )
+
+        scaled = await document_store._query_by_embedding_async(query_embedding=[1.0, 0.0], top_k=3, scale_score=True)
+
+        assert [doc.id for doc in scaled] == ["near", "mid", "far"]
+        scores = [doc.score for doc in scaled]
+        assert scores == sorted(scores, reverse=True)
+        assert scores[0] == pytest.approx(1.0)
+        assert all(0 < score <= 1 for score in scores)
 
     async def test_write_documents_async_progress_bar_counts_documents(self):
         document_store = QdrantDocumentStore(location=":memory:", write_batch_size=2)
