@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/mistral-v3.1.0] - 2026-12-07
+
+### 🚀 Features
+
+- Mistral - add MistralResponsesChatGenerator (#4390)
+
+
 ## [integrations/mistral-v3.0.1] - 2026-12-07
 
 ### 🐛 Bug Fixes
