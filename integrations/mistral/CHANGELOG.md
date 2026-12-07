@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/mistral-v3.0.1] - 2026-12-07
+
+### 🐛 Bug Fixes
+
+- Mistral - stream reasoning from thinking blocks instead of passing list content through (#4389)
+
+### 📚 Documentation
+
+- Fix typos in lara, mistral, togetherai and huggingface_api (#4380)
+
+
 ## [integrations/mistral-v3.0.0] - 2026-10-16
 
 ### 🚜 Refactor
