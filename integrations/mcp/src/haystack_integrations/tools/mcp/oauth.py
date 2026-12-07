@@ -14,6 +14,7 @@ Only the Client Credentials grant (RFC 6749 §4.4) is supported for now.
 
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
+from importlib.metadata import version
 from typing import Any, Literal
 
 import anyio
@@ -22,7 +23,7 @@ from haystack.utils import Secret, deserialize_secrets_inplace
 from mcp.client.auth import OAuthFlowError, TokenStorage
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
-from .compatibility_layer import create_client_credentials_provider, http_lib
+from .compatibility_layer import client_credentials_supports_issuer, create_client_credentials_provider, http_lib
 
 
 class InMemoryTokenStorage:
@@ -60,7 +61,11 @@ class OAuthConfig:
 
     Supports the Client Credentials grant (RFC 6749 §4.4), which is non-interactive and suited for
     machine-to-machine connections. The authorization server and its token endpoint are discovered from the
-    MCP server, as described in the MCP authorization spec.
+    MCP server, as described in the MCP authorization spec, and the client credentials are only sent to it if its
+    metadata names the configured `issuer`. This stops an untrusted or compromised MCP server from redirecting
+    the credentials to an authorization server of its choosing.
+
+    Requires `mcp>=1.30.0` (v1) or `mcp>=2.2.0` (v2), the first versions that can pin the issuer.
 
     Usage example:
     ```python
@@ -81,10 +86,10 @@ class OAuthConfig:
 
     :param client_id: OAuth client identifier.
     :param client_secret: OAuth client secret.
-    :param issuer: Issuer identifier of the authorization server that issued the client credentials.
-        When set, tokens are only requested from an authorization server whose metadata names exactly this issuer.
-        Recommended, and required by future versions of the `mcp` SDK. Needs `mcp>=1.30.0` (v1) or `mcp>=2.2.0`
-        (v2).
+    :param issuer: Issuer identifier of the authorization server that issued the client credentials, for example
+        `"https://auth.example.com"`. Tokens are only requested from an authorization server whose metadata names
+        exactly this issuer; any other authorization server advertised by the MCP server is rejected before the
+        client credentials are sent.
     :param scopes: OAuth scopes to request.
     :param token_endpoint_auth_method: How the client authenticates to the token endpoint:
         `"client_secret_basic"` (HTTP Basic, the default) or `"client_secret_post"` (credentials in the request body).
@@ -95,7 +100,7 @@ class OAuthConfig:
 
     client_id: str
     client_secret: Secret
-    issuer: str | None = None
+    issuer: str
     scopes: list[str] | None = None
     token_endpoint_auth_method: Literal["client_secret_basic", "client_secret_post"] = "client_secret_basic"
     grant_type: Literal["client_credentials"] = "client_credentials"
@@ -103,6 +108,20 @@ class OAuthConfig:
 
     def __post_init__(self) -> None:
         """Validate the configuration."""
+        if not client_credentials_supports_issuer():
+            message = (
+                f"OAuthConfig needs mcp>=1.30.0 (v1) or mcp>=2.2.0 (v2), but mcp {version('mcp')} is installed. "
+                "Older versions can send the client credentials to an authorization server chosen by the MCP server "
+                "(GHSA-qx49-fqc8-xw99)."
+            )
+            raise ValueError(message)
+        if not self.issuer:
+            message = (
+                "OAuthConfig.issuer must be set to the issuer URL of the authorization server that issued the client "
+                "credentials, e.g. 'https://auth.example.com'. Without it, the MCP server decides which "
+                "authorization server receives the credentials."
+            )
+            raise ValueError(message)
         if self.grant_type != "client_credentials":
             message = f"Unsupported grant_type '{self.grant_type}'. Only 'client_credentials' is supported."
             raise ValueError(message)
@@ -162,6 +181,9 @@ class OAuthConfig:
         """
         data = data.copy()
         deserialize_secrets_inplace(data, keys=["client_secret"])
+        # Configurations serialized before `issuer` was required may store it as None or not at all; fall through to
+        # the explanatory error in `__post_init__` rather than a bare missing-argument TypeError
+        data.setdefault("issuer", None)
         return cls(**data)
 
 
