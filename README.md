@@ -5,12 +5,12 @@
 | Name                                                                              |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |---------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/retrievers/qdrant/multivector\_retriever.py |       44 |        0 |        6 |        0 |    100% |           |
-| src/haystack\_integrations/components/retrievers/qdrant/retriever.py              |      130 |        0 |       12 |        0 |    100% |           |
+| src/haystack\_integrations/components/retrievers/qdrant/retriever.py              |      148 |        0 |       24 |        0 |    100% |           |
 | src/haystack\_integrations/components/retrievers/qdrant/utils.py                  |       17 |        0 |        6 |        0 |    100% |           |
 | src/haystack\_integrations/document\_stores/qdrant/converters.py                  |       51 |        0 |       22 |        0 |    100% |           |
 | src/haystack\_integrations/document\_stores/qdrant/document\_store.py             |      885 |       33 |      258 |       24 |     95% |480-481, 539-540, 581-582, 623, 638-640, 658, 673-675, 780-\>777, 801-\>796, 859, 879-\>865, 899-901, 924, 943-\>929, 947, 963-965, 1160-\>1150, 1204-\>1194, 1242-\>1232, 1280-\>1270, 1320-\>1310, 1364-\>1354, 1418-\>1408, 1474-\>1464, 2322-2323, 2341-2343, 2809-2810, 2869-2870, 2877-2878 |
 | src/haystack\_integrations/document\_stores/qdrant/filters.py                     |      128 |        5 |       62 |        6 |     94% |48-\>40, 52-\>40, 74, 86, 105, 133-134 |
-| **TOTAL**                                                                         | **1255** |   **38** |  **366** |   **30** | **96%** |           |
+| **TOTAL**                                                                         | **1273** |   **38** |  **378** |   **30** | **96%** |           |
 
 
 ## Setup coverage badge
