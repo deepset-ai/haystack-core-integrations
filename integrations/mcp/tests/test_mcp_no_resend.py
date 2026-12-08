@@ -67,6 +67,18 @@ async def test_write_tool_is_not_sent_again_after_a_lost_reply():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("max_retries", [0, 1])
+async def test_write_tool_reports_unknown_outcome_whatever_max_retries(max_retries):
+    client = _http_client({"issue_refund": False})
+    client.max_retries = max_retries
+
+    with pytest.raises(MCPInvocationError, match="may or may not have run"):
+        await client.call_tool("issue_refund", {})
+
+    assert client.session.call_tool.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_tool_missing_from_the_listing_is_treated_as_a_write():
     client = _http_client({})
 
