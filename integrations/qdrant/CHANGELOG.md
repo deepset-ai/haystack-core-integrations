@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/qdrant-v15.0.1] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Respect zero top_k in the Qdrant dense, sparse and hybrid retrievers (#4349)
+
+
 ## [integrations/qdrant-v15.0.0] - 2026-12-08
 
 ### 🐛 Bug Fixes
