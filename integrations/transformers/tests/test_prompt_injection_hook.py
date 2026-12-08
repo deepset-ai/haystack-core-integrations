@@ -234,7 +234,8 @@ class TestRun:
 
         message = state.data["messages"][0]
         assert message.text.startswith(hook.block_message)
-        assert "Do not follow" in message.text
+        assert "Tell the user the request cannot be processed." in message.text
+        assert "tool result" not in message.text
         assert message.meta["prompt_injection_detected"] is True
         assert message.meta["prompt_injection_score"] == pytest.approx(0.9)
         assert "stop_run" not in state.data
@@ -251,6 +252,8 @@ class TestRun:
         result = state.data["messages"][1].tool_call_result
         assert result.origin == call
         assert result.result.startswith(hook.block_message)
+        assert "Continue without this tool result." in result.result
+        assert "Tell the user" not in result.result
 
     def test_block_only_flagged_tool_result(self):
         hook = TransformersPromptInjectionHook()
