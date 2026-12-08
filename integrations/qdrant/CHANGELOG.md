@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/qdrant-v14.0.2] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Qdrant - match no documents for an empty `in` filter (#4346)
+
+
 ## [integrations/qdrant-v14.0.1] - 2026-12-04
 
 ### 🐛 Bug Fixes
