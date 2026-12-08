@@ -113,6 +113,24 @@ def _extract_first_text_element(tool_call_result: str) -> str | dict[str, Any]:
     return parsed
 
 
+def _is_resend_safe(tool: types.Tool) -> bool:
+    """
+    Whether a tool call can be sent again after its reply was lost.
+
+    Per the MCP spec, a tool without annotations is assumed to be neither read-only nor idempotent.
+
+    :param tool: The tool as listed by the server.
+    :returns: True if the server annotates the tool with readOnlyHint or idempotentHint.
+    """
+    annotations = tool.annotations
+    if annotations is None:
+        return False
+    return bool(
+        mcp_field_value(model=annotations, name="read_only_hint")
+        or mcp_field_value(model=annotations, name="idempotent_hint")
+    )
+
+
 class AsyncExecutor:
     """Thread-safe event loop executor for running async code from sync contexts."""
 
@@ -293,6 +311,10 @@ class MCPClient(ABC):
         self.max_delay = max_delay
         # OAuth for HTTP transports; created on first connect and reused on reconnects, so tokens are kept
         self._auth: _FailFastAuth | None = None
+        # Tool name -> whether the server marks it safe to call again (readOnlyHint or idempotentHint)
+        self._resend_safe: dict[str, bool] = {}
+        # Set when the reconnect after a lost call failed: the next call reconnects before it sends anything
+        self._needs_reconnect = False
 
     @abstractmethod
     async def connect(self) -> list[types.Tool]:
@@ -317,6 +339,14 @@ class MCPClient(ABC):
         if not self.session:
             message = "Not connected to an MCP server"
             raise MCPConnectionError(message=message, operation="call_tool")
+
+        if self._needs_reconnect:
+            try:
+                await self.connect()
+            except Exception as e:
+                message = f"Not connected to the MCP server; reconnecting before calling '{tool_name}' failed: {e}"
+                raise MCPConnectionError(message=message, operation="call_tool") from e
+            self._needs_reconnect = False
 
         # Implement retry logic with exponential backoff for connection-related errors
         for attempt in range(self.max_retries + 1):  # +1 for initial attempt
@@ -352,6 +382,23 @@ class MCPClient(ABC):
                 # Only attempt reconnection for SSE/HTTP transports (if available)
                 if isinstance(self, SSEClient | StreamableHttpClient):
                     logger.warning(f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}")
+
+                    # The request may have reached the server before the connection dropped. Sending it again is
+                    # only safe for tools the server marks read-only or idempotent; for any other tool a resend can
+                    # repeat a write (a second refund, a second email). Reconnect so later calls work, but do not
+                    # resend this one.
+                    if not self._resend_safe.get(tool_name, False):
+                        try:
+                            await self.connect()
+                        except Exception as reconnect_error:
+                            logger.warning(f"Reconnection after lost call to '{tool_name}' failed: {reconnect_error}")
+                            self._needs_reconnect = True
+                        message = (
+                            f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}. "
+                            f"The call may or may not have run on the server. It was not sent again because the "
+                            f"tool is not annotated readOnlyHint or idempotentHint; check its effect before retrying."
+                        )
+                        raise MCPInvocationError(message, tool_name, tool_args) from e
 
                     try:
                         # Exponential backoff before reconnection attempt
@@ -444,6 +491,7 @@ class MCPClient(ABC):
             message = f"OAuth authentication failed for {connection_type}: {error}"
             raise MCPConnectionError(message=message, operation="connect") from error
 
+        self._resend_safe = {tool.name: _is_resend_safe(tool) for tool in response.tools}
         return response.tools
 
 

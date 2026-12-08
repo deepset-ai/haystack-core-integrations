@@ -108,6 +108,7 @@ class TestMCPTimeoutReconnection:
         client.session = AsyncMock()
         client.session.call_tool = AsyncMock(side_effect=ConnectionError("lost"))
         client.connect = AsyncMock()
+        client._resend_safe = {"x": True}
 
         with pytest.raises(MCPInvocationError, match="reconnection attempts"):
             await client.call_tool("x", {})
@@ -122,6 +123,7 @@ class TestMCPTimeoutReconnection:
         client.session = AsyncMock()
         client.session.call_tool = AsyncMock(side_effect=ConnectionError("lost"))
         client.connect = AsyncMock(side_effect=RuntimeError("server gone"))
+        client._resend_safe = {"x": True}
 
         with pytest.raises(MCPInvocationError, match="reconnection attempts failed"):
             await client.call_tool("x", {})
@@ -145,6 +147,7 @@ class TestMCPTimeoutReconnection:
         mock_session = AsyncMock()
         client.session = mock_session
         client.connect = AsyncMock()
+        client._resend_safe = {"test_tool": True}
 
         # Create a successful response mock
         success_response = types.CallToolResult(content=[types.TextContent(type="text", text="success")], isError=False)
@@ -201,7 +204,9 @@ class TestMCPTimeoutReconnection:
 
                     mcp = server_cls("Reconnection Test Server", **ctor_kwargs)
 
-                    @mcp.tool()
+                    from mcp.types import ToolAnnotations
+
+                    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
                     def test_tool(message: str) -> str:
                         return f"Server response: {{message}}"
 
