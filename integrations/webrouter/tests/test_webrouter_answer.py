@@ -223,7 +223,7 @@ class TestRun:
         assert str(error) in str(caught.value)
 
     def test_several_configured_providers_error_names_them(self):
-        # Two explicit keys and no `provider`: the real router reports both instead of "not configured".
+        # A provider that can't answer plus two keyed answer providers: the error names both, not "not configured".
         answerer = WebRouterAnswer(
             provider="tavily",
             provider_keys={
