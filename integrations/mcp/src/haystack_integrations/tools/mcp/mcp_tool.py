@@ -330,6 +330,10 @@ class MCPClient(ABC):
         """
         Call a tool on the connected MCP server.
 
+        If the connection drops during the call on SSE or streamable HTTP, the client reconnects and sends the call
+        again only for tools the server annotates `readOnlyHint` or `idempotentHint`. For any other tool the request
+        may already have run, so it is not resent: the client reconnects and raises `MCPInvocationError`.
+
         :param tool_name: Name of the tool to call
         :param tool_args: Arguments to pass to the tool
         :returns: JSON string representation of the tool invocation result
@@ -370,6 +374,23 @@ class MCPClient(ABC):
                 error_type = type(e).__name__
                 error_msg = str(e) if str(e) else "Connection closed unexpectedly"
 
+                # The request may have reached the server before the connection dropped. Sending it again is only
+                # safe for tools the server marks read-only or idempotent; for any other tool a resend can repeat a
+                # write (a second refund, a second email). Reconnect so later calls work, but do not resend this one.
+                if isinstance(self, SSEClient | StreamableHttpClient) and not self._resend_safe.get(tool_name, False):
+                    logger.warning(f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}")
+                    try:
+                        await self.connect()
+                    except Exception as reconnect_error:
+                        logger.warning(f"Reconnection after lost call to '{tool_name}' failed: {reconnect_error}")
+                        self._needs_reconnect = True
+                    message = (
+                        f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}. "
+                        f"The call may or may not have run on the server. It was not sent again because the "
+                        f"tool is not annotated readOnlyHint or idempotentHint; check its effect before retrying."
+                    )
+                    raise MCPInvocationError(message, tool_name, tool_args) from e
+
                 # Don't retry on the last attempt
                 if attempt >= self.max_retries:
                     message = (
@@ -382,23 +403,6 @@ class MCPClient(ABC):
                 # Only attempt reconnection for SSE/HTTP transports (if available)
                 if isinstance(self, SSEClient | StreamableHttpClient):
                     logger.warning(f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}")
-
-                    # The request may have reached the server before the connection dropped. Sending it again is
-                    # only safe for tools the server marks read-only or idempotent; for any other tool a resend can
-                    # repeat a write (a second refund, a second email). Reconnect so later calls work, but do not
-                    # resend this one.
-                    if not self._resend_safe.get(tool_name, False):
-                        try:
-                            await self.connect()
-                        except Exception as reconnect_error:
-                            logger.warning(f"Reconnection after lost call to '{tool_name}' failed: {reconnect_error}")
-                            self._needs_reconnect = True
-                        message = (
-                            f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}. "
-                            f"The call may or may not have run on the server. It was not sent again because the "
-                            f"tool is not annotated readOnlyHint or idempotentHint; check its effect before retrying."
-                        )
-                        raise MCPInvocationError(message, tool_name, tool_args) from e
 
                     try:
                         # Exponential backoff before reconnection attempt
@@ -999,6 +1003,12 @@ class MCPTool(Tool):
     - Text and image content are supported and returned as JSON strings
     - The JSON contains the structured response from the MCP server
     - Use json.loads() to parse the response into a dictionary
+
+    Reconnection (SSE and streamable HTTP):
+    - If the connection drops during a call, the call is sent again only for tools the server annotates
+      `readOnlyHint` or `idempotentHint`
+    - For any other tool the call may already have run on the server, so it is not resent: an `MCPInvocationError`
+      says it may or may not have run, and the next call uses a fresh connection
 
     State-mapping support:
     - MCPTool supports state-mapping parameters (`outputs_to_string`, `inputs_from_state`, `outputs_to_state`)
