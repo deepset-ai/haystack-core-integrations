@@ -14,10 +14,10 @@
 | src/haystack\_integrations/components/embedders/amazon\_bedrock/text\_embedder.py              |       77 |        3 |       24 |        3 |     94% |162, 164-\>175, 195-196 |
 | src/haystack\_integrations/components/generators/amazon\_bedrock/chat/chat\_generator.py       |      214 |       11 |       64 |        2 |     95% |655-656, 737-742, 752-754 |
 | src/haystack\_integrations/components/generators/amazon\_bedrock/chat/utils.py                 |      349 |        8 |      210 |       19 |     95% |102, 141, 286-287, 316-\>314, 416-417, 462-463, 513-\>515, 564-\>628, 566-\>628, 598-\>584, 601-\>584, 604-\>602, 610-\>617, 613-\>617, 655-\>738, 699-\>738, 729-\>731, 735-\>738, 779-\>786 |
-| src/haystack\_integrations/components/rankers/amazon\_bedrock/ranker.py                        |       91 |        0 |       18 |        0 |    100% |           |
+| src/haystack\_integrations/components/rankers/amazon\_bedrock/ranker.py                        |       89 |        0 |       18 |        0 |    100% |           |
 | src/haystack\_integrations/components/retrievers/amazon\_bedrock/knowledge\_base\_retriever.py |       91 |       21 |       28 |        4 |     67% |27-38, 166-\>208, 188-202, 204-206 |
 | src/haystack\_integrations/token\_counters/amazon\_bedrock/token\_counter.py                   |       65 |        2 |       14 |        1 |     96% |   151-152 |
-| **TOTAL**                                                                                      | **1341** |   **58** |  **462** |   **34** | **94%** |           |
+| **TOTAL**                                                                                      | **1339** |   **58** |  **462** |   **34** | **94%** |           |
 
 
 ## Setup coverage badge
