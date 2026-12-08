@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/pgvector-v8.2.3] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- *(pgvector)* Handle empty lists in 'in' and 'not in' filters (#4414)
+
+
 ## [integrations/pgvector-v8.2.2] - 2026-12-02
 
 ### 🐛 Bug Fixes
