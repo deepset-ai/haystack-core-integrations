@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/qdrant-v15.0.0] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Qdrant - scale l2 and sparse scores by the metric actually used (#4411)
+
+
 ## [integrations/qdrant-v14.0.2] - 2026-12-08
 
 ### 🐛 Bug Fixes
