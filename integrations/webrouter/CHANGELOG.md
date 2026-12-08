@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/webrouter-v1.1.0] - 2026-12-08
+
+### 🚀 Features
+
+- Add WebRouterAnswer component to the WebRouter integration (#4406)
+
+
 ## [integrations/webrouter-v1.0.0] - 2026-12-03
 
 ### 🚀 Features
