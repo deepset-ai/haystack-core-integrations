@@ -3,7 +3,7 @@ import os
 from dataclasses import dataclass
 
 import pytest
-from deepeval.evaluate.types import EvaluationResult, MetricData, TestResult
+from deepeval.evaluate.types import EvaluationResult, TestResult
 from deepeval.metrics import BaseMetric
 from deepeval.test_case import LLMTestCase
 from haystack import DeserializationError
@@ -89,12 +89,14 @@ class MockBackend:
 
 
 class MockAsyncBackend:
-    """Async wrapper around ``MockBackend`` for ``run_async`` tests."""
+    """Async wrapper around `MockBackend` for `run_async` tests."""
 
     def __init__(self, metric: DeepEvalMetric) -> None:
         self._backend = MockBackend(metric)
+        self.max_concurrent: int | None = None
 
-    async def eval(self, test_cases, metric) -> EvaluationResult:
+    async def eval(self, test_cases, metric, max_concurrent) -> EvaluationResult:
+        self.max_concurrent = max_concurrent
         return self._backend.eval(test_cases, metric)
 
 
@@ -117,6 +119,7 @@ def test_evaluator_serde(monkeypatch):
     init_params = {
         "metric": DeepEvalMetric.ANSWER_RELEVANCY,
         "metric_params": {"model": "gpt-4o"},
+        "max_concurrent": 2,
     }
     evaluator = DeepEvalEvaluator(**init_params)
     serde_data = evaluator.to_dict()
@@ -124,6 +127,7 @@ def test_evaluator_serde(monkeypatch):
 
     assert evaluator.metric == new_eval.metric
     assert evaluator.metric_params == new_eval.metric_params
+    assert new_eval.max_concurrent == 2
     assert isinstance(new_eval._backend_metric, type(evaluator._backend_metric))
 
     with pytest.raises(DeserializationError, match=r"cannot serialize the metric parameters"):
@@ -348,11 +352,14 @@ async def test_evaluator_outputs_async(metric, inputs, expected_outputs, metric_
     init_params = {
         "metric": metric,
         "metric_params": metric_params,
+        "max_concurrent": 2,
     }
     evaluator = DeepEvalEvaluator(**init_params)
     backend = MockAsyncBackend(metric)
     evaluator._backend_callable_async = backend.eval
     results = (await evaluator.run_async(**inputs))["results"]
+
+    assert backend.max_concurrent == 2
 
     assert isinstance(results, type(expected_outputs))
     assert len(results) == len(expected_outputs)
@@ -363,44 +370,6 @@ async def test_evaluator_outputs_async(metric, inputs, expected_outputs, metric_
         expected = {(name if name is not None else str(metric), score, exp) for name, score, exp in o}
         got = {(x["name"], x["score"], x["explanation"]) for x in r}
         assert got == expected
-
-
-def test_invoke_deepeval(monkeypatch):
-    """The sync helper should delegate to ``deepeval.evaluate.evaluate``."""
-    monkeypatch.setenv("OPENAI_API_KEY", "test-api-key")
-
-    metric = DeepEvalMetric.ANSWER_RELEVANCY
-    evaluator = DeepEvalEvaluator(metric, metric_params={"model": "gpt-4o"})
-    test_cases = [
-        LLMTestCase(input="Which sport?", actual_output="Football."),
-    ]
-
-    expected = EvaluationResult(
-        test_results=[
-            TestResult(
-                name="tc-1",
-                success=True,
-                conversational=False,
-                metrics_data=[MetricData.model_construct(name="AnswerRelevancyMetric", score=0.5, reason="ok")],
-                input="Which sport?",
-                actual_output="Football.",
-                expected_output=None,
-                context=None,
-                retrieval_context=None,
-            ),
-        ],
-        confident_link=None,
-        test_run_id=None,
-    )
-
-    def fake_evaluate(test_cases: list, metrics: list):
-        assert len(test_cases) == 1
-        assert metrics == [evaluator._backend_metric]
-        return expected
-
-    monkeypatch.setattr(deepeval_evaluator_module, "evaluate", fake_evaluate)
-    result = DeepEvalEvaluator._invoke_deepeval(test_cases, evaluator._backend_metric)
-    assert result == expected
 
 
 @pytest.mark.asyncio
@@ -427,7 +396,7 @@ async def test_invoke_deepeval_async(monkeypatch):
         return [FakeMetric()]
 
     monkeypatch.setattr(deepeval_evaluator_module, "copy_metrics", fake_copy_metrics)
-    result = await DeepEvalEvaluator._invoke_deepeval_async(test_cases, evaluator._backend_metric)
+    result = await DeepEvalEvaluator._invoke_deepeval_async(test_cases, evaluator._backend_metric, max_concurrent=2)
 
     assert len(result.test_results) == 2
     for test_case, test_result in zip(test_cases, result.test_results, strict=True):
