@@ -5,27 +5,29 @@
 from typing import Any
 
 from haystack import Document, component, default_from_dict, default_to_dict, logging
+from haystack.dataclasses import GeneratedAnswer
 from haystack.utils import Secret
 from web_router import AnswerResponse, AsyncWebRouter, ConfigurationError, NoAnswerProviderError, WebRouter
 
 logger = logging.getLogger(__name__)
 
 _CONFIGURATION_ERROR = (
-    "No WebRouter answer provider is configured. Answer providers need an API key: pass one through this "
-    "component's provider_keys mapping, for example "
-    "provider_keys={'perplexity': Secret.from_env_var('PERPLEXITY_API_KEY')}. "
-    "Environment credentials are not discovered automatically."
+    "WebRouter could not use an answer provider: {cause} "
+    "Answer providers need an API key: pass one through this component's provider_keys mapping, for example "
+    "provider_keys={{'perplexity': Secret.from_env_var('PERPLEXITY_API_KEY')}}, and set `provider` when several "
+    "are configured. Environment credentials are not discovered automatically."
 )
 
 
 @component
 class WebRouterAnswer:
     """
-    Answers a question from the web with WebRouter and returns the answer with the sources it cites.
+    Answers a question from the web with WebRouter and returns it as a `GeneratedAnswer` with the sources it cites.
 
     [WebRouter](https://github.com/Nimbleway/webrouter) is an open-source library that puts one interface in front
     of several web search, extraction and answer providers. The answer provider searches the web and writes the
-    answer itself in one call; this component returns it unchanged, with each cited source as a Document.
+    answer itself in one call; this component returns it unchanged as a `GeneratedAnswer`, the same output
+    `AnswerBuilder` produces, with each cited source as a Document in its `documents`.
 
     Answer providers need an API key. Credentials in the process environment are not discovered automatically:
     pass each key explicitly through `provider_keys`, for example
@@ -47,9 +49,9 @@ class WebRouterAnswer:
         provider="perplexity",
         provider_keys={"perplexity": Secret.from_env_var("PERPLEXITY_API_KEY")},
     )
-    result = answerer.run(query="What is Haystack by deepset?")
-    print(result["answer"])
-    for document in result["documents"]:
+    answer = answerer.run(query="What is Haystack by deepset?")["answers"][0]
+    print(answer.data)
+    for document in answer.documents:
         print(document.meta["url"])
     ```
     """
@@ -134,8 +136,8 @@ class WebRouterAnswer:
             await self._async_router.aclose()
             self._async_router = None
 
-    @component.output_types(answer=str, documents=list[Document], meta=dict[str, Any])
-    def run(self, query: str, answer_params: dict[str, Any] | None = None) -> dict[str, Any]:
+    @component.output_types(answers=list[GeneratedAnswer])
+    def run(self, query: str, answer_params: dict[str, Any] | None = None) -> dict[str, list[GeneratedAnswer]]:
         """
         Answer a question from the web with WebRouter.
 
@@ -145,14 +147,17 @@ class WebRouterAnswer:
             Optional per-run override of the answer parameters.
             If provided, fully replaces the init-time `answer_params`.
         :returns: A dictionary with:
-            - `answer`: The answer the provider wrote, or an empty string if it returned none.
-            - `documents`: One Document per cited source. `content` holds the passage the provider quoted, when it
-              quoted one, and `meta` holds `url`, `title` and `provider`.
-            - `meta`: `provider`, `outcome` (`"complete"` or `"partial"`) and, when the provider returns one,
+            - `answers`: A list with one `GeneratedAnswer`. Its `data` is the answer the provider wrote, or an empty
+              string if it returned none, and its `query` is the question. Its `documents` hold one Document per
+              cited source, in citation order: `content` is the passage the provider quoted, or `None` when it
+              quoted no passage, and `meta` holds `url`, `title`, `provider`, `source_index` (starting at 1),
+              `referenced` and, when the provider ties the source to a part of the answer, `field`. Its `meta`
+              holds `provider`, `outcome` (`"complete"` or `"partial"`) and, when the provider returns one,
               `request_id`.
         :raises web_router.ConfigurationError:
-            No answer provider is configured, or the selected one cannot be configured; API keys are supplied
-            through `provider_keys`.
+            No answer provider is configured, several are configured and `provider` does not select one, or the
+            selected one cannot be configured. The message includes WebRouter's original error; API keys are
+            supplied through `provider_keys`.
         :raises web_router.WebRouterError:
             No provider can answer or the backend request fails.
         """
@@ -162,11 +167,13 @@ class WebRouterAnswer:
         try:
             response = self._router.answer(query, **self._params(answer_params))
         except (ConfigurationError, NoAnswerProviderError) as error:
-            raise ConfigurationError(_CONFIGURATION_ERROR) from error
-        return self._parse_response(response)
+            raise ConfigurationError(_CONFIGURATION_ERROR.format(cause=error)) from error
+        return {"answers": [self._to_answer(query, response)]}
 
-    @component.output_types(answer=str, documents=list[Document], meta=dict[str, Any])
-    async def run_async(self, query: str, answer_params: dict[str, Any] | None = None) -> dict[str, Any]:
+    @component.output_types(answers=list[GeneratedAnswer])
+    async def run_async(
+        self, query: str, answer_params: dict[str, Any] | None = None
+    ) -> dict[str, list[GeneratedAnswer]]:
         """
         Asynchronously answer a question from the web with WebRouter.
 
@@ -176,14 +183,17 @@ class WebRouterAnswer:
             Optional per-run override of the answer parameters.
             If provided, fully replaces the init-time `answer_params`.
         :returns: A dictionary with:
-            - `answer`: The answer the provider wrote, or an empty string if it returned none.
-            - `documents`: One Document per cited source. `content` holds the passage the provider quoted, when it
-              quoted one, and `meta` holds `url`, `title` and `provider`.
-            - `meta`: `provider`, `outcome` (`"complete"` or `"partial"`) and, when the provider returns one,
+            - `answers`: A list with one `GeneratedAnswer`. Its `data` is the answer the provider wrote, or an empty
+              string if it returned none, and its `query` is the question. Its `documents` hold one Document per
+              cited source, in citation order: `content` is the passage the provider quoted, or `None` when it
+              quoted no passage, and `meta` holds `url`, `title`, `provider`, `source_index` (starting at 1),
+              `referenced` and, when the provider ties the source to a part of the answer, `field`. Its `meta`
+              holds `provider`, `outcome` (`"complete"` or `"partial"`) and, when the provider returns one,
               `request_id`.
         :raises web_router.ConfigurationError:
-            No answer provider is configured, or the selected one cannot be configured; API keys are supplied
-            through `provider_keys`.
+            No answer provider is configured, several are configured and `provider` does not select one, or the
+            selected one cannot be configured. The message includes WebRouter's original error; API keys are
+            supplied through `provider_keys`.
         :raises web_router.WebRouterError:
             No provider can answer or the backend request fails.
         """
@@ -193,8 +203,8 @@ class WebRouterAnswer:
         try:
             response = await self._async_router.answer(query, **self._params(answer_params))
         except (ConfigurationError, NoAnswerProviderError) as error:
-            raise ConfigurationError(_CONFIGURATION_ERROR) from error
-        return self._parse_response(response)
+            raise ConfigurationError(_CONFIGURATION_ERROR.format(cause=error)) from error
+        return {"answers": [self._to_answer(query, response)]}
 
     def _provider_config(self) -> dict[str, dict[str, Any]]:
         return {name: {"api_key": key.resolve_value()} for name, key in (self.provider_keys or {}).items()}
@@ -203,14 +213,19 @@ class WebRouterAnswer:
         return (answer_params if answer_params is not None else self.answer_params or {}).copy()
 
     @staticmethod
-    def _parse_response(response: AnswerResponse) -> dict[str, Any]:
-        documents = [
-            Document(
-                content=citation.snippet or None,
-                meta={"url": citation.url, "title": citation.title, "provider": response.provider},
-            )
-            for citation in response.citations
-        ]
+    def _to_answer(query: str, response: AnswerResponse) -> GeneratedAnswer:
+        documents = []
+        for index, citation in enumerate(response.citations, start=1):
+            document_meta: dict[str, Any] = {
+                "url": citation.url,
+                "title": citation.title,
+                "provider": response.provider,
+                "source_index": index,
+                "referenced": True,
+            }
+            if citation.field is not None:
+                document_meta["field"] = citation.field
+            documents.append(Document(content=citation.snippet or None, meta=document_meta))
         meta: dict[str, Any] = {"provider": response.provider, "outcome": response.outcome}
         if response.request_id:
             meta["request_id"] = response.request_id
@@ -219,6 +234,6 @@ class WebRouterAnswer:
             "WebRouter answer from {provider} cites {number_documents} sources for the query '{query}'",
             provider=response.provider,
             number_documents=len(documents),
-            query=response.query,
+            query=query,
         )
-        return {"answer": response.answer or "", "documents": documents, "meta": meta}
+        return GeneratedAnswer(data=response.answer or "", query=query, documents=documents, meta=meta)

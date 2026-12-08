@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from haystack import Document
 from haystack.core.serialization import component_from_dict, component_to_dict
+from haystack.dataclasses import GeneratedAnswer
 from haystack.utils import Secret
 from web_router import AnswerResponse, Citation, ConfigurationError, NoAnswerProviderError, WebRouterError
 
@@ -25,7 +26,7 @@ def answer_response():
         answer="Haystack is an open-source framework for building LLM applications [1].",
         citations=[
             Citation(url="https://haystack.deepset.ai", title="Haystack", snippet="Open-source AI framework"),
-            Citation(url="https://example.com"),
+            Citation(url="https://example.com", field="[1]"),
         ],
         request_id="req-1",
     )
@@ -111,20 +112,43 @@ class TestComponentLifecycle:
 
 class TestRun:
     @patch(f"{MODULE}.WebRouter")
-    def test_run_returns_answer_documents_and_meta(self, mock_router_cls, answer_response):
+    def test_run_returns_generated_answer(self, mock_router_cls, answer_response):
         mock_router_cls.return_value.answer.return_value = answer_response
 
         result = WebRouterAnswer().run(query="haystack")
 
-        assert result["answer"] == "Haystack is an open-source framework for building LLM applications [1]."
-        assert result["documents"] == [
-            Document(
-                content="Open-source AI framework",
-                meta={"url": "https://haystack.deepset.ai", "title": "Haystack", "provider": "perplexity"},
-            ),
-            Document(content=None, meta={"url": "https://example.com", "title": "", "provider": "perplexity"}),
-        ]
-        assert result["meta"] == {"provider": "perplexity", "outcome": "complete", "request_id": "req-1"}
+        assert result == {
+            "answers": [
+                GeneratedAnswer(
+                    data="Haystack is an open-source framework for building LLM applications [1].",
+                    query="haystack",
+                    documents=[
+                        Document(
+                            content="Open-source AI framework",
+                            meta={
+                                "url": "https://haystack.deepset.ai",
+                                "title": "Haystack",
+                                "provider": "perplexity",
+                                "source_index": 1,
+                                "referenced": True,
+                            },
+                        ),
+                        Document(
+                            content=None,
+                            meta={
+                                "url": "https://example.com",
+                                "title": "",
+                                "provider": "perplexity",
+                                "source_index": 2,
+                                "referenced": True,
+                                "field": "[1]",
+                            },
+                        ),
+                    ],
+                    meta={"provider": "perplexity", "outcome": "complete", "request_id": "req-1"},
+                )
+            ]
+        }
 
     @patch(f"{MODULE}.WebRouter")
     def test_run_returns_empty_answer_as_empty_string(self, mock_router_cls):
@@ -132,7 +156,11 @@ class TestRun:
 
         result = WebRouterAnswer().run(query="q")
 
-        assert result == {"answer": "", "documents": [], "meta": {"provider": "exa", "outcome": "complete"}}
+        assert result == {
+            "answers": [
+                GeneratedAnswer(data="", query="q", documents=[], meta={"provider": "exa", "outcome": "complete"})
+            ]
+        }
 
     @pytest.mark.parametrize(
         ("init_params", "run_params", "expected"),
@@ -166,8 +194,10 @@ class TestRun:
         result = await WebRouterAnswer(answer_params={"country": "US"}).run_async(query="haystack")
 
         answer.assert_awaited_once_with("haystack", country="US")
-        assert result["answer"].startswith("Haystack")
-        assert len(result["documents"]) == 2
+        (generated,) = result["answers"]
+        assert generated.data.startswith("Haystack")
+        assert generated.query == "haystack"
+        assert [document.meta["source_index"] for document in generated.documents] == [1, 2]
 
     @pytest.mark.parametrize(
         "error", [ConfigurationError("SDK configuration detail"), _no_answer_provider_error()], ids=["config", "none"]
@@ -178,6 +208,7 @@ class TestRun:
         with pytest.raises(ConfigurationError, match="provider_keys") as caught:
             WebRouterAnswer().run(query="example")
         assert caught.value.__cause__ is error
+        assert str(error) in str(caught.value)
 
     @pytest.mark.parametrize(
         "error", [ConfigurationError("SDK configuration detail"), _no_answer_provider_error()], ids=["config", "none"]
@@ -189,6 +220,23 @@ class TestRun:
         with pytest.raises(ConfigurationError, match="provider_keys") as caught:
             await WebRouterAnswer().run_async(query="example")
         assert caught.value.__cause__ is error
+        assert str(error) in str(caught.value)
+
+    def test_several_configured_providers_error_names_them(self):
+        # Two explicit keys and no `provider`: the real router reports both instead of "not configured".
+        answerer = WebRouterAnswer(
+            provider="tavily",
+            provider_keys={
+                "perplexity": Secret.from_token("synthetic-explicit"),
+                "exa": Secret.from_token("synthetic-explicit"),
+            },
+        )
+        with pytest.raises(ConfigurationError, match="provider_keys") as caught:
+            answerer.run(query="example")
+        answerer.close()
+        assert isinstance(caught.value.__cause__, NoAnswerProviderError)
+        assert "exa" in str(caught.value)
+        assert "perplexity" in str(caught.value)
 
     def test_environment_keys_are_not_discovered(self, monkeypatch):
         # A key only in the environment must not be picked up; the real router fails before any request.
@@ -217,9 +265,10 @@ class TestWebRouterAnswerIntegration:
             result = answerer.run(query="What is Haystack by deepset?")
         finally:
             answerer.close()
-        assert result["answer"]
-        assert result["meta"]["provider"] == "perplexity"
-        assert all(document.meta["url"].startswith("http") for document in result["documents"])
+        (generated,) = result["answers"]
+        assert generated.data
+        assert generated.meta["provider"] == "perplexity"
+        assert all(document.meta["url"].startswith("http") for document in generated.documents)
 
     @pytest.mark.asyncio
     async def test_run_async(self):
@@ -228,5 +277,6 @@ class TestWebRouterAnswerIntegration:
             result = await answerer.run_async(query="What is Haystack by deepset?")
         finally:
             await answerer.close_async()
-        assert result["answer"]
-        assert result["meta"]["provider"] == "perplexity"
+        (generated,) = result["answers"]
+        assert generated.data
+        assert generated.meta["provider"] == "perplexity"
