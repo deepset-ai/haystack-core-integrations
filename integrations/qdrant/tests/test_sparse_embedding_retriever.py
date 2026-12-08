@@ -192,6 +192,9 @@ class TestQdrantSparseEmbeddingRetriever:
         assert call_kwargs["top_k"] == 4
         assert res["documents"][0].content == "doc"
 
+        assert retriever.run(query_sparse_embedding=sparse, top_k=0) == {"documents": []}
+        mock_store._query_by_sparse.assert_called_once()
+
     @pytest.mark.asyncio
     async def test_run_async(self):
         mock_store = Mock(spec=QdrantDocumentStore)
@@ -203,6 +206,9 @@ class TestQdrantSparseEmbeddingRetriever:
 
         mock_store._query_by_sparse_async.assert_awaited_once()
         assert res["documents"][0].content == "doc"
+
+        assert await retriever.run_async(query_sparse_embedding=sparse, top_k=0) == {"documents": []}
+        mock_store._query_by_sparse_async.assert_awaited_once()
 
     def test_run_falsy_runtime_values_override_init(self):
         mock_store = Mock(spec=QdrantDocumentStore)
