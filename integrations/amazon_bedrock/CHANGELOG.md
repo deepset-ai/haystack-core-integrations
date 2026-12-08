@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/amazon_bedrock-v9.1.5] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Amazon Bedrock - keep a tool result cache point in its own turn (#4416)
+
+
 ## [integrations/amazon_bedrock-v9.1.4] - 2026-12-08
 
 ### 🐛 Bug Fixes
