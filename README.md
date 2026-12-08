@@ -6,7 +6,7 @@
 |----------------------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/common/google\_genai/utils.py                                             |       38 |        0 |       20 |        2 |     97% |16-\>exit, 29-\>exit |
 | src/haystack\_integrations/components/embedders/google\_genai/document\_embedder.py                  |      118 |        5 |       38 |        4 |     94% |261, 284, 294, 352-356 |
-| src/haystack\_integrations/components/embedders/google\_genai/multimodal\_document\_embedder.py      |      176 |        8 |       64 |        7 |     94% |392-393, 415, 436-\>409, 459, 469-470, 473-478, 480-\>453 |
+| src/haystack\_integrations/components/embedders/google\_genai/multimodal\_document\_embedder.py      |      176 |        8 |       64 |        7 |     94% |393-394, 416, 437-\>410, 460, 470-471, 474-479, 481-\>454 |
 | src/haystack\_integrations/components/embedders/google\_genai/text\_embedder.py                      |       64 |        0 |       12 |        0 |    100% |           |
 | src/haystack\_integrations/components/generators/google\_genai/chat/chat\_generator.py               |      188 |        0 |       46 |        1 |     99% | 430-\>432 |
 | src/haystack\_integrations/components/generators/google\_genai/chat/interactions\_chat\_generator.py |      124 |        0 |       28 |        3 |     98% |219-\>exit, 225-\>exit, 407-\>400 |
