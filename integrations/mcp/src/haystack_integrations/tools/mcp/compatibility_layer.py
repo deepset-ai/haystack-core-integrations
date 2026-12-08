@@ -76,6 +76,18 @@ def mcp_field_value(model: BaseModel, name: str) -> Any:
     return getattr(model, field_name, None)
 
 
+def client_credentials_supports_issuer() -> bool:
+    """
+    Whether the installed SDK's Client Credentials provider can pin the authorization server's issuer.
+
+    `issuer` is accepted from mcp 1.30.0 (v1) and 2.2.0 (v2). Older versions send the client credentials to whichever
+    authorization server the MCP server advertises (GHSA-qx49-fqc8-xw99).
+
+    :returns: True if `ClientCredentialsOAuthProvider` accepts `issuer`.
+    """
+    return "issuer" in inspect.signature(ClientCredentialsOAuthProvider.__init__).parameters
+
+
 def create_client_credentials_provider(
     *,
     server_url: str,
@@ -84,13 +96,12 @@ def create_client_credentials_provider(
     client_secret: str,
     token_endpoint_auth_method: Literal["client_secret_basic", "client_secret_post"],
     scope: str | None,
-    issuer: str | None,
+    issuer: str,
 ) -> Any:
     """
     Create the SDK's OAuth Client Credentials provider irrespective of the installed SDK.
 
-    The scope argument is named `scopes` in v1 and `scope` in v2, so it is passed positionally. `issuer` is only
-    accepted from mcp 1.30.0 (v1) and 2.2.0 (v2).
+    The scope argument is named `scopes` in v1 and `scope` in v2, so it is passed positionally.
 
     :param server_url: URL of the MCP server.
     :param storage: Implementation of the `mcp.client.auth.TokenStorage` protocol.
@@ -100,17 +111,7 @@ def create_client_credentials_provider(
     :param scope: Space-separated scopes to request.
     :param issuer: Expected issuer of the authorization server.
     :returns: A `ClientCredentialsOAuthProvider`, usable as `auth` of the SDK's HTTP client.
-    :raises ValueError: If `issuer` is set but the installed SDK doesn't support it.
     """
-    kwargs: dict[str, Any] = {}
-    if issuer is not None:
-        if "issuer" not in inspect.signature(ClientCredentialsOAuthProvider.__init__).parameters:
-            message = (
-                f"OAuthConfig.issuer needs mcp>=1.30.0 (v1) or mcp>=2.2.0 (v2), but mcp {version('mcp')} is installed."
-            )
-            raise ValueError(message)
-        kwargs["issuer"] = issuer
-
     return ClientCredentialsOAuthProvider(
-        server_url, storage, client_id, client_secret, token_endpoint_auth_method, scope, **kwargs
+        server_url, storage, client_id, client_secret, token_endpoint_auth_method, scope, issuer=issuer
     )

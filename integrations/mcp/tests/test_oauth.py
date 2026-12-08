@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import inspect
 import json
 import time
 from unittest.mock import patch
@@ -21,10 +20,15 @@ from haystack_integrations.tools.mcp import (
     SSEServerInfo,
     StreamableHttpServerInfo,
 )
-from haystack_integrations.tools.mcp.compatibility_layer import http_lib
+from haystack_integrations.tools.mcp.compatibility_layer import client_credentials_supports_issuer, http_lib
 from haystack_integrations.tools.mcp.oauth import _FailFastAuth
 
-SDK_SUPPORTS_ISSUER = "issuer" in inspect.signature(ClientCredentialsOAuthProvider.__init__).parameters
+ISSUER = "https://auth.example.com"
+
+# OAuthConfig refuses mcp SDKs that can't pin the issuer, which includes the lowest supported mcp version
+requires_issuer_support = pytest.mark.skipif(
+    not client_credentials_supports_issuer(), reason="OAuthConfig needs mcp>=1.30.0 (v1) or mcp>=2.2.0 (v2)"
+)
 
 
 @pytest.fixture
@@ -35,7 +39,9 @@ def client_secret(monkeypatch):
 
 @pytest.fixture
 def oauth_config(client_secret):
-    return OAuthConfig(client_id="my-client", client_secret=client_secret, scopes=["mcp:read", "mcp:write"])
+    return OAuthConfig(
+        client_id="my-client", client_secret=client_secret, issuer=ISSUER, scopes=["mcp:read", "mcp:write"]
+    )
 
 
 class _FakeProvider:
@@ -74,19 +80,20 @@ class TestInMemoryTokenStorage:
         assert await storage.get_client_info() == client_info
 
 
+@requires_issuer_support
 class TestOAuthConfig:
     def test_defaults(self, client_secret):
-        config = OAuthConfig(client_id="my-client", client_secret=client_secret)
+        config = OAuthConfig(client_id="my-client", client_secret=client_secret, issuer=ISSUER)
 
-        assert config.issuer is None
+        assert config.issuer == ISSUER
         assert config.scopes is None
         assert config.token_endpoint_auth_method == "client_secret_basic"
         assert config.grant_type == "client_credentials"
         assert isinstance(config.token_storage, InMemoryTokenStorage)
 
     def test_each_config_gets_its_own_storage(self, client_secret):
-        first = OAuthConfig(client_id="my-client", client_secret=client_secret)
-        second = OAuthConfig(client_id="my-client", client_secret=client_secret)
+        first = OAuthConfig(client_id="my-client", client_secret=client_secret, issuer=ISSUER)
+        second = OAuthConfig(client_id="my-client", client_secret=client_secret, issuer=ISSUER)
 
         assert first.token_storage is not second.token_storage
         # token_storage is not part of equality, so configs with the same settings compare equal
@@ -94,17 +101,21 @@ class TestOAuthConfig:
 
     def test_unsupported_grant_type(self, client_secret):
         with pytest.raises(ValueError, match="Unsupported grant_type"):
-            OAuthConfig(client_id="my-client", client_secret=client_secret, grant_type="authorization_code")
+            OAuthConfig(
+                client_id="my-client", client_secret=client_secret, issuer=ISSUER, grant_type="authorization_code"
+            )
 
     def test_unsupported_token_endpoint_auth_method(self, client_secret):
         with pytest.raises(ValueError, match="Unsupported token_endpoint_auth_method"):
-            OAuthConfig(client_id="my-client", client_secret=client_secret, token_endpoint_auth_method="none")
+            OAuthConfig(
+                client_id="my-client", client_secret=client_secret, issuer=ISSUER, token_endpoint_auth_method="none"
+            )
 
     def test_to_dict(self, client_secret):
         config = OAuthConfig(
             client_id="my-client",
             client_secret=client_secret,
-            issuer="https://auth.example.com",
+            issuer=ISSUER,
             scopes=["mcp:read"],
             token_endpoint_auth_method="client_secret_post",
         )
@@ -112,14 +123,14 @@ class TestOAuthConfig:
         assert config.to_dict() == {
             "client_id": "my-client",
             "client_secret": {"type": "env_var", "env_vars": ["TEST_MCP_CLIENT_SECRET"], "strict": True},
-            "issuer": "https://auth.example.com",
+            "issuer": ISSUER,
             "scopes": ["mcp:read"],
             "token_endpoint_auth_method": "client_secret_post",
             "grant_type": "client_credentials",
         }
 
     def test_to_dict_refuses_token_secret(self):
-        config = OAuthConfig(client_id="my-client", client_secret=Secret.from_token("super-secret"))
+        config = OAuthConfig(client_id="my-client", client_secret=Secret.from_token("super-secret"), issuer=ISSUER)
 
         with pytest.raises(ValueError, match="Cannot serialize token-based secret"):
             config.to_dict()
@@ -140,36 +151,38 @@ class TestOAuthConfig:
         assert provider.context.storage is oauth_config.token_storage
         assert provider.context.client_metadata.scope == "mcp:read mcp:write"
         assert provider.context.client_metadata.token_endpoint_auth_method == "client_secret_basic"
+        assert provider._issuer == ISSUER
 
     def test_create_auth_with_unresolved_secret(self, monkeypatch):
         monkeypatch.delenv("UNSET_MCP_CLIENT_SECRET", raising=False)
         config = OAuthConfig(
-            client_id="my-client", client_secret=Secret.from_env_var("UNSET_MCP_CLIENT_SECRET", strict=False)
+            client_id="my-client",
+            client_secret=Secret.from_env_var("UNSET_MCP_CLIENT_SECRET", strict=False),
+            issuer=ISSUER,
         )
 
         with pytest.raises(ValueError, match="client_secret resolved to an empty value"):
             config.create_auth(server_url="https://mcp.example.com/mcp")
 
-    @pytest.mark.skipif(not SDK_SUPPORTS_ISSUER, reason="The installed mcp SDK does not support `issuer`")
-    def test_create_auth_with_issuer(self, client_secret):
-        config = OAuthConfig(client_id="my-client", client_secret=client_secret, issuer="https://auth.example.com")
+    @pytest.mark.parametrize("issuer", ["", None])
+    def test_issuer_is_required(self, client_secret, issuer):
+        with pytest.raises(ValueError, match=r"OAuthConfig\.issuer must be set"):
+            OAuthConfig(client_id="my-client", client_secret=client_secret, issuer=issuer)
 
-        provider = config.create_auth(server_url="https://mcp.example.com/mcp")
+    @pytest.mark.parametrize("stored_issuer", [{}, {"issuer": None}], ids=["missing", "none"])
+    def test_from_dict_without_issuer(self, client_secret, stored_issuer):
+        # Configurations serialized before `issuer` was required
+        data = {"client_id": "my-client", "client_secret": client_secret.to_dict(), **stored_issuer}
 
-        assert provider._issuer == "https://auth.example.com"
+        with pytest.raises(ValueError, match=r"OAuthConfig\.issuer must be set"):
+            OAuthConfig.from_dict(data)
 
-    def test_create_auth_with_issuer_on_sdk_without_issuer_support(self, client_secret):
-        class ProviderWithoutIssuer:
-            def __init__(self, server_url, storage, client_id, client_secret, token_endpoint_auth_method, scope):
-                pass
 
-        config = OAuthConfig(client_id="my-client", client_secret=client_secret, issuer="https://auth.example.com")
-
-        with patch(
-            "haystack_integrations.tools.mcp.compatibility_layer.ClientCredentialsOAuthProvider", ProviderWithoutIssuer
-        ):
-            with pytest.raises(ValueError, match=r"OAuthConfig\.issuer needs"):
-                config.create_auth(server_url="https://mcp.example.com/mcp")
+def test_oauth_config_refuses_sdk_without_issuer_support(client_secret):
+    # Not gated on the installed SDK: this is the behaviour on the lowest supported mcp version
+    with patch("haystack_integrations.tools.mcp.oauth.client_credentials_supports_issuer", return_value=False):
+        with pytest.raises(ValueError, match=r"OAuthConfig needs mcp>=1\.30\.0 \(v1\) or mcp>=2\.2\.0 \(v2\)"):
+            OAuthConfig(client_id="my-client", client_secret=client_secret, issuer=ISSUER)
 
 
 class TestFailFastAuth:
@@ -229,6 +242,7 @@ class TestFailFastAuth:
     ("server_info_class", "url"),
     [(SSEServerInfo, "https://mcp.example.com/sse"), (StreamableHttpServerInfo, "https://mcp.example.com/mcp")],
 )
+@requires_issuer_support
 class TestServerInfoWithOAuth:
     def test_oauth_config_defaults_to_none(self, server_info_class, url):
         assert server_info_class(url=url).oauth_config is None
@@ -267,6 +281,7 @@ class TestServerInfoWithOAuth:
         assert restored.headers == {"type": "haystack_integrations.tools.mcp.OAuthConfig"}
 
 
+@requires_issuer_support
 class TestClientsWithOAuth:
     @pytest.mark.asyncio
     async def test_streamable_http_client_passes_auth_and_reuses_it(self, oauth_config):
