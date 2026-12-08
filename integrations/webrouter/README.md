@@ -12,4 +12,4 @@
 
 Refer to the general [Contribution Guidelines](https://github.com/deepset-ai/haystack-core-integrations/blob/main/CONTRIBUTING.md).
 
-Integration tests call live providers and need no API key.
+Integration tests call live providers. The `WebRouterWebSearch` and `WebRouterFetcher` tests need no API key; the `WebRouterAnswer` tests run only when `PERPLEXITY_API_KEY` is set.
