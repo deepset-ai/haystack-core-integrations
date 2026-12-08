@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/oracle-v1.0.1] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(oracle)* Handle empty lists in 'in' and 'not in' filters (#4348)
+
+
 ## [integrations/oracle-v1.0.0] - 2026-10-16
 
 ### ⚙️ CI
