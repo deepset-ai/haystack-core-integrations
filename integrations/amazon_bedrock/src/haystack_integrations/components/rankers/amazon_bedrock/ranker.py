@@ -220,8 +220,7 @@ class AmazonBedrockRanker:
         if not documents:
             return {"documents": []}
 
-        # The client knows the region it actually uses, including one taken from the AWS profile or config file
-        # when `aws_region_name` is not set.
+        # boto3 may resolve the region from the AWS profile/config when `aws_region_name` is unset
         region = self._bedrock_client.meta.region_name
 
         bedrock_input_docs = self._prepare_bedrock_input_docs(documents)
