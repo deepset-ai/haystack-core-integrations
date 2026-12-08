@@ -35,6 +35,7 @@ from .mcp_tool import (
     StreamableHttpServerInfo,
     _MCPClientSessionManager,
 )
+from .oauth import _warn_if_sign_in_can_time_out
 
 logger = logging.getLogger(__name__)
 
@@ -258,6 +259,7 @@ class MCPToolset(Toolset):
         self.tool_names = tool_names
         self.connection_timeout = connection_timeout
         self.invocation_timeout = invocation_timeout
+        _warn_if_sign_in_can_time_out(server_info, connection_timeout)
         self.eager_connect = eager_connect
         self.inputs_from_state = inputs_from_state or {}
         self.outputs_to_state = outputs_to_state or {}
