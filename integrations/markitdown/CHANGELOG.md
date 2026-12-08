@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/markitdown-v2.0.1] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Dropped ByteStream metadata by markitdown (#4371)
+
+
 ## [integrations/markitdown-v2.0.0] - 2026-10-16
 
 ### 🐛 Bug Fixes
