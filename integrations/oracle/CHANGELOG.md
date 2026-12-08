@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/oracle-v1.0.2] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- *(oracle)* Negate all conditions of a NOT filter (#4350)
+
+
 ## [integrations/oracle-v1.0.1] - 2026-11-30
 
 ### 🐛 Bug Fixes
