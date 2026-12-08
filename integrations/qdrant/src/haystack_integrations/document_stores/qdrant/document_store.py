@@ -1713,7 +1713,7 @@ class QdrantDocumentStore:
                 with_vectors=return_embedding,
                 score_threshold=score_threshold,
             ).groups
-            return self._process_group_results(groups, scale_score=scale_score)
+            return self._process_group_results(groups, scale_score=scale_score, sparse=True)
         else:
             points = self._client.query_points(
                 collection_name=self.index,
@@ -1727,7 +1727,7 @@ class QdrantDocumentStore:
                 with_vectors=return_embedding,
                 score_threshold=score_threshold,
             ).points
-            return self._process_query_point_results(points, scale_score=scale_score)
+            return self._process_query_point_results(points, scale_score=scale_score, sparse=True)
 
     def _query_by_embedding(
         self,
@@ -2031,7 +2031,7 @@ class QdrantDocumentStore:
                 score_threshold=score_threshold,
             )
             groups = response.groups
-            return self._process_group_results(groups, scale_score=scale_score)
+            return self._process_group_results(groups, scale_score=scale_score, sparse=True)
         else:
             query_response = await self._async_client.query_points(
                 collection_name=self.index,
@@ -2046,7 +2046,7 @@ class QdrantDocumentStore:
                 score_threshold=score_threshold,
             )
             points = query_response.points
-            return self._process_query_point_results(points, scale_score=scale_score)
+            return self._process_query_point_results(points, scale_score=scale_score, sparse=True)
 
     async def _query_by_embedding_async(
         self,
@@ -2737,11 +2737,32 @@ class QdrantDocumentStore:
             msg = "Invalid filter syntax. See https://docs.haystack.deepset.ai/docs/metadata-filtering for details."
             raise ValueError(msg)
 
+    def _scale_score(self, score: float, sparse: bool) -> float:
+        """
+        Scales a raw Qdrant score to the range [0, 1], keeping higher scores for better matches.
+
+        Sparse vectors are always compared with dot product, whatever `similarity` is set for the dense vectors.
+
+        :param score: The raw score returned by Qdrant.
+        :param sparse: Whether the score comes from a query on the sparse vectors.
+        :returns: The scaled score.
+        """
+        if sparse or self.similarity == "dot_product":
+            return float(1 / (1 + exp(-score / 100)))
+        if self.similarity == "cosine":
+            return (score + 1) / 2
+        # Euclidean distance: 0 for an exact match and growing as documents get further away
+        return float(1 / (1 + score))
+
     def _process_query_point_results(
-        self, results: list[rest.ScoredPoint], scale_score: bool = False
+        self, results: list[rest.ScoredPoint], scale_score: bool = False, sparse: bool = False
     ) -> list[Document]:
         """
         Processes query results from Qdrant.
+
+        :param results: The scored points returned by Qdrant.
+        :param scale_score: Whether to scale the scores to the range [0, 1].
+        :param sparse: Whether the results come from a query on the sparse vectors.
         """
         documents = [
             convert_qdrant_point_to_haystack_document(point, use_sparse_embeddings=self.use_sparse_embeddings)
@@ -2750,12 +2771,7 @@ class QdrantDocumentStore:
 
         if scale_score:
             documents = [
-                replace(
-                    document,
-                    score=(document.score + 1) / 2
-                    if self.similarity == "cosine"
-                    else float(1 / (1 + exp(-document.score / 100))),
-                )
+                replace(document, score=self._scale_score(document.score, sparse=sparse))
                 if document.score is not None
                 else document
                 for document in documents
@@ -2763,7 +2779,9 @@ class QdrantDocumentStore:
 
         return documents
 
-    def _process_group_results(self, groups: list[rest.PointGroup], scale_score: bool = False) -> list[Document]:
+    def _process_group_results(
+        self, groups: list[rest.PointGroup], scale_score: bool = False, sparse: bool = False
+    ) -> list[Document]:
         """
         Processes grouped query results from Qdrant.
 
@@ -2772,7 +2790,7 @@ class QdrantDocumentStore:
             return []
 
         return self._process_query_point_results(
-            [point for group in groups for point in group.hits], scale_score=scale_score
+            [point for group in groups for point in group.hits], scale_score=scale_score, sparse=sparse
         )
 
     def _validate_collection_compatibility(
