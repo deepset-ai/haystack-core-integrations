@@ -7,8 +7,8 @@
 | src/haystack\_integrations/components/retrievers/oracle/embedding\_retriever.py |       38 |        0 |        6 |        2 |     95% |119-\>123, 123-\>125 |
 | src/haystack\_integrations/components/retrievers/oracle/keyword\_retriever.py   |       38 |        0 |        6 |        2 |     95% |117-\>119, 119-\>121 |
 | src/haystack\_integrations/document\_stores/oracle/document\_store.py           |      430 |      129 |       84 |       14 |     68% |38, 43-44, 188, 202-204, 226, 258, 266-267, 278, 306, 323-324, 326-327, 336-337, 352, 425, 463, 486, 508, 533, 537-543, 555, 564-566, 575, 585-590, 600, 611-619, 630, 645-655, 670, 685-698, 715, 727-746, 763-782, 824-826, 842-843, 862, 877, 901, 936-937, 946, 958, 993, 1056-\>1058 |
-| src/haystack\_integrations/document\_stores/oracle/filters.py                   |       91 |       23 |       44 |        9 |     75% |57-58, 71-72, 74-75, 77-78, 81-82, 89-90, 110-111, 117, 119, 149-155 |
-| **TOTAL**                                                                       |  **597** |  **152** |  **140** |   **27** | **72%** |           |
+| src/haystack\_integrations/document\_stores/oracle/filters.py                   |       93 |       23 |       46 |        9 |     76% |57-58, 73-74, 76-77, 79-80, 83-84, 91-92, 112-113, 119, 121, 151-157 |
+| **TOTAL**                                                                       |  **599** |  **152** |  **142** |   **27** | **73%** |           |
 
 
 ## Setup coverage badge
