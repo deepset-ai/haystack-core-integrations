@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: 2026-present deepset GmbH <info@deepset.ai>
 #
 # SPDX-License-Identifier: Apache-2.0
-import json
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -35,6 +34,7 @@ def test_init_default() -> None:
     assert converter.store_full_path is False
     assert converter.batch is True
     assert converter.easyocr_kwargs is None
+    assert converter.include_page_structure is True
 
 
 def test_init_with_all_params() -> None:
@@ -44,12 +44,14 @@ def test_init_with_all_params() -> None:
         store_full_path=True,
         batch=False,
         easyocr_kwargs={"gpu": False},
+        include_page_structure=False,
     )
     assert converter.config is config
     assert converter.config_path is None
     assert converter.store_full_path is True
     assert converter.batch is False
     assert converter.easyocr_kwargs == {"gpu": False}
+    assert converter.include_page_structure is False
 
 
 def test_serialization_roundtrip_defaults() -> None:
@@ -63,6 +65,7 @@ def test_serialization_roundtrip_defaults() -> None:
             "store_full_path": False,
             "batch": True,
             "easyocr_kwargs": None,
+            "include_page_structure": True,
         },
     }
     restored = KreuzbergConverter.from_dict(d)
@@ -71,6 +74,7 @@ def test_serialization_roundtrip_defaults() -> None:
     assert restored.store_full_path is False
     assert restored.batch is True
     assert restored.easyocr_kwargs is None
+    assert restored.include_page_structure is True
 
 
 def test_serialization_roundtrip_all_params() -> None:
@@ -82,18 +86,20 @@ def test_serialization_roundtrip_all_params() -> None:
         store_full_path=True,
         batch=False,
         easyocr_kwargs={"gpu": True, "beam_width": 3},
+        include_page_structure=False,
     )
-    # to_dict serializes config as JSON string
+    # to_dict serializes config as a dict (native YAML mapping, no JSON string)
     d = converter.to_dict()
     params = d["init_parameters"]
-    assert isinstance(params["config"], str)
-    assert json.loads(params["config"])["output_format"] == "html"
+    assert isinstance(params["config"], dict)
+    assert params["config"]["output_format"] == "html"
     assert params["store_full_path"] is True
     assert params["batch"] is False
     assert params["easyocr_kwargs"] == {"gpu": True, "beam_width": 3}
+    assert params["include_page_structure"] is False
 
-    # Save config JSON before from_dict mutates d in place
-    original_config_json = json.loads(params["config"])
+    # Capture config dict before from_dict mutates d in place
+    original_config_dict = params["config"]
 
     # from_dict restores all fields
     restored = KreuzbergConverter.from_dict(d)
@@ -104,13 +110,50 @@ def test_serialization_roundtrip_all_params() -> None:
     assert restored.store_full_path is True
     assert restored.batch is False
     assert restored.easyocr_kwargs == {"gpu": True, "beam_width": 3}
+    assert restored.include_page_structure is False
 
     # Double roundtrip produces identical to_dict output
     d2 = restored.to_dict()
     p1 = {k: v for k, v in d["init_parameters"].items() if k != "config"}
     p2 = {k: v for k, v in d2["init_parameters"].items() if k != "config"}
     assert p1 == p2
-    assert original_config_json == json.loads(d2["init_parameters"]["config"])
+    assert original_config_dict == d2["init_parameters"]["config"]
+
+
+def test_serialization_from_dict_config_as_dict() -> None:
+    """from_dict() must accept config as a plain dict (natural YAML mapping form)."""
+    d = {
+        "type": "haystack_integrations.components.converters.kreuzberg.converter.KreuzbergConverter",
+        "init_parameters": {
+            "config": {"output_format": "html", "ocr": {"backend": "tesseract", "language": "deu"}},
+            "config_path": None,
+            "store_full_path": False,
+            "batch": True,
+            "easyocr_kwargs": None,
+        },
+    }
+    converter = KreuzbergConverter.from_dict(d)
+    assert converter.config.output_format == "html"
+    assert converter.config.ocr.backend == "tesseract"
+    assert converter.config.ocr.language == "deu"
+
+
+def test_serialization_from_dict_config_as_str_backward_compat() -> None:
+    """from_dict() must still accept config as a JSON string for backward compatibility."""
+    config = ExtractionConfig(output_format="markdown")
+    json_str = config_to_json(config)
+    d = {
+        "type": "haystack_integrations.components.converters.kreuzberg.converter.KreuzbergConverter",
+        "init_parameters": {
+            "config": json_str,
+            "config_path": None,
+            "store_full_path": False,
+            "batch": True,
+            "easyocr_kwargs": None,
+        },
+    }
+    converter = KreuzbergConverter.from_dict(d)
+    assert converter.config.output_format == "markdown"
 
 
 def test_serialization_roundtrip_config_path() -> None:
@@ -314,6 +357,35 @@ def test_metadata_file_extensions_mock(converter: KreuzbergConverter, make_mock_
 
     assert meta["mime_type"] == "application/pdf"
     assert meta["file_extensions"] == ["pdf"]
+
+
+@pytest.mark.parametrize("include_page_structure", [True, False])
+def test_metadata_include_page_structure(make_mock_result, include_page_structure) -> None:
+    converter = KreuzbergConverter(include_page_structure=include_page_structure)
+    page_structure = {
+        "total_count": 2,
+        "unit_type": "page",
+        "boundaries": [
+            {"byte_start": 0, "byte_end": 10, "page_number": 1},
+            {"byte_start": 12, "byte_end": 20, "page_number": 2},
+        ],
+        "pages": [{"number": 1, "is_blank": False}, {"number": 2, "is_blank": False}],
+    }
+    chunk1 = MagicMock(content="chunk one", embedding=None)
+    chunk2 = MagicMock(content="chunk two", embedding=None)
+    result = make_mock_result(metadata={"page_count": 2, "pages": page_structure}, chunks=[chunk1, chunk2])
+    bytestream = MagicMock()
+    bytestream.meta = {"file_path": "test.pdf"}
+
+    docs = converter._create_documents(result, bytestream, {})
+
+    assert len(docs) == 2
+    for doc in docs:
+        assert doc.meta["page_count"] == 2
+        if include_page_structure:
+            assert doc.meta["pages"] == page_structure
+        else:
+            assert "pages" not in doc.meta
 
 
 def test_chunked_creates_one_document_per_chunk(converter: KreuzbergConverter) -> None:
@@ -553,7 +625,7 @@ def test_build_config_skips_auto_language_detection_when_already_set() -> None:
 @patch(CONVERTER_MODULE + ".extract_file_sync")
 def test_run_expands_directory_sources(mock_extract: MagicMock, tmp_path: Path, make_mock_result) -> None:
     (tmp_path / "a.txt").write_text("a")
-    (tmp_path / "b.txt").write_text("b")
+    (tmp_path / "b").write_text("b")
     mock_extract.return_value = make_mock_result(content="text")
 
     converter = KreuzbergConverter(batch=False)
@@ -561,6 +633,16 @@ def test_run_expands_directory_sources(mock_extract: MagicMock, tmp_path: Path, 
 
     assert len(result["documents"]) == 2
     assert mock_extract.call_count == 2
+
+
+@patch(CONVERTER_MODULE + ".get_bytestream_from_source")
+def test_run_skips_dotted_subdirectory(mock_get_bytestream: MagicMock, tmp_path: Path) -> None:
+    (tmp_path / "archive.v1").mkdir()
+
+    KreuzbergConverter().run(sources=[tmp_path])
+
+    # The converter should never try to read the dotted subdirectory as a file.
+    mock_get_bytestream.assert_not_called()
 
 
 @patch(CONVERTER_MODULE + ".extract_bytes_sync")

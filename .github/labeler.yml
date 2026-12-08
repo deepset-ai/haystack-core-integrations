@@ -19,6 +19,11 @@ integration:amazon-bedrock:
       - any-glob-to-any-file: "integrations/amazon_bedrock/**/*"
       - any-glob-to-any-file: ".github/workflows/amazon_bedrock.yml"
 
+integration:amazon-s3-vectors:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/amazon_s3_vectors/**/*"
+      - any-glob-to-any-file: ".github/workflows/amazon_s3_vectors.yml"
+
 integration:amazon-sagemaker:
   - changed-files:
       - any-glob-to-any-file: "integrations/amazon_sagemaker/**/*"
@@ -63,6 +68,11 @@ integration:azure-doc-intelligence:
   - changed-files:
       - any-glob-to-any-file: "integrations/azure_doc_intelligence/**/*"
       - any-glob-to-any-file: ".github/workflows/azure_doc_intelligence.yml"
+
+integration:azure-documentdb:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/azure_documentdb/**/*"
+      - any-glob-to-any-file: ".github/workflows/azure_documentdb.yml"
 
 integration:azure-form-recognizer:
   - changed-files:
@@ -124,6 +134,11 @@ integration:dspy:
       - any-glob-to-any-file: "integrations/dspy/**/*"
       - any-glob-to-any-file: ".github/workflows/dspy.yml"
 
+integration:dynamodb:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/dynamodb/**/*"
+      - any-glob-to-any-file: ".github/workflows/dynamodb.yml"
+
 integration:e2b:
   - changed-files:
       - any-glob-to-any-file: "integrations/e2b/**/*"
@@ -170,10 +185,6 @@ integration:github:
       - any-glob-to-any-file: "integrations/github/**/*"
       - any-glob-to-any-file: ".github/workflows/github.yml"
 
-integration:google-ai:
-  - changed-files:
-      - any-glob-to-any-file: "integrations/google_ai/**/*"
-
 integration:google-drive:
   - changed-files:
       - any-glob-to-any-file: "integrations/google_drive/**/*"
@@ -184,14 +195,20 @@ integration:google-genai:
       - any-glob-to-any-file: "integrations/google_genai/**/*"
       - any-glob-to-any-file: ".github/workflows/google_genai.yml"
 
-integration:google-vertex:
+integration:gotenberg:
   - changed-files:
-      - any-glob-to-any-file: "integrations/google_vertex/**/*"
+      - any-glob-to-any-file: "integrations/gotenberg/**/*"
+      - any-glob-to-any-file: ".github/workflows/gotenberg.yml"
 
 integration:hanlp:
   - changed-files:
       - any-glob-to-any-file: "integrations/hanlp/**/*"
       - any-glob-to-any-file: ".github/workflows/hanlp.yml"
+
+integration:hetzner:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/hetzner/**/*"
+      - any-glob-to-any-file: ".github/workflows/hetzner.yml"
 
 integration:huggingface-api:
   - changed-files:
@@ -278,6 +295,11 @@ integration:microsoft-sharepoint:
       - any-glob-to-any-file: "integrations/microsoft_sharepoint/**/*"
       - any-glob-to-any-file: ".github/workflows/microsoft_sharepoint.yml"
 
+integration:minicpm-ocr:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/minicpm_ocr/**/*"
+      - any-glob-to-any-file: ".github/workflows/minicpm_ocr.yml"
+
 integration:mirage:
   - changed-files:
       - any-glob-to-any-file: "integrations/mirage/**/*"
@@ -292,6 +314,11 @@ integration:mongodb-atlas:
   - changed-files:
       - any-glob-to-any-file: "integrations/mongodb_atlas/**/*"
       - any-glob-to-any-file: ".github/workflows/mongodb_atlas.yml"
+
+integration:monty:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/monty/**/*"
+      - any-glob-to-any-file: ".github/workflows/monty.yml"
 
 integration:nvidia:
   - changed-files:
@@ -348,10 +375,20 @@ integration:orcarouter:
       - any-glob-to-any-file: "integrations/orcarouter/**/*"
       - any-glob-to-any-file: ".github/workflows/orcarouter.yml"
 
+integration:otari:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/otari/**/*"
+      - any-glob-to-any-file: ".github/workflows/otari.yml"
+
 integration:paddleocr:
   - changed-files:
       - any-glob-to-any-file: "integrations/paddleocr/**/*"
       - any-glob-to-any-file: ".github/workflows/paddleocr.yml"
+
+integration:parallel:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/parallel/**/*"
+      - any-glob-to-any-file: ".github/workflows/parallel.yml"
 
 integration:perplexity:
   - changed-files:
@@ -388,6 +425,11 @@ integration:ragas:
       - any-glob-to-any-file: "integrations/ragas/**/*"
       - any-glob-to-any-file: ".github/workflows/ragas.yml"
 
+integration:rhesis:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/rhesis/**/*"
+      - any-glob-to-any-file: ".github/workflows/rhesis.yml"
+
 integration:searchapi:
   - changed-files:
       - any-glob-to-any-file: "integrations/searchapi/**/*"
@@ -407,6 +449,11 @@ integration:snowflake:
   - changed-files:
       - any-glob-to-any-file: "integrations/snowflake/**/*"
       - any-glob-to-any-file: ".github/workflows/snowflake.yml"
+
+integration:solr:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/solr/**/*"
+      - any-glob-to-any-file: ".github/workflows/solr.yml"
 
 integration:spacy:
   - changed-files:
@@ -452,6 +499,11 @@ integration:twelvelabs:
   - changed-files:
       - any-glob-to-any-file: "integrations/twelvelabs/**/*"
       - any-glob-to-any-file: ".github/workflows/twelvelabs.yml"
+
+integration:typesafe:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/typesafe/**/*"
+      - any-glob-to-any-file: ".github/workflows/typesafe.yml"
 
 integration:unstructured-fileconverter:
   - changed-files:
@@ -503,6 +555,11 @@ topic:DX:
 topic:security:
   - changed-files:
       - any-glob-to-any-file: ["SECURITY.md"]
+integration:webrouter:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/webrouter/**/*"
+      - any-glob-to-any-file: ".github/workflows/webrouter.yml"
+
 integration:whisper:
   - changed-files:
       - any-glob-to-any-file: "integrations/whisper/**/*"

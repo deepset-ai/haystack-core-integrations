@@ -12,7 +12,7 @@ from openai import APIError, AsyncOpenAI, OpenAI
 from tqdm import tqdm
 from tqdm.asyncio import tqdm as async_tqdm
 
-from haystack_integrations.common.vllm.utils import _create_openai_clients
+from haystack_integrations.common.vllm.utils import _create_async_openai_client, _create_openai_client
 
 logger = logging.getLogger(__name__)
 
@@ -131,29 +131,49 @@ class VLLMDocumentEmbedder:
 
         self._client: OpenAI | None = None
         self._async_client: AsyncOpenAI | None = None
-        self._is_warmed_up = False
 
     def warm_up(self) -> None:
-        """Create the OpenAI clients."""
-        if self._is_warmed_up:
-            return
-        self._client, self._async_client = _create_openai_clients(
-            api_key=self.api_key,
-            api_base_url=self.api_base_url,
-            timeout=self.timeout,
-            max_retries=self.max_retries,
-            http_client_kwargs=self.http_client_kwargs,
-        )
-        self._is_warmed_up = True
+        """Create the synchronous OpenAI client."""
+        if self._client is None:
+            self._client = _create_openai_client(
+                api_key=self.api_key,
+                api_base_url=self.api_base_url,
+                timeout=self.timeout,
+                max_retries=self.max_retries,
+                http_client_kwargs=self.http_client_kwargs,
+            )
 
-    def _prepare_texts_to_embed(self, documents: list[Document]) -> dict[str, str]:
+    async def warm_up_async(self) -> None:
+        """Create the asynchronous OpenAI client."""
+        if self._async_client is None:
+            self._async_client = _create_async_openai_client(
+                api_key=self.api_key,
+                api_base_url=self.api_base_url,
+                timeout=self.timeout,
+                max_retries=self.max_retries,
+                http_client_kwargs=self.http_client_kwargs,
+            )
+
+    def close(self) -> None:
+        """Close the synchronous OpenAI client."""
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    async def close_async(self) -> None:
+        """Close the asynchronous OpenAI client."""
+        if self._async_client is not None:
+            await self._async_client.close()
+            self._async_client = None
+
+    def _prepare_texts_to_embed(self, documents: tuple[Document, ...]) -> list[str]:
         """Concatenate each Document's text with the selected meta fields."""
-        texts_to_embed = {}
+        texts_to_embed = []
         for doc in documents:
             meta_values_to_embed = [
                 str(doc.meta[key]) for key in self.meta_fields_to_embed if key in doc.meta and doc.meta[key] is not None
             ]
-            texts_to_embed[doc.id] = (
+            texts_to_embed.append(
                 self.prefix + self.embedding_separator.join([*meta_values_to_embed, doc.content or ""]) + self.suffix
             )
         return texts_to_embed
@@ -176,60 +196,62 @@ class VLLMDocumentEmbedder:
             meta["usage"]["prompt_tokens"] += response.usage.prompt_tokens
             meta["usage"]["total_tokens"] += response.usage.total_tokens
 
-    def _embed_batch(
-        self, texts_to_embed: dict[str, str], batch_size: int
-    ) -> tuple[dict[str, list[float]], dict[str, Any]]:
+    def _embed_batch(self, documents: list[Document], batch_size: int) -> tuple[list[Document], dict[str, Any]]:
         assert self._client is not None  # noqa: S101
-        doc_ids_to_embeddings: dict[str, list[float]] = {}
+        output: list[Document] = []
         meta: dict[str, Any] = {}
 
         for batch in tqdm(
-            batched(texts_to_embed.items(), batch_size),
+            batched(documents, batch_size),
             disable=not self.progress_bar,
             desc="Calculating embeddings",
         ):
-            kwargs = self._prepare_input([b[1] for b in batch])
+            kwargs = self._prepare_input(self._prepare_texts_to_embed(batch))
             try:
                 response = self._client.embeddings.create(**kwargs)
             except APIError as exc:
-                ids = ", ".join(b[0] for b in batch)
+                ids = ", ".join(doc.id for doc in batch)
                 logger.exception("Failed embedding of documents {ids} caused by {exc}", ids=ids, exc=exc)
                 if self.raise_on_failure:
                     raise
+                output.extend(replace(doc) for doc in batch)
                 continue
 
-            embeddings = [el.embedding for el in response.data]
-            doc_ids_to_embeddings.update(dict(zip((b[0] for b in batch), embeddings, strict=True)))
+            output.extend(
+                replace(doc, embedding=item.embedding) for doc, item in zip(batch, response.data, strict=True)
+            )
             self._update_meta(meta, response)
 
-        return doc_ids_to_embeddings, meta
+        return output, meta
 
     async def _embed_batch_async(
-        self, texts_to_embed: dict[str, str], batch_size: int
-    ) -> tuple[dict[str, list[float]], dict[str, Any]]:
+        self, documents: list[Document], batch_size: int
+    ) -> tuple[list[Document], dict[str, Any]]:
         assert self._async_client is not None  # noqa: S101
-        doc_ids_to_embeddings: dict[str, list[float]] = {}
+        output: list[Document] = []
         meta: dict[str, Any] = {}
 
-        batches = list(batched(texts_to_embed.items(), batch_size))
+        batches = list(batched(documents, batch_size))
         iterator = async_tqdm(batches, desc="Calculating embeddings") if self.progress_bar else batches
 
         for batch in iterator:
-            kwargs = self._prepare_input([b[1] for b in batch])
+            kwargs = self._prepare_input(self._prepare_texts_to_embed(batch))
             try:
                 response = await self._async_client.embeddings.create(**kwargs)
             except APIError as exc:
-                ids = ", ".join(b[0] for b in batch)
+                ids = ", ".join(doc.id for doc in batch)
                 logger.exception("Failed embedding of documents {ids} caused by {exc}", ids=ids, exc=exc)
                 if self.raise_on_failure:
                     raise
+                output.extend(replace(doc) for doc in batch)
                 continue
 
-            embeddings = [el.embedding for el in response.data]
-            doc_ids_to_embeddings.update(dict(zip((b[0] for b in batch), embeddings, strict=True)))
+            output.extend(
+                replace(doc, embedding=item.embedding) for doc, item in zip(batch, response.data, strict=True)
+            )
             self._update_meta(meta, response)
 
-        return doc_ids_to_embeddings, meta
+        return output, meta
 
     @staticmethod
     def _validate_documents(documents: list[Document]) -> None:
@@ -254,16 +276,10 @@ class VLLMDocumentEmbedder:
         if not documents:
             return {"documents": [], "meta": {}}
 
-        if not self._is_warmed_up:
-            self.warm_up()
+        self.warm_up()
+        assert self._client is not None  # noqa: S101
 
-        texts_to_embed = self._prepare_texts_to_embed(documents)
-        doc_ids_to_embeddings, meta = self._embed_batch(texts_to_embed, self.batch_size)
-
-        new_documents = [
-            replace(doc, embedding=doc_ids_to_embeddings[doc.id]) if doc.id in doc_ids_to_embeddings else replace(doc)
-            for doc in documents
-        ]
+        new_documents, meta = self._embed_batch(documents, self.batch_size)
         return {"documents": new_documents, "meta": meta}
 
     @component.output_types(documents=list[Document], meta=dict[str, Any])
@@ -280,14 +296,8 @@ class VLLMDocumentEmbedder:
         if not documents:
             return {"documents": [], "meta": {}}
 
-        if not self._is_warmed_up:
-            self.warm_up()
+        await self.warm_up_async()
+        assert self._async_client is not None  # noqa: S101
 
-        texts_to_embed = self._prepare_texts_to_embed(documents)
-        doc_ids_to_embeddings, meta = await self._embed_batch_async(texts_to_embed, self.batch_size)
-
-        new_documents = [
-            replace(doc, embedding=doc_ids_to_embeddings[doc.id]) if doc.id in doc_ids_to_embeddings else replace(doc)
-            for doc in documents
-        ]
+        new_documents, meta = await self._embed_batch_async(documents, self.batch_size)
         return {"documents": new_documents, "meta": meta}

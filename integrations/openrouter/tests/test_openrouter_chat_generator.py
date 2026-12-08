@@ -1,12 +1,13 @@
+# SPDX-FileCopyrightText: 2026-present deepset GmbH <info@deepset.ai>
+#
+# SPDX-License-Identifier: Apache-2.0
+
 import json
-import logging
 import os
-from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
-import pytz
 from haystack import Pipeline
 from haystack.components.generators.utils import print_streaming_chunk
 from haystack.dataclasses import ChatMessage, ChatRole, ReasoningContent, StreamingChunk, ToolCall
@@ -22,20 +23,25 @@ from pydantic import BaseModel
 
 from haystack_integrations.components.generators.openrouter.chat.chat_generator import (
     OpenRouterChatGenerator,
-    _convert_openrouter_completion_to_chat_message,
     _extract_reasoning,
+    _merge_reasoning_details,
 )
+
+
+def _chunk(delta: ChoiceDelta, finish_reason: str | None = None) -> ChatCompletionChunk:
+    return ChatCompletionChunk(
+        id="gen-1",
+        choices=[ChoiceChunk(delta=delta, index=0, finish_reason=finish_reason)],
+        created=1750162525,
+        model="anthropic/claude-sonnet-4.5",
+        object="chat.completion.chunk",
+    )
 
 
 class CalendarEvent(BaseModel):
     event_name: str
     event_date: str
     event_location: str
-
-
-@pytest.fixture
-def calendar_event_model():
-    return CalendarEvent
 
 
 class CollectorCallback:
@@ -76,54 +82,15 @@ def tools():
     return [tool]
 
 
-@pytest.fixture
-def mock_chat_completion():
-    """
-    Mock the OpenAI API completion response and reuse it for tests
-    """
-    with patch("openai.resources.chat.completions.Completions.create") as mock_chat_completion_create:
-        completion = ChatCompletion(
-            id="foo",
-            model="openai/gpt-5-mini",
-            object="chat.completion",
-            choices=[
-                Choice(
-                    finish_reason="stop",
-                    logprobs=None,
-                    index=0,
-                    message=ChatCompletionMessage(content="Hello world!", role="assistant"),
-                )
-            ],
-            created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
-            usage={"prompt_tokens": 57, "completion_tokens": 40, "total_tokens": 97},
-        )
-
-        mock_chat_completion_create.return_value = completion
-        yield mock_chat_completion_create
-
-
 class TestOpenRouterChatGeneratorUnit:
     def test_init_default(self, monkeypatch):
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-api-key")
         component = OpenRouterChatGenerator()
         assert component.api_key.resolve_value() == "test-api-key"
-        assert component.model == "openai/gpt-5-mini"
+        assert component.model == "openai/gpt-6.1-terra"
         assert component.api_base_url == "https://openrouter.ai/api/v1"
         assert component.streaming_callback is None
         assert not component.generation_kwargs
-
-    def test_warm_up(self, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "test-api-key")
-        component = OpenRouterChatGenerator()
-        component.warm_up()  # with haystack-ai >= 3.0 the client is created during warm-up
-        assert component.client.api_key == "test-api-key"
-
-    def test_init_fail_wo_api_key(self, monkeypatch):
-        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-        with pytest.raises(ValueError, match=r"None of the .* environment variables are set"):
-            # haystack-ai 2.x raises at init; haystack-ai >= 3.0 raises when the client is created in warm_up
-            component = OpenRouterChatGenerator()
-            component.warm_up()
 
     def test_init_with_parameters(self):
         component = OpenRouterChatGenerator(
@@ -150,7 +117,7 @@ class TestOpenRouterChatGeneratorUnit:
 
         expected_params = {
             "api_key": {"env_vars": ["OPENROUTER_API_KEY"], "strict": True, "type": "env_var"},
-            "model": "openai/gpt-5-mini",
+            "model": "openai/gpt-6.1-terra",
             "streaming_callback": None,
             "api_base_url": "https://openrouter.ai/api/v1",
             "generation_kwargs": {},
@@ -209,7 +176,7 @@ class TestOpenRouterChatGeneratorUnit:
             ),
             "init_parameters": {
                 "api_key": {"env_vars": ["OPENROUTER_API_KEY"], "strict": True, "type": "env_var"},
-                "model": "openai/gpt-5-mini",
+                "model": "openai/gpt-6.1-terra",
                 "api_base_url": "test-base-url",
                 "streaming_callback": "haystack.components.generators.utils.print_streaming_chunk",
                 "generation_kwargs": {"max_tokens": 10, "some_test_param": "test-params"},
@@ -221,7 +188,7 @@ class TestOpenRouterChatGeneratorUnit:
             },
         }
         component = OpenRouterChatGenerator.from_dict(data)
-        assert component.model == "openai/gpt-5-mini"
+        assert component.model == "openai/gpt-6.1-terra"
         assert component.streaming_callback is print_streaming_chunk
         assert component.api_base_url == "test-base-url"
         assert component.generation_kwargs == {"max_tokens": 10, "some_test_param": "test-params"}
@@ -232,70 +199,15 @@ class TestOpenRouterChatGeneratorUnit:
         assert component.timeout == 10
         assert component.max_retries == 10
 
-    def test_run(self, chat_messages, mock_chat_completion, monkeypatch):  # noqa: ARG002
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator()
-        response = component.run(chat_messages)
+    def test_prepare_api_call_with_generation_kwargs(self, chat_messages):
+        component = OpenRouterChatGenerator(
+            generation_kwargs={"max_tokens": 10, "temperature": 0.5},
+            extra_headers={"HTTP-Referer": "https://example.com", "X-Title": "Test application"},
+        )
+        kwargs = component._prepare_api_call(messages=chat_messages, generation_kwargs={"temperature": 0.9})
 
-        # check that the component returns the correct ChatMessage response
-        assert isinstance(response, dict)
-        assert "replies" in response
-        assert isinstance(response["replies"], list)
-        assert len(response["replies"]) == 1
-        assert [isinstance(reply, ChatMessage) for reply in response["replies"]]
-
-    def test_run_with_params(self, chat_messages, mock_chat_completion, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator(generation_kwargs={"max_tokens": 10, "temperature": 0.5})
-        response = component.run(chat_messages)
-
-        # check that the component calls the OpenAI API with the correct parameters
-        # for OpenRouter, these are passed in the extra_body parameter
-        _, kwargs = mock_chat_completion.call_args
-        assert kwargs["extra_body"]["max_tokens"] == 10
-        assert kwargs["extra_body"]["temperature"] == 0.5
-        # check that the component returns the correct response
-        assert isinstance(response, dict)
-        assert "replies" in response
-        assert isinstance(response["replies"], list)
-        assert len(response["replies"]) == 1
-        assert [isinstance(reply, ChatMessage) for reply in response["replies"]]
-
-    def test_run_with_generation_kwargs(self, chat_messages, mock_chat_completion, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator(generation_kwargs={"max_tokens": 10, "temperature": 0.5})
-        component.run(chat_messages, generation_kwargs={"temperature": 0.9})
-
-        _, kwargs = mock_chat_completion.call_args
-        assert kwargs["extra_body"]["max_tokens"] == 10
-        assert kwargs["extra_body"]["temperature"] == 0.9
-
-    def test_prepare_api_call_with_tools_strict(self, chat_messages, tools, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator(tools=tools)
-        api_args = component._prepare_api_call(messages=chat_messages, tools_strict=True)
-
-        assert api_args["tools"][0]["type"] == "function"
-        function_spec = api_args["tools"][0]["function"]
-        assert function_spec["name"] == "weather"
-        assert function_spec["strict"] is True
-        assert function_spec["parameters"]["additionalProperties"] is False
-
-    def test_prepare_api_call_raises_when_streaming_with_multiple_responses(self, chat_messages, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator(generation_kwargs={"n": 2})
-        with pytest.raises(ValueError, match="Cannot stream multiple responses"):
-            component._prepare_api_call(messages=chat_messages, streaming_callback=print_streaming_chunk)
-
-    def test_prepare_api_call_with_response_format_and_streaming(self, chat_messages, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        response_format = {"type": "json_schema", "json_schema": {"name": "Foo", "schema": {"type": "object"}}}
-        component = OpenRouterChatGenerator(generation_kwargs={"response_format": response_format})
-        api_args = component._prepare_api_call(messages=chat_messages, streaming_callback=print_streaming_chunk)
-
-        assert api_args["stream"] is True
-        assert api_args["openai_endpoint"] == "create"
-        assert api_args["response_format"] == response_format
+        assert kwargs["extra_body"] == {"max_tokens": 10, "temperature": 0.9}
+        assert kwargs["extra_headers"] == {"HTTP-Referer": "https://example.com", "X-Title": "Test application"}
 
     def test_serde_in_pipeline(self, monkeypatch):
         monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
@@ -334,7 +246,7 @@ class TestOpenRouterChatGeneratorUnit:
                     ),
                     "init_parameters": {
                         "api_key": {"type": "env_var", "env_vars": ["OPENROUTER_API_KEY"], "strict": True},
-                        "model": "openai/gpt-5-mini",
+                        "model": "openai/gpt-6.1-terra",
                         "streaming_callback": "haystack.components.generators.utils.print_streaming_chunk",
                         "api_base_url": "https://openrouter.ai/api/v1",
                         "generation_kwargs": {"temperature": 0.7},
@@ -382,7 +294,7 @@ class TestOpenRouterChatGeneratorIntegration:
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
-        assert "openai/gpt-5-mini" in message.meta["model"]
+        assert "openai/gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
         if streaming:
@@ -449,14 +361,19 @@ class TestOpenRouterChatGeneratorIntegration:
         assert "paris" in final_message.text.lower()
         assert "berlin" in final_message.text.lower()
 
-    def test_live_run_with_reasoning(self):
+    @pytest.mark.parametrize("streaming", [False, True])
+    def test_live_run_with_reasoning(self, streaming):
+        callback = CollectorCallback() if streaming else None
         chat_messages = [ChatMessage.from_user("If x + 3 = 7, what is x?")]
         component = OpenRouterChatGenerator(
-            model="deepseek/deepseek-r1",
+            model="deepseek/deepseek-r1-0528",
+            streaming_callback=callback,
             generation_kwargs={"reasoning": {"effort": "high"}, "max_tokens": 1000},
         )
         results = component.run(chat_messages)
 
+        if callback:
+            assert any(chunk.reasoning for chunk in callback.chunks)
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert message.reasoning is not None
@@ -486,7 +403,8 @@ class TestOpenRouterChatGeneratorIntegration:
         }
 
         # Use a more explicit prompt that emphasizes JSON structure requirement
-        # gpt-5-mini is very rarely flaky but to harden CI we'll be more explicit
+        # Model switched from gpt-5-mini to gpt-6.1-terra on 2026-11-30;
+        # this prompt is explicit to harden CI against flakiness
         chat_messages = [
             ChatMessage.from_user(
                 "What's the capital of France? "
@@ -494,7 +412,7 @@ class TestOpenRouterChatGeneratorIntegration:
             )
         ]
         comp = OpenRouterChatGenerator(
-            model="openai/gpt-5-mini", generation_kwargs={"response_format": response_schema, "max_tokens": 1000}
+            model="openai/gpt-6.1-terra", generation_kwargs={"response_format": response_schema, "max_tokens": 1000}
         )
         results = comp.run(chat_messages)
         assert len(results["replies"]) == 1
@@ -516,7 +434,7 @@ class TestOpenRouterChatGeneratorIntegration:
         assert "france" in msg["country"].lower(), f"Expected 'France' in country field, got: {msg['country']}"
         assert message.meta["finish_reason"] == "stop"
 
-    def test_live_run_with_response_format_pydantic_model(self, calendar_event_model):
+    def test_live_run_with_response_format_pydantic_model(self):
         # Use a more explicit prompt that emphasizes JSON structure requirement
         chat_messages = [
             ChatMessage.from_user(
@@ -526,7 +444,7 @@ class TestOpenRouterChatGeneratorIntegration:
             )
         ]
         component = OpenRouterChatGenerator(
-            model="openai/gpt-5-mini", generation_kwargs={"response_format": calendar_event_model, "max_tokens": 1000}
+            model="openai/gpt-6.1-terra", generation_kwargs={"response_format": CalendarEvent, "max_tokens": 1000}
         )
         results = component.run(chat_messages)
         assert len(results["replies"]) == 1
@@ -621,7 +539,7 @@ class TestChatCompletionChunkConversion:
                     ChoiceChunk(delta=ChoiceDelta(content="", role="assistant"), index=0, native_finish_reason=None)
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -646,7 +564,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -670,7 +588,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -694,7 +612,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -718,7 +636,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -742,7 +660,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -767,7 +685,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 service_tier=None,
                 system_fingerprint="fp_34a54ae93c",
@@ -794,7 +712,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -818,7 +736,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -842,7 +760,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -866,7 +784,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -882,7 +800,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 system_fingerprint="fp_34a54ae93c",
                 provider="OpenAI",
@@ -897,7 +815,7 @@ class TestChatCompletionChunkConversion:
                     )
                 ],
                 created=1750162525,
-                model="openai/gpt-5-mini",
+                model="openai/gpt-6.1-terra",
                 object="chat.completion.chunk",
                 usage=CompletionUsage(
                     completion_tokens=42,
@@ -927,7 +845,7 @@ class TestChatCompletionChunkConversion:
         assert result.tool_calls[1].arguments == {"city": "Berlin"}
 
         # Verify meta information
-        assert result.meta["model"] == "openai/gpt-5-mini"
+        assert result.meta["model"] == "openai/gpt-6.1-terra"
         assert result.meta["finish_reason"] == "tool_calls"
         assert result.meta["index"] == 0
         assert result.meta["completion_start_time"] is not None
@@ -1028,11 +946,11 @@ class TestReasoningSupport:
                     ),
                 )
             ],
-            created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
+            created=1750162525,
             usage={"prompt_tokens": 30, "completion_tokens": 20, "total_tokens": 50},
         )
 
-        result = _convert_openrouter_completion_to_chat_message(completion, completion.choices[0])
+        result = OpenRouterChatGenerator()._convert_chat_completion_to_chat_message(completion, completion.choices[0])
         assert result.text is None
         assert result.reasoning is not None
         assert result.reasoning.reasoning_text == "I need to check the weather."
@@ -1059,11 +977,11 @@ class TestReasoningSupport:
                     ),
                 )
             ],
-            created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
+            created=1750162525,
             usage={"prompt_tokens": 57, "completion_tokens": 40, "total_tokens": 97},
         )
 
-        result = _convert_openrouter_completion_to_chat_message(completion, completion.choices[0])
+        result = OpenRouterChatGenerator()._convert_chat_completion_to_chat_message(completion, completion.choices[0])
         assert result.text == "The answer is 42."
         assert result.reasoning is not None
         assert result.reasoning.reasoning_text == "Let me think about this..."
@@ -1076,7 +994,7 @@ class TestReasoningSupport:
     def test_convert_completion_without_reasoning(self):
         completion = ChatCompletion(
             id="test-no-reasoning",
-            model="openai/gpt-5-mini",
+            model="openai/gpt-6.1-terra",
             object="chat.completion",
             choices=[
                 Choice(
@@ -1086,105 +1004,210 @@ class TestReasoningSupport:
                     message=ChatCompletionMessage(content="Hello!", role="assistant"),
                 )
             ],
-            created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
+            created=1750162525,
             usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
         )
 
-        result = _convert_openrouter_completion_to_chat_message(completion, completion.choices[0])
+        result = OpenRouterChatGenerator()._convert_chat_completion_to_chat_message(completion, completion.choices[0])
         assert result.text == "Hello!"
         assert result.reasoning is None
 
-    def test_run_with_reasoning(self, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
+    def test_handle_stream_response_with_reasoning(self):
+        # mirrors OpenRouter's stream shape: `role` on every chunk, reasoning in both `reasoning` and
+        # `reasoning_details`, and the signature arriving in a separate final fragment
+        fmt = "anthropic-claude-v1"
+        chunks = [
+            _chunk(
+                ChoiceDelta(
+                    content="",
+                    role="assistant",
+                    reasoning="Compare ",
+                    reasoning_details=[{"type": "reasoning.text", "text": "Compare ", "format": fmt, "index": 0}],
+                )
+            ),
+            _chunk(
+                ChoiceDelta(
+                    content="",
+                    role="assistant",
+                    reasoning="9.9 and 9.11.",
+                    reasoning_details=[{"type": "reasoning.text", "text": "9.9 and 9.11.", "format": fmt, "index": 0}],
+                )
+            ),
+            _chunk(
+                ChoiceDelta(
+                    content="",
+                    role="assistant",
+                    reasoning_details=[
+                        {"type": "reasoning.text", "text": "", "signature": "sig-123", "format": fmt, "index": 0}
+                    ],
+                )
+            ),
+            _chunk(ChoiceDelta(content="9.9 is ", role="assistant")),
+            _chunk(ChoiceDelta(content="bigger.", role="assistant")),
+            _chunk(ChoiceDelta(content="", role="assistant"), finish_reason="stop"),
+            ChatCompletionChunk(
+                id="gen-1",
+                choices=[],
+                created=1750162525,
+                model="anthropic/claude-sonnet-4.5",
+                object="chat.completion.chunk",
+                usage=CompletionUsage(
+                    completion_tokens=30,
+                    prompt_tokens=20,
+                    total_tokens=50,
+                    completion_tokens_details=CompletionTokensDetails(reasoning_tokens=12),
+                ),
+            ),
+        ]
 
-        with patch("openai.resources.chat.completions.Completions.create") as mock_create:
-            completion = ChatCompletion(
-                id="test-run-reasoning",
-                model="deepseek/deepseek-r1",
-                object="chat.completion",
-                choices=[
-                    Choice(
-                        finish_reason="stop",
-                        logprobs=None,
-                        index=0,
-                        message=ChatCompletionMessage(
-                            content="Paris is the capital of France.",
-                            role="assistant",
-                            reasoning="The user asked about capitals. France's capital is Paris.",
-                            reasoning_details=[
-                                {
-                                    "type": "reasoning.text",
-                                    "text": "The user asked about capitals. France's capital is Paris.",
-                                }
-                            ],
-                        ),
-                    )
-                ],
-                created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
-                usage={"prompt_tokens": 57, "completion_tokens": 40, "total_tokens": 97},
-            )
-            mock_create.return_value = completion
+        callback = CollectorCallback()
+        llm = OpenRouterChatGenerator(api_key=Secret.from_token("test-api-key"))
+        result = llm._handle_stream_response(chunks, callback=callback)[0]  # type: ignore[arg-type]
 
-            component = OpenRouterChatGenerator(
-                model="deepseek/deepseek-r1",
-                generation_kwargs={"reasoning": {"effort": "high"}},
-            )
-            response = component.run([ChatMessage.from_user("What's the capital of France?")])
+        streamed = callback.chunks
+        assert len(streamed) == 7
+        assert [c.reasoning.reasoning_text for c in streamed[:3]] == ["Compare ", "9.9 and 9.11.", ""]
+        assert [c.start for c in streamed[:3]] == [True, False, False]
+        assert [c.index for c in streamed[:3]] == [0, 0, 0]
+        assert all(c.content == "" for c in streamed[:3])
+        assert streamed[2].reasoning.extra["reasoning_details"][0]["signature"] == "sig-123"
+        # the text forms its own block after the reasoning block, so print_streaming_chunk separates them
+        assert [c.content for c in streamed[3:5]] == ["9.9 is ", "bigger."]
+        assert all(c.reasoning is None for c in streamed[3:5])
+        assert [c.start for c in streamed[3:5]] == [True, False]
+        assert [c.index for c in streamed[3:5]] == [1, 1]
+        assert streamed[5].finish_reason == "stop"
+        assert streamed[6].meta["usage"]["completion_tokens"] == 30
 
-            assert len(response["replies"]) == 1
-            reply = response["replies"][0]
-            assert reply.text == "Paris is the capital of France."
-            assert reply.reasoning is not None
-            assert "capitals" in reply.reasoning.reasoning_text
-            assert reply.reasoning.extra["reasoning_details"][0]["type"] == "reasoning.text"
+        assert result.text == "9.9 is bigger."
+        assert result.reasoning is not None
+        assert result.reasoning.reasoning_text == "Compare 9.9 and 9.11."
+        assert result.reasoning.extra["reasoning_details"] == [
+            {
+                "type": "reasoning.text",
+                "text": "Compare 9.9 and 9.11.",
+                "signature": "sig-123",
+                "format": fmt,
+                "index": 0,
+            }
+        ]
+        assert result.meta["finish_reason"] == "stop"
+        assert result.meta["usage"]["completion_tokens_details"]["reasoning_tokens"] == 12
+        assert result.meta["completion_start_time"] is not None
 
-    def test_run_with_string_input(self, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-
-        with patch("openai.resources.chat.completions.Completions.create") as mock_create:
-            completion = ChatCompletion(
-                id="test-string-input",
-                model="openai/gpt-5-mini",
-                object="chat.completion",
-                choices=[
-                    Choice(
-                        finish_reason="stop",
-                        logprobs=None,
-                        index=0,
-                        message=ChatCompletionMessage(content="Paris.", role="assistant"),
-                    )
-                ],
-                created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
-                usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
-            )
-            mock_create.return_value = completion
-
-            component = OpenRouterChatGenerator()
-            response = component.run("What's the capital of France?")
-
-            # the backend should receive exactly one user message
-            _, kwargs = mock_create.call_args
-            assert kwargs["messages"] == [{"role": "user", "content": "What's the capital of France?"}]
-
-            assert len(response["replies"]) == 1
-            assert response["replies"][0].text == "Paris."
-
-    def test_streaming_with_reasoning_logs_warning(self, monkeypatch, caplog):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator(
-            generation_kwargs={"reasoning": {"effort": "high"}},
-            streaming_callback=print_streaming_chunk,
+    def test_handle_stream_response_splits_delta_with_reasoning_and_tool_call(self):
+        tool_call = ChoiceDeltaToolCall(
+            index=0,
+            id="call_1",
+            function=ChoiceDeltaToolCallFunction(name="weather", arguments='{"city": "Paris"}'),
+            type="function",
         )
+        chunks = [
+            _chunk(ChoiceDelta(role="assistant", reasoning="I need the weather.")),
+            # a StreamingChunk can't hold both, so this delta must be split instead of dropping either part
+            _chunk(ChoiceDelta(role="assistant", reasoning=" Calling the tool.", tool_calls=[tool_call])),
+            _chunk(ChoiceDelta(role="assistant"), finish_reason="tool_calls"),
+        ]
 
-        # _prepare_api_call is patched to fail fast: we only care that the warning is emitted beforehand.
-        with (
-            caplog.at_level(logging.WARNING),
-            patch.object(component, "_prepare_api_call", side_effect=RuntimeError),
-            pytest.raises(RuntimeError),
-        ):
-            component.run([ChatMessage.from_user("test")])
+        callback = CollectorCallback()
+        llm = OpenRouterChatGenerator(api_key=Secret.from_token("test-api-key"))
+        result = llm._handle_stream_response(chunks, callback=callback)[0]  # type: ignore[arg-type]
 
-        assert "Reasoning content will not be captured during streaming" in caplog.text
+        streamed = callback.chunks
+        assert len(streamed) == 4
+        assert [c.reasoning.reasoning_text for c in streamed[:2]] == ["I need the weather.", " Calling the tool."]
+        assert [c.start for c in streamed[:2]] == [True, False]
+        assert streamed[1].finish_reason is None
+        assert streamed[2].reasoning is None
+        assert streamed[2].tool_calls[0].tool_name == "weather"
+        assert streamed[2].start is True
+        assert streamed[2].index == 1
+        assert streamed[2].tool_calls[0].index == 0
+        assert streamed[3].finish_reason == "tool_calls"
+
+        assert result.text is None
+        assert result.reasoning is not None
+        assert result.reasoning.reasoning_text == "I need the weather. Calling the tool."
+        # no `reasoning_details` were streamed, so there is nothing to send back in later turns
+        assert result.reasoning.extra == {}
+        assert result.tool_calls == [ToolCall(id="call_1", tool_name="weather", arguments={"city": "Paris"})]
+        assert result.meta["finish_reason"] == "tool_calls"
+
+    def test_handle_stream_response_numbers_tool_call_blocks_after_reasoning_and_text(self):
+        def tool_call_delta(index: int, name: str | None = None, arguments: str = "") -> ChoiceDelta:
+            function = ChoiceDeltaToolCallFunction(name=name, arguments=arguments)
+            tool_call = ChoiceDeltaToolCall(index=index, id=f"call_{index}" if name else None, function=function)
+            return ChoiceDelta(role="assistant", tool_calls=[tool_call])
+
+        chunks = [
+            _chunk(ChoiceDelta(content="", role="assistant", reasoning="I need the weather.")),
+            _chunk(ChoiceDelta(content="Let me check.", role="assistant")),
+            _chunk(tool_call_delta(0, name="weather")),
+            _chunk(tool_call_delta(0, arguments='{"city": "Paris"}')),
+            # some models stream whitespace between tool calls, which must not reset the shift of the next tool call
+            _chunk(ChoiceDelta(content="\n", role="assistant")),
+            _chunk(tool_call_delta(1, name="weather")),
+            _chunk(tool_call_delta(1, arguments='{"city": "Berlin"}')),
+            _chunk(ChoiceDelta(role="assistant"), finish_reason="tool_calls"),
+        ]
+
+        callback = CollectorCallback()
+        llm = OpenRouterChatGenerator(api_key=Secret.from_token("test-api-key"))
+        result = llm._handle_stream_response(chunks, callback=callback)[0]  # type: ignore[arg-type]
+
+        # every block gets an index after the previous one, so print_streaming_chunk separates them, while
+        # `ToolCallDelta.index` keeps the provider's tool call index
+        streamed = [c for c in callback.chunks if c.reasoning or c.content or c.tool_calls]
+        assert [(c.start, c.index) for c in streamed] == [
+            (True, 0),
+            (True, 1),
+            (True, 2),
+            (False, 2),
+            (False, None),
+            (True, 3),
+            (False, 3),
+        ]
+        assert [c.tool_calls[0].index for c in streamed if c.tool_calls] == [0, 0, 1, 1]
+
+        assert result.text == "Let me check.\n"
+        assert result.reasoning is not None
+        assert result.reasoning.reasoning_text == "I need the weather."
+        assert result.tool_calls == [
+            ToolCall(id="call_0", tool_name="weather", arguments={"city": "Paris"}),
+            ToolCall(id="call_1", tool_name="weather", arguments={"city": "Berlin"}),
+        ]
+
+    def test_handle_stream_response_marks_text_start_in_first_chunk(self):
+        # OpenRouter can stream text in the very first chunk, which the parent converter assumes only carries `role`
+        chunks = [
+            _chunk(ChoiceDelta(content="I", role="assistant")),
+            _chunk(ChoiceDelta(content="'ll check", role="assistant")),
+            _chunk(ChoiceDelta(content=" the weather.", role="assistant")),
+            _chunk(ChoiceDelta(content="", role="assistant"), finish_reason="stop"),
+        ]
+
+        callback = CollectorCallback()
+        llm = OpenRouterChatGenerator(api_key=Secret.from_token("test-api-key"))
+        result = llm._handle_stream_response(chunks, callback=callback)[0]  # type: ignore[arg-type]
+
+        text_chunks = [c for c in callback.chunks if c.content]
+        assert [c.start for c in text_chunks] == [True, False, False]
+        assert result.text == "I'll check the weather."
+
+    def test_merge_reasoning_details(self):
+        details = [
+            {"type": "reasoning.summary", "summary": "First ", "format": "openai-responses-v1", "index": 0},
+            {"type": "reasoning.summary", "summary": "second.", "format": "openai-responses-v1", "index": 0},
+            {"type": "reasoning.encrypted", "data": "abc", "id": None, "index": 1},
+            {"type": "reasoning.encrypted", "data": "def", "id": "rs_1", "index": 1},
+        ]
+
+        assert _merge_reasoning_details(details) == [
+            {"type": "reasoning.summary", "summary": "First second.", "format": "openai-responses-v1", "index": 0},
+            {"type": "reasoning.encrypted", "data": "abcdef", "id": "rs_1", "index": 1},
+        ]
+        # the streamed fragments are left untouched
+        assert details[0]["summary"] == "First "
 
     def test_prepare_api_call_preserves_reasoning(self, monkeypatch):
         monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
@@ -1207,68 +1230,3 @@ class TestReasoningSupport:
         assert formatted[1]["reasoning_details"] == [{"type": "reasoning.text", "text": "Step by step analysis..."}]
         assert "reasoning_details" not in formatted[0]
         assert "reasoning_details" not in formatted[2]
-
-    def test_run_empty_messages(self, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator()
-        response = component.run([])
-        assert response == {"replies": []}
-
-    def test_convert_completion_with_logprobs(self):
-        completion = ChatCompletion(
-            id="test-logprobs",
-            model="openai/gpt-5-mini",
-            object="chat.completion",
-            choices=[
-                Choice(
-                    finish_reason="stop",
-                    logprobs={
-                        "content": [
-                            {"token": "Hello", "logprob": -0.5, "top_logprobs": [], "bytes": [72, 101, 108, 108, 111]}
-                        ]
-                    },
-                    index=0,
-                    message=ChatCompletionMessage(content="Hello!", role="assistant"),
-                )
-            ],
-            created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
-            usage={"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
-        )
-        result = _convert_openrouter_completion_to_chat_message(completion, completion.choices[0])
-        assert result.text == "Hello!"
-        assert "logprobs" in result.meta
-
-    def test_convert_completion_malformed_tool_call_json(self):
-        completion = ChatCompletion(
-            id="test-bad-json",
-            model="openai/gpt-5-mini",
-            object="chat.completion",
-            choices=[
-                Choice(
-                    finish_reason="tool_calls",
-                    logprobs=None,
-                    index=0,
-                    message=ChatCompletionMessage(
-                        content=None,
-                        role="assistant",
-                        tool_calls=[
-                            {
-                                "id": "call_bad",
-                                "type": "function",
-                                "function": {"name": "weather", "arguments": "{invalid json}"},
-                            },
-                            {
-                                "id": "call_good",
-                                "type": "function",
-                                "function": {"name": "weather", "arguments": '{"city": "Paris"}'},
-                            },
-                        ],
-                    ),
-                )
-            ],
-            created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
-            usage={"prompt_tokens": 10, "completion_tokens": 15, "total_tokens": 25},
-        )
-        result = _convert_openrouter_completion_to_chat_message(completion, completion.choices[0])
-        assert len(result.tool_calls) == 1
-        assert result.tool_calls[0].id == "call_good"

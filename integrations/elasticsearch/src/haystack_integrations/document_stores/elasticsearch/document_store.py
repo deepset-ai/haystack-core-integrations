@@ -451,9 +451,14 @@ class ElasticsearchDocumentStore:
         """
         The main query method for the document store. It retrieves all documents that match the filters.
 
-        :param filters: A dictionary of filters to apply. For more information on the structure of the filters,
-            see the official Elasticsearch
-            [documentation](https://www.elastic.co/guide/en/elasticsearch/reference/current/query-dsl.html)
+        :param filters: A dictionary of filters to apply. For the filter syntax, see the
+            [documentation](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            `content` is an analyzed text field, so filters on it with `==`, `!=`, `in` and `not in` don't test exact
+            equality: they match documents whose content contains the value as a phrase, that is, the same words in the
+            same order and next to each other, ignoring case and punctuation. For example, `==` with the value
+            `"Foo Document"` matches a document with the content `"A foo document."`, and `!=` excludes it.
+            Filters on `content` are useful to select documents containing a phrase; for relevance-ranked text search,
+            use a retriever.
         :returns: List of `Document`s that match the filters.
         """
         if filters and "operator" not in filters and "conditions" not in filters:
@@ -469,9 +474,14 @@ class ElasticsearchDocumentStore:
         """
         Asynchronously retrieves all documents that match the filters.
 
-        :param filters: A dictionary of filters to apply. For more information on the structure of the filters,
-            see the official Elasticsearch
-            [documentation](https://www.elastic.co/guide/en/elasticsearch/reference/current/query-dsl.html)
+        :param filters: A dictionary of filters to apply. For the filter syntax, see the
+            [documentation](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            `content` is an analyzed text field, so filters on it with `==`, `!=`, `in` and `not in` don't test exact
+            equality: they match documents whose content contains the value as a phrase, that is, the same words in the
+            same order and next to each other, ignoring case and punctuation. For example, `==` with the value
+            `"Foo Document"` matches a document with the content `"A foo document."`, and `!=` excludes it.
+            Filters on `content` are useful to select documents containing a phrase; for relevance-ranked text search,
+            use a retriever.
         :returns: List of `Document`s that match the filters.
         """
         if filters and "operator" not in filters and "conditions" not in filters:
@@ -984,7 +994,9 @@ class ElasticsearchDocumentStore:
         Deletes all documents that match the provided filters.
 
         :param filters: The filters to apply to select documents for deletion.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match the value as a phrase, not exact equality, so they can select documents whose
+            content only contains the value. See `filter_documents` for details.
         :param refresh: If True, Elasticsearch refreshes all shards involved in the delete by query after the request
             completes. If False, no refresh is performed. For more details, see the
             [Elasticsearch delete_by_query refresh documentation](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-delete-by-query#operation-delete-by-query-refresh).
@@ -1012,7 +1024,9 @@ class ElasticsearchDocumentStore:
         Asynchronously deletes all documents that match the provided filters.
 
         :param filters: The filters to apply to select documents for deletion.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match the value as a phrase, not exact equality, so they can select documents whose
+            content only contains the value. See `filter_documents` for details.
         :param refresh: If True, Elasticsearch refreshes all shards involved in the delete by query after the request
             completes. If False, no refresh is performed. For more details, see the
             [Elasticsearch refresh documentation](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter).
@@ -1040,7 +1054,9 @@ class ElasticsearchDocumentStore:
         Updates the metadata of all documents that match the provided filters.
 
         :param filters: The filters to apply to select documents for updating.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match the value as a phrase, not exact equality, so they can select documents whose
+            content only contains the value. See `filter_documents` for details.
         :param meta: The metadata fields to update.
         :param refresh: If True, Elasticsearch refreshes all shards involved in the update by query after the request
             completes. If False, no refresh is performed. For more details, see the
@@ -1075,7 +1091,9 @@ class ElasticsearchDocumentStore:
         Asynchronously updates the metadata of all documents that match the provided filters.
 
         :param filters: The filters to apply to select documents for updating.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match the value as a phrase, not exact equality, so they can select documents whose
+            content only contains the value. See `filter_documents` for details.
         :param meta: The metadata fields to update.
         :param refresh: If True, Elasticsearch refreshes all shards involved in the update by query after the request
             completes. If False, no refresh is performed. For more details, see the
@@ -1546,6 +1564,115 @@ class ElasticsearchDocumentStore:
             top_k=top_k,
             rank_window_size=rank_window_size,
             rank_constant=rank_constant,
+        )
+        return await self._search_documents_async(**body)
+
+    def _create_dense_retrieval_inference_body(
+        self,
+        query: str,
+        inference_id: str,
+        *,
+        filters: dict[str, Any] | None = None,
+        top_k: int = 10,
+        num_candidates: int | None = None,
+    ) -> dict[str, Any]:
+        """
+        Builds the Elasticsearch kNN search body for server-side dense retrieval using an inference endpoint.
+
+        The query embedding is generated by Elasticsearch via the inference API — no local embedding
+        model is required. Uses ``knn.query_vector_builder`` (available since ES 8.0).
+
+        :param query: Query text to embed and search with.
+        :param inference_id: Elasticsearch inference endpoint ID (e.g. ``".multilingual-e5-small-elasticsearch"``).
+        :param filters: Optional filters to narrow down the search space.
+        :param top_k: Maximum number of documents to return.
+        :param num_candidates: Number of approximate kNN candidates per shard. Defaults to ``top_k * 10``.
+        :returns: Search body for Elasticsearch.
+        :raises ValueError: If ``query`` is empty.
+        """
+        if not query:
+            msg = "query must be a non-empty string for inference-based dense retrieval"
+            raise ValueError(msg)
+
+        if num_candidates is None:
+            num_candidates = top_k * 10
+
+        body: dict[str, Any] = {
+            "knn": {
+                "field": "embedding",
+                "query_vector_builder": {
+                    "text_embedding": {
+                        "model_id": inference_id,
+                        "model_text": query,
+                    }
+                },
+                "k": top_k,
+                "num_candidates": num_candidates,
+            },
+        }
+
+        if filters:
+            body["knn"]["filter"] = _normalize_filters(filters)
+
+        return body
+
+    def _dense_retrieval_inference(
+        self,
+        query: str,
+        inference_id: str,
+        *,
+        filters: dict[str, Any] | None = None,
+        top_k: int = 10,
+        num_candidates: int | None = None,
+    ) -> list[Document]:
+        """
+        Retrieves documents using server-side dense vector inference search.
+
+        Elasticsearch generates the query embedding from ``query`` using the specified inference
+        endpoint — no local embedder is needed.
+
+        :param query: Query text to use for inference-based dense retrieval.
+        :param inference_id: Elasticsearch inference endpoint ID.
+        :param filters: Optional filters to narrow down the search space.
+        :param top_k: Maximum number of documents to return.
+        :param num_candidates: Number of approximate kNN candidates per shard.
+        :returns: List of Documents most similar to the query.
+        """
+        body = self._create_dense_retrieval_inference_body(
+            query=query,
+            inference_id=inference_id,
+            filters=filters,
+            top_k=top_k,
+            num_candidates=num_candidates,
+        )
+        return self._search_documents(**body)
+
+    async def _dense_retrieval_inference_async(
+        self,
+        query: str,
+        inference_id: str,
+        *,
+        filters: dict[str, Any] | None = None,
+        top_k: int = 10,
+        num_candidates: int | None = None,
+    ) -> list[Document]:
+        """
+        Asynchronously retrieves documents using server-side dense vector inference search.
+
+        :param query: Query text to use for inference-based dense retrieval.
+        :param inference_id: Elasticsearch inference endpoint ID.
+        :param filters: Optional filters to narrow down the search space.
+        :param top_k: Maximum number of documents to return.
+        :param num_candidates: Number of approximate kNN candidates per shard.
+        :returns: List of Documents most similar to the query.
+        """
+        await self._ensure_initialized_async()
+        body = self._create_dense_retrieval_inference_body(
+            query=query,
+            inference_id=inference_id,
+            filters=filters,
+            top_k=top_k,
+            num_candidates=num_candidates,
         )
         return await self._search_documents_async(**body)
 

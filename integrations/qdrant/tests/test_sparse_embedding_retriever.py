@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2023-present deepset GmbH <info@deepset.ai>
+#
+# SPDX-License-Identifier: Apache-2.0
+
 from dataclasses import replace
 from unittest.mock import AsyncMock, Mock
 
@@ -7,7 +11,6 @@ from haystack.document_stores.types import FilterPolicy
 from haystack.testing.document_store import (
     FilterableDocsFixtureMixin,
 )
-from qdrant_client.http import models as rest
 
 from haystack_integrations.components.retrievers.qdrant import (
     QdrantSparseEmbeddingRetriever,
@@ -82,6 +85,8 @@ class TestQdrantSparseEmbeddingRetriever:
                         "write_batch_size": 100,
                         "scroll_size": 10000,
                         "payload_fields_to_index": None,
+                        "client_kwargs": {},
+                        "multivector_embedding_dim": None,
                     },
                 },
                 "filters": None,
@@ -199,30 +204,47 @@ class TestQdrantSparseEmbeddingRetriever:
         mock_store._query_by_sparse_async.assert_awaited_once()
         assert res["documents"][0].content == "doc"
 
-    def test_run_raises_when_merge_with_native_filter(self):
-        document_store = QdrantDocumentStore(location=":memory:", index="test")
+    def test_run_falsy_runtime_values_override_init(self):
+        mock_store = Mock(spec=QdrantDocumentStore)
+        mock_store._query_by_sparse.return_value = []
+        sparse = SparseEmbedding(indices=[0, 5], values=[0.1, 0.7])
+
         retriever = QdrantSparseEmbeddingRetriever(
-            document_store=document_store,
-            filters=rest.Filter(must=[]),
-            filter_policy=FilterPolicy.MERGE,
+            document_store=mock_store, scale_score=True, return_embedding=True, score_threshold=0.5
         )
-        sparse = SparseEmbedding(indices=[0], values=[0.1])
-        with pytest.raises(ValueError, match="Native Qdrant filters"):
-            retriever.run(query_sparse_embedding=sparse)
+        retriever.run(query_sparse_embedding=sparse, scale_score=False, return_embedding=False, score_threshold=0.0)
+
+        call_kwargs = mock_store._query_by_sparse.call_args.kwargs
+        assert call_kwargs["scale_score"] is False
+        assert call_kwargs["return_embedding"] is False
+        assert call_kwargs["score_threshold"] == 0.0
 
     @pytest.mark.asyncio
-    async def test_run_async_raises_when_merge_with_native_filter(self):
-        document_store = QdrantDocumentStore(location=":memory:", index="test")
-        retriever = QdrantSparseEmbeddingRetriever(document_store=document_store, filter_policy=FilterPolicy.MERGE)
-        sparse = SparseEmbedding(indices=[0], values=[0.1])
-        with pytest.raises(ValueError, match="Native Qdrant filters"):
-            await retriever.run_async(query_sparse_embedding=sparse, filters=rest.Filter(must=[]))
+    async def test_run_async_falsy_runtime_values_override_init(self):
+        mock_store = Mock(spec=QdrantDocumentStore)
+        mock_store._query_by_sparse_async = AsyncMock(return_value=[])
+        sparse = SparseEmbedding(indices=[0, 5], values=[0.1, 0.7])
+
+        retriever = QdrantSparseEmbeddingRetriever(
+            document_store=mock_store, scale_score=True, return_embedding=True, score_threshold=0.5
+        )
+        await retriever.run_async(
+            query_sparse_embedding=sparse, scale_score=False, return_embedding=False, score_threshold=0.0
+        )
+
+        call_kwargs = mock_store._query_by_sparse_async.call_args.kwargs
+        assert call_kwargs["scale_score"] is False
+        assert call_kwargs["return_embedding"] is False
+        assert call_kwargs["score_threshold"] == 0.0
 
 
 @pytest.mark.integration
 class TestQdrantSparseEmbeddingRetrieverIntegration(FilterableDocsFixtureMixin):
-    def test_run(self, filterable_docs: list[Document], generate_sparse_embedding):
-        document_store = QdrantDocumentStore(location=":memory:", index="Boi", use_sparse_embeddings=True)
+    @pytest.mark.parametrize("dimension", [None, 2])
+    def test_run(self, dimension, filterable_docs: list[Document], generate_sparse_embedding):
+        document_store = QdrantDocumentStore(
+            location=":memory:", index="Boi", use_sparse_embeddings=True, multivector_embedding_dim=dimension
+        )
 
         # Add fake sparse embedding to documents
         filterable_docs = [replace(doc, sparse_embedding=generate_sparse_embedding()) for doc in filterable_docs]
@@ -269,8 +291,11 @@ class TestQdrantSparseEmbeddingRetrieverIntegration(FilterableDocsFixtureMixin):
             assert document.sparse_embedding
 
     @pytest.mark.asyncio
-    async def test_run_async(self, filterable_docs: list[Document], generate_sparse_embedding):
-        document_store = QdrantDocumentStore(location=":memory:", index="Boi", use_sparse_embeddings=True)
+    @pytest.mark.parametrize("dimension", [None, 2])
+    async def test_run_async(self, dimension, filterable_docs: list[Document], generate_sparse_embedding):
+        document_store = QdrantDocumentStore(
+            location=":memory:", index="Boi", use_sparse_embeddings=True, multivector_embedding_dim=dimension
+        )
 
         # Add fake sparse embedding to documents
         filterable_docs = [replace(doc, sparse_embedding=generate_sparse_embedding()) for doc in filterable_docs]

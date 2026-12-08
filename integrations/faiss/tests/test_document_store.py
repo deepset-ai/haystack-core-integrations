@@ -55,6 +55,34 @@ class TestFAISSDocumentStoreUnit:
         with pytest.raises(DuplicateDocumentError, match="already exists"):
             ds.write_documents([Document(id="dup", content="second")], policy=DuplicatePolicy.FAIL)
 
+    def test_write_documents_fail_policy_raises_on_duplicate_in_same_batch(self):
+        ds = FAISSDocumentStore(embedding_dim=2)
+        docs = [
+            Document(id="a", content="old", embedding=[0.0, 0.0]),
+            Document(id="a", content="new", embedding=[0.1, 0.1]),
+        ]
+        with pytest.raises(DuplicateDocumentError, match="already exists"):
+            ds.write_documents(docs, policy=DuplicatePolicy.FAIL)
+
+        # The check runs before anything is written, so a failed batch leaves the store untouched
+        assert ds.count_documents() == 0
+        assert ds.index.ntotal == 0
+
+    def test_write_documents_overwrite_duplicate_in_same_batch_leaves_no_orphan_vector(self):
+        ds = FAISSDocumentStore(embedding_dim=2)
+        docs = [
+            Document(id="a", content="old", embedding=[0.0, 0.0]),
+            Document(id="a", content="new", embedding=[0.1, 0.1]),
+            Document(id="b", content="b", embedding=[5.0, 5.0]),
+        ]
+        ds.write_documents(docs, policy=DuplicatePolicy.OVERWRITE)
+
+        assert ds.count_documents() == 2
+        assert ds.index.ntotal == 2
+        results = ds.search([0.0, 0.0], top_k=2)
+        assert [doc.id for doc in results] == ["a", "b"]
+        assert results[0].content == "new"
+
     @pytest.mark.parametrize(
         ("filters", "error_match"),
         [
@@ -69,6 +97,17 @@ class TestFAISSDocumentStoreUnit:
         ds.write_documents([Document(content="test", meta={"category": "A"})])
         with pytest.raises(FilterError, match=error_match):
             ds.filter_documents(filters=filters)
+
+    def test_search_with_filters_finds_match_outside_first_candidates(self):
+        # The only matching document is the farthest one, outside the first `top_k * 10` neighbours.
+        ds = FAISSDocumentStore(embedding_dim=2)
+        docs = [Document(id=f"en{i}", embedding=[1.0, i / 100], meta={"lang": "en"}) for i in range(30)]
+        docs.append(Document(id="de", embedding=[-1.0, 0.0], meta={"lang": "de"}))
+        ds.write_documents(docs)
+
+        results = ds.search([1.0, 0.0], top_k=1, filters={"field": "meta.lang", "operator": "==", "value": "de"})
+
+        assert [doc.id for doc in results] == ["de"]
 
 
 @pytest.mark.integration
@@ -169,97 +208,20 @@ class TestFAISSDocumentStore(
         with pytest.raises(FilterError, match="NOT operator expects at least one condition"):
             document_store.filter_documents(filters={"operator": "NOT", "conditions": []})
 
-    def test_get_metadata_field_unique_values_with_search_term(self, document_store):
-        docs = [
-            Document(content="Doc 1", meta={"category": "Apple"}),
-            Document(content="Doc 2", meta={"category": "Banana"}),
-            Document(content="Doc 3", meta={"category": "Apricot"}),
+    # get_metadata_field_unique_values behavior (search term, pagination, meta-prefix handling, non-string
+    # type preservation, filter restriction) is covered by the inherited GetMetadataFieldUniqueValuesTest mixin.
+
+
+@pytest.mark.parametrize("index_string", ["Flat", "HNSW32"])
+def test_search_scores_higher_for_closer_documents(index_string):
+    store = FAISSDocumentStore(embedding_dim=4, index_string=index_string)
+    store.write_documents(
+        [
+            Document(id="near", content="near", embedding=[1.0, 0.0, 0.0, 0.0]),
+            Document(id="far", content="far", embedding=[0.0, 0.0, 0.0, 5.0]),
         ]
-        document_store.write_documents(docs)
-
-        values, total_count = document_store.get_metadata_field_unique_values("meta.category", search_term="ap")
-        assert set(values) == {"Apple", "Apricot"}
-        assert total_count == 2
-
-        values, total_count = document_store.get_metadata_field_unique_values(
-            "meta.category", search_term="nonexistent"
-        )
-        assert values == []
-        assert total_count == 0
-
-    def test_get_metadata_field_unique_values_search_term_is_case_insensitive(self, document_store):
-        docs = [
-            Document(content="Doc 1", meta={"language": "Python"}),
-            Document(content="Doc 2", meta={"language": "Java"}),
-            Document(content="Doc 3", meta={"language": "JavaScript"}),
-        ]
-        document_store.write_documents(docs)
-
-        values, _ = document_store.get_metadata_field_unique_values("meta.language", search_term="java")
-        assert set(values) == {"Java", "JavaScript"}
-
-        values, _ = document_store.get_metadata_field_unique_values("meta.language", search_term="JAVA")
-        assert set(values) == {"Java", "JavaScript"}
-
-    def test_get_metadata_field_unique_values_search_term_matches_value_not_content(self, document_store):
-        docs = [
-            Document(content="This mentions needle in the text", meta={"topic": "unrelated"}),
-            Document(content="Nothing special here", meta={"topic": "needle-in-haystack"}),
-        ]
-        document_store.write_documents(docs)
-
-        values, _ = document_store.get_metadata_field_unique_values("meta.topic", search_term="needle")
-        assert set(values) == {"needle-in-haystack"}
-
-    def test_get_metadata_field_unique_values_pagination(self, document_store):
-        docs = [Document(content=f"Doc {i}", meta={"category": chr(ord("A") + i)}) for i in range(5)]
-        document_store.write_documents(docs)
-
-        page1, total_count = document_store.get_metadata_field_unique_values("meta.category", from_=0, size=2)
-        assert page1 == ["A", "B"]
-        assert total_count == 5
-
-        page2, total_count = document_store.get_metadata_field_unique_values("meta.category", from_=2, size=2)
-        assert page2 == ["C", "D"]
-        assert total_count == 5
-
-        page3, total_count = document_store.get_metadata_field_unique_values("meta.category", from_=4, size=2)
-        assert page3 == ["E"]
-        assert total_count == 5
-
-    def test_get_metadata_field_unique_values_with_and_without_meta_prefix(self, document_store):
-        docs = [
-            Document(content="Doc 1", meta={"category": "A"}),
-            Document(content="Doc 2", meta={"category": "B"}),
-        ]
-        document_store.write_documents(docs)
-
-        prefixed = document_store.get_metadata_field_unique_values("meta.category")
-        unprefixed = document_store.get_metadata_field_unique_values("category")
-        assert prefixed == unprefixed == (["A", "B"], 2)
-
-    def test_get_metadata_field_unique_values_preserves_non_string_types(self, document_store):
-        """Non-string metadata values (e.g. ints) are returned in their original type, not stringified."""
-        docs = [
-            Document(content="Doc 1", meta={"priority": 1}),
-            Document(content="Doc 2", meta={"priority": 2}),
-            Document(content="Doc 3", meta={"priority": 1}),
-        ]
-        document_store.write_documents(docs)
-
-        values, total_count = document_store.get_metadata_field_unique_values("priority")
-        assert set(values) == {1, 2}
-        assert total_count == 2
-
-    def test_get_metadata_field_unique_values_with_filters(self, document_store):
-        docs = [
-            Document(content="Doc 1", meta={"category": "A", "status": "active"}),
-            Document(content="Doc 2", meta={"category": "B", "status": "active"}),
-            Document(content="Doc 3", meta={"category": "C", "status": "inactive"}),
-        ]
-        document_store.write_documents(docs)
-
-        filters = {"field": "meta.status", "operator": "==", "value": "active"}
-        values, total = document_store.get_metadata_field_unique_values("category", filters=filters)
-        assert set(values) == {"A", "B"}
-        assert total == 2
+    )
+    results = store.search([1.0, 0.0, 0.0, 0.0], top_k=2)
+    assert [doc.id for doc in results] == ["near", "far"]
+    assert results[0].score > results[1].score
+    assert all(0.0 < doc.score <= 1.0 for doc in results)

@@ -1,5 +1,78 @@
 # Changelog
 
+## [integrations/faiss-v3.2.0] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Treat top_k=0 as no documents instead of the init default (#4290)
+
+
+## [integrations/faiss-v3.1.1] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Raise on repeated IDs within a batch under DuplicatePolicy.FAIL (#4332)
+- *(faiss)* [**breaking**] Score closer documents higher for all index types (#4342)
+
+
+## [integrations/faiss-v3.1.0] - 2026-11-27
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Keep searching when filters drop the first candidates (#4323)
+
+
+## [integrations/faiss-v3.0.1] - 2026-11-09
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Don't leave orphaned vectors when a batch repeats a document ID (#4180)
+
+
+## [integrations/faiss-v3.0.0] - 2026-10-16
+
+### 🧪 Testing
+
+- Use Python 3.11 in tests instead of 3.10 (#4103)
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### ⚙️ CI
+
+- Improve changelog generation; fix existing changelogs (#3883)
+
+### 🧹 Chores
+
+- Switch remaining document stores to haystack.logging (#4011)
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
+## [integrations/faiss-v2.1.0] - 2026-09-01
+
+### 🐛 Bug Fixes
+
+- Fix new issues raised by ruff 0.16.0 (#3670)
+- `FAISSDocumentStore` with `search_term`, pagination and returning `(values, total_count)` (#3682)
+- `FAISSDocumentStore` get_metadata_field_unique_values setting list of values to return to `Any` (#3704)
+- `FAISSDocumentStore` adding filter to unique metadata values (#3753)
+- Standardize license files (#3771)
+
+### 📚 Documentation
+
+- Replace old haystack core imports with haystack_integrations paths (#3545)
+
+### 🧪 Testing
+
+- Track test coverage for all integrations (#3065)
+- Mark some tests as integration in Faiss and Qdrant (#3076)
+- Faiss - add unit tests (#3213)
+- `FAISSDocumentStore` removing duplicated tests already covered by haystack Mixin tests (#3778)
+
+### 🧹 Chores
+
+- Improve consistency of integrations folder structure (#3430)
+- Re-standardize READMEs (#3768)
+
+
 ## [integrations/faiss-v2.0.0] - 2026-03-23
 
 ### 🧪 Testing

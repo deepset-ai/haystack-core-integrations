@@ -9,6 +9,7 @@ from unittest import mock
 
 import pytest
 from haystack.dataclasses import Document
+from haystack.document_stores.types import DuplicatePolicy
 from haystack.testing.document_store import TEST_EMBEDDING_1
 from haystack.testing.document_store_async import (
     CountDocumentsAsyncTest,
@@ -43,6 +44,18 @@ class TestDocumentStoreAsyncUnit:
             store = ChromaDocumentStore(host="localhost", port=8000, client_settings={"foo": "bar"})
             with pytest.raises(ValueError, match="Invalid client_settings"):
                 await store._ensure_initialized_async()
+
+    async def test_write_documents_async_skip_looks_up_each_id_once(self):
+        store = ChromaDocumentStore(host="localhost", port=8000)
+        collection = mock.AsyncMock()
+        collection.get.return_value = {"ids": []}
+        store._async_collection = collection
+        store._ensure_initialized_async = mock.AsyncMock()  # type: ignore[method-assign]
+        docs = [Document(content="refund policy"), Document(content="shipping"), Document(content="refund policy")]
+
+        assert await store.write_documents_async(docs, policy=DuplicatePolicy.SKIP) == 2
+        collection.get.assert_awaited_once_with(ids=[docs[0].id, docs[1].id])
+        assert collection.add.await_count == 2
 
 
 @pytest.mark.skipif(
@@ -112,6 +125,17 @@ class TestDocumentStoreAsync(
 
     # ── Chroma-specific tests (not covered by mixins) ──────────────────────
 
+    @pytest.mark.parametrize("new_meta", [{"lang": "de"}, {}], ids=["replace-one-key", "clear-all-keys"])
+    async def test_write_documents_async_overwrite_replaces_meta(self, document_store: ChromaDocumentStore, new_meta):
+        original = Document(id="1", content="old", meta={"lang": "en", "draft": True})
+        replacement = Document(id="1", content="new", meta=new_meta)
+        await document_store.write_documents_async([original])
+        await document_store.write_documents_async([replacement], policy=DuplicatePolicy.OVERWRITE)
+
+        [stored] = await document_store.filter_documents_async()
+        assert stored.content == replacement.content
+        assert stored.meta == new_meta
+
     async def test_client_settings_applied_async(self):
         store = ChromaDocumentStore(
             host="localhost",
@@ -123,7 +147,7 @@ class TestDocumentStoreAsync(
         assert store._async_client.get_settings().anonymized_telemetry is False
 
     async def test_search_async(self):
-        document_store = ChromaDocumentStore(host="localhost", port=8000, collection_name="my_custom_collection")
+        document_store = ChromaDocumentStore(host="localhost", port=8000, collection_name=f"{uuid.uuid1()}-search")
 
         documents = [
             Document(content="First document", meta={"author": "Author1"}),
@@ -205,75 +229,3 @@ class TestDocumentStoreAsync(
         min_max = await document_store.get_metadata_field_min_max_async("nonexistent_field")
         assert min_max["min"] is None
         assert min_max["max"] is None
-
-    async def test_get_metadata_field_unique_values_async_missing_field(self, document_store: ChromaDocumentStore):
-        """Chroma-specific: unique values for non-existent field returns empty."""
-        docs = [Document(content="Doc 1", meta={"category": "A"})]
-        await document_store.write_documents_async(docs)
-        values, total = await document_store.get_metadata_field_unique_values_async(
-            "nonexistent_field", from_=0, size=10
-        )
-        assert values == []
-        assert total == 0
-
-    async def test_get_metadata_field_unique_values_async_search_term_excludes_content_only_match(
-        self, document_store: ChromaDocumentStore
-    ):
-        """A search term present only in document content (not in the metadata field value)
-        must not match, proving search_term no longer filters on content."""
-        docs = [
-            Document(content="unique-marker-xyz", meta={"category": "A"}),
-            Document(content="plain content", meta={"category": "B"}),
-        ]
-        await document_store.write_documents_async(docs)
-
-        values, total = await document_store.get_metadata_field_unique_values_async(
-            "category", search_term="unique-marker-xyz", from_=0, size=10
-        )
-        assert values == []
-        assert total == 0
-
-    async def test_get_metadata_field_unique_values_async_search_term_matches_field_value(
-        self, document_store: ChromaDocumentStore
-    ):
-        """A search term present in the metadata field's value but absent from the content
-        must match, proving search_term filters on the metadata field's value (case-insensitively)."""
-        docs = [
-            Document(content="Nothing special here", meta={"category": "special-value"}),
-            Document(content="Nothing special here either", meta={"category": "other"}),
-        ]
-        await document_store.write_documents_async(docs)
-
-        values, total = await document_store.get_metadata_field_unique_values_async(
-            "category", search_term="SPECIAL", from_=0, size=10
-        )
-        assert values == ["special-value"]
-        assert total == 1
-
-    async def test_get_metadata_field_unique_values_async_preserves_non_string_types(
-        self, document_store: ChromaDocumentStore
-    ):
-        """Non-string metadata values (e.g. ints) are returned in their original type, not stringified."""
-        docs = [
-            Document(content="Doc 1", meta={"priority": 1}),
-            Document(content="Doc 2", meta={"priority": 2}),
-            Document(content="Doc 3", meta={"priority": 1}),
-        ]
-        await document_store.write_documents_async(docs)
-
-        values, total = await document_store.get_metadata_field_unique_values_async("priority", from_=0, size=10)
-        assert set(values) == {1, 2}
-        assert total == 2
-
-    async def test_get_metadata_field_unique_values_with_filters_async(self, document_store: ChromaDocumentStore):
-        docs = [
-            Document(content="Doc 1", meta={"category": "A", "status": "active"}),
-            Document(content="Doc 2", meta={"category": "B", "status": "active"}),
-            Document(content="Doc 3", meta={"category": "C", "status": "inactive"}),
-        ]
-        await document_store.write_documents_async(docs)
-
-        filters = {"field": "meta.status", "operator": "==", "value": "active"}
-        values, total = await document_store.get_metadata_field_unique_values_async("category", filters=filters)
-        assert set(values) == {"A", "B"}
-        assert total == 2

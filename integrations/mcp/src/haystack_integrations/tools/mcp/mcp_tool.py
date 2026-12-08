@@ -15,16 +15,19 @@ from collections.abc import Callable, Coroutine
 from concurrent.futures import Future
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, fields
-from datetime import timedelta
 from typing import Any, cast
 
 import anyio
-from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
-from exceptiongroup import ExceptionGroup
 from haystack import logging
 from haystack.core.serialization import generate_qualified_class_name, import_class_by_name
 from haystack.tools import Tool
 from haystack.tools.errors import ToolInvocationError
+from haystack.tools.tool import (
+    _deserialize_outputs_to_state,
+    _deserialize_outputs_to_string,
+    _serialize_outputs_to_state,
+    _serialize_outputs_to_string,
+)
 from haystack.utils import Secret, deserialize_secrets_inplace
 from haystack.utils.auth import SecretType
 from haystack.utils.url_validation import is_valid_http_url
@@ -32,8 +35,11 @@ from haystack.utils.url_validation import is_valid_http_url
 from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
-from mcp.client.streamable_http import streamablehttp_client
-from mcp.shared.message import SessionMessage
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared._httpx_utils import create_mcp_http_client
+
+from .compatibility_layer import is_reconnectable, mcp_field_value
+from .oauth import OAuthConfig, _FailFastAuth
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +67,29 @@ def _resolve_headers(headers: dict[str, str | Secret] | None) -> dict[str, str] 
             resolved_headers[key] = resolved_value
 
     return resolved_headers
+
+
+def _validate_oauth_config(
+    oauth_config: OAuthConfig | None, token: str | Secret | None, headers: dict[str, str | Secret] | None
+) -> None:
+    """
+    Check that OAuth isn't combined with another way of setting the Authorization header.
+
+    The OAuth provider sets the Authorization header on every request, so it would silently override them.
+
+    :param oauth_config: The OAuth configuration, if any
+    :param token: The static authentication token, if any
+    :param headers: The custom HTTP headers, if any
+    :raises ValueError: If `oauth_config` is combined with `token` or an `Authorization` header
+    """
+    if oauth_config is None:
+        return
+    if token is not None:
+        message = "`token` and `oauth_config` can't be used together. Use one of them to authenticate."
+        raise ValueError(message)
+    if headers and any(key.lower() == "authorization" for key in headers):
+        message = "An `Authorization` header can't be used together with `oauth_config`."
+        raise ValueError(message)
 
 
 def _extract_first_text_element(tool_call_result: str) -> str | dict[str, Any]:
@@ -257,11 +286,13 @@ class MCPClient(ABC):
     def __init__(self, max_retries: int = 3, base_delay: float = 1.0, max_delay: float = 30.0) -> None:
         self.session: ClientSession | None = None
         self.exit_stack: AsyncExitStack = AsyncExitStack()
-        self.stdio: MemoryObjectReceiveStream[SessionMessage | Exception] | None = None
-        self.write: MemoryObjectSendStream[SessionMessage] | None = None
+        self.stdio: Any | None = None
+        self.write: Any | None = None
         self.max_retries = max_retries
         self.base_delay = base_delay
         self.max_delay = max_delay
+        # OAuth for HTTP transports; created on first connect and reused on reconnects, so tokens are kept
+        self._auth: _FailFastAuth | None = None
 
     @abstractmethod
     async def connect(self) -> list[types.Tool]:
@@ -291,14 +322,21 @@ class MCPClient(ABC):
         for attempt in range(self.max_retries + 1):  # +1 for initial attempt
             try:
                 result = await self.session.call_tool(tool_name, tool_args)
-                if result.isError:
+                if mcp_field_value(model=result, name="is_error"):
                     message = f"Tool '{tool_name}' returned an error: {result.content!s}"
                     raise MCPInvocationError(message=message, tool_name=tool_name)
-                return result.model_dump_json()
+                return result.model_dump_json(by_alias=True)
             except MCPError:
                 # Re-raise specific MCP errors directly (these are not connection issues)
                 raise
-            except (anyio.ClosedResourceError, ConnectionError, OSError) as e:
+            except Exception as e:
+                if not is_reconnectable(e):
+                    error_description = str(e) if str(e) else f"Unknown {type(e).__name__} error"
+                    message = (
+                        f"Failed to invoke tool '{tool_name}' with args: {tool_args}, got error: {error_description}"
+                    )
+                    raise MCPInvocationError(message, tool_name, tool_args) from e
+
                 error_type = type(e).__name__
                 error_msg = str(e) if str(e) else "Connection closed unexpectedly"
 
@@ -312,9 +350,7 @@ class MCPClient(ABC):
                     raise MCPInvocationError(message, tool_name, tool_args) from e
 
                 # Only attempt reconnection for SSE/HTTP transports (if available)
-                if isinstance(self, SSEClient | StreamableHttpClient) and (
-                    sse_client is not None or streamablehttp_client is not None
-                ):
+                if isinstance(self, SSEClient | StreamableHttpClient):
                     logger.warning(f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}")
 
                     try:
@@ -347,11 +383,6 @@ class MCPClient(ABC):
                         f"For STDIO connections, try recreating the MCPTool instance."
                     )
                     raise MCPInvocationError(message, tool_name, tool_args) from e
-            except Exception as e:
-                # Handle other exceptions with meaningful error messages
-                error_description = str(e) if str(e) else f"Unknown {type(e).__name__} error"
-                message = f"Failed to invoke tool '{tool_name}' with args: {tool_args}, got error: {error_description}"
-                raise MCPInvocationError(message, tool_name, tool_args) from e
 
         message = f"Tool '{tool_name}' failed unexpectedly after all retry attempts"
         raise MCPInvocationError(message, tool_name, tool_args)
@@ -377,15 +408,7 @@ class MCPClient(ABC):
 
     async def _initialize_session_with_transport(
         self,
-        transport_tuple: tuple[
-            MemoryObjectReceiveStream[SessionMessage | Exception],
-            MemoryObjectSendStream[SessionMessage],
-        ]
-        | tuple[
-            MemoryObjectReceiveStream[SessionMessage | Exception],
-            MemoryObjectSendStream[SessionMessage],
-            Any,
-        ],
+        transport_tuple: tuple[Any, ...],
         connection_type: str,
     ) -> list[types.Tool]:
         """
@@ -396,6 +419,8 @@ class MCPClient(ABC):
         :returns: List of available tools on the server
         :raises MCPConnectionError: If connection to the server fails
         """
+        # A failed OAuth flow cancels this scope; otherwise the session would wait for a response until it times out
+        auth_failure_scope = self._auth.failure_scope() if self._auth else anyio.CancelScope()
         try:
             # Use extended unpacking to handle tuples with additional values
             self.stdio, self.write, *_ = transport_tuple
@@ -403,16 +428,23 @@ class MCPClient(ABC):
 
             # Now session is guaranteed to be a ClientSession, not None
             session = cast(ClientSession, self.session)  # Tell mypy the type is now known
-            await session.initialize()
+            with auth_failure_scope:
+                await session.initialize()
 
-            # List available tools
-            response = await session.list_tools()
-            return response.tools
+                # List available tools
+                response = await session.list_tools()
 
         except Exception as e:
             # We'll clean up the session in the calling code, so we don't need to do it here.
             message = f"Failed to connect to {connection_type}: {e}"
             raise MCPConnectionError(message=message, operation="connect") from e
+
+        if auth_failure_scope.cancelled_caught:
+            error = self._auth.error if self._auth else None
+            message = f"OAuth authentication failed for {connection_type}: {error}"
+            raise MCPConnectionError(message=message, operation="connect") from error
+
+        return response.tools
 
 
 class StdioClient(MCPClient):
@@ -499,22 +531,20 @@ class SSEClient(MCPClient):
         # Resolve Secret values in headers dictionary
         self.headers: dict[str, str] | None = _resolve_headers(server_info.headers)
         self.timeout: int = server_info.timeout
+        self.oauth_config: OAuthConfig | None = server_info.oauth_config
 
     async def connect(self) -> list[types.Tool]:
         """
         Connect to an MCP server using SSE transport.
 
         Note: If both custom headers and token are provided, custom headers take precedence.
+        If `oauth_config` is set, an OAuth access token is obtained and attached to every request.
 
         :returns: List of available tools on the server
         :raises MCPConnectionError: If connection to the server fails
         """
-        if sse_client is None:
-            message = (
-                "SSE client is not available. "
-                "This may require a newer version of the mcp package that includes mcp.client.sse"
-            )
-            raise MCPConnectionError(message=message, operation="sse_connect")
+        if self.oauth_config is not None and self._auth is None:
+            self._auth = _FailFastAuth(self.oauth_config.create_auth(server_url=self.url))
 
         # Use custom headers if provided, otherwise fall back to token-based Authorization
         headers = None
@@ -524,7 +554,7 @@ class SSEClient(MCPClient):
             headers = {"Authorization": f"Bearer {self.token}"}
 
         sse_transport = await self.exit_stack.enter_async_context(
-            sse_client(self.url, headers=headers, timeout=self.timeout)
+            sse_client(self.url, headers=headers, timeout=self.timeout, auth=self._auth)
         )
         return await self._initialize_session_with_transport(sse_transport, f"HTTP server at {self.url}")
 
@@ -557,22 +587,20 @@ class StreamableHttpClient(MCPClient):
         # Resolve Secret values in headers dictionary
         self.headers: dict[str, str] | None = _resolve_headers(server_info.headers)
         self.timeout: int = server_info.timeout
+        self.oauth_config: OAuthConfig | None = server_info.oauth_config
 
     async def connect(self) -> list[types.Tool]:
         """
         Connect to an MCP server using streamable HTTP transport.
 
         Note: If both custom headers and token are provided, custom headers take precedence.
+        If `oauth_config` is set, an OAuth access token is obtained and attached to every request.
 
         :returns: List of available tools on the server
         :raises MCPConnectionError: If connection to the server fails
         """
-        if streamablehttp_client is None:
-            message = (
-                "Streamable HTTP client is not available. "
-                "This may require a newer version of the mcp package that includes mcp.client.streamable_http"
-            )
-            raise MCPConnectionError(message=message, operation="streamable_http_connect")
+        if self.oauth_config is not None and self._auth is None:
+            self._auth = _FailFastAuth(self.oauth_config.create_auth(server_url=self.url))
 
         # Use custom headers if provided, otherwise fall back to token-based Authorization
         headers = None
@@ -581,8 +609,13 @@ class StreamableHttpClient(MCPClient):
         elif self.token:
             headers = {"Authorization": f"Bearer {self.token}"}
 
+        http_client = create_mcp_http_client(
+            headers=headers,
+            timeout=self.timeout,  # type: ignore[arg-type]
+            auth=self._auth,
+        )
         streamablehttp_transport = await self.exit_stack.enter_async_context(
-            streamablehttp_client(url=self.url, headers=headers, timeout=timedelta(seconds=self.timeout))
+            streamable_http_client(self.url, http_client=http_client)
         )
         return await self._initialize_session_with_transport(streamablehttp_transport, f"HTTP server at {self.url}")
 
@@ -652,6 +685,10 @@ class MCPServerInfo(ABC):
                 deserialize_secrets_inplace(data_copy, keys=[name])
                 continue
 
+            if name == "oauth_config":
+                data_copy[name] = OAuthConfig.from_dict(value)
+                continue
+
             # Nested secrets (one level deep)
             nested_keys: list[str] = [
                 k for k, v in value.items() if isinstance(v, dict) and v.get("type") in secret_types
@@ -697,11 +734,26 @@ class SSEServerInfo(MCPServerInfo):
     )
     ```
 
+    For servers protected with OAuth 2.0, using the Client Credentials grant:
+
+    ```python
+    server_info = SSEServerInfo(
+        url="https://my-mcp-server.com/sse",
+        oauth_config=OAuthConfig(
+            client_id="my-client-id",
+            client_secret=Secret.from_env_var("MCP_CLIENT_SECRET"),
+            issuer="https://auth.example.com",
+        ),
+    )
+    ```
+
     :param url: Full URL of the MCP server (including /sse endpoint)
     :param base_url: Base URL of the MCP server (deprecated, use url instead)
     :param token: Authentication token for the server (optional, generates "Authorization: Bearer `<token>`" header)
     :param headers: Custom HTTP headers (optional, takes precedence over token parameter if provided)
     :param timeout: Connection timeout in seconds
+    :param oauth_config: OAuth 2.0 configuration (optional). Can't be combined with `token` or an
+        `Authorization` header.
     """
 
     url: str | None = None
@@ -712,6 +764,7 @@ class SSEServerInfo(MCPServerInfo):
     max_retries: int = 3
     base_delay: float = 1.0
     max_delay: float = 30.0
+    oauth_config: OAuthConfig | None = None
 
     def __post_init__(self) -> None:
         """Validate that either url or base_url is provided."""
@@ -738,6 +791,8 @@ class SSEServerInfo(MCPServerInfo):
         elif self.url and not is_valid_http_url(self.url):
             message = f"Invalid url: {self.url}"
             raise ValueError(message)
+
+        _validate_oauth_config(self.oauth_config, self.token, self.headers)
 
     def create_client(self) -> MCPClient:
         """
@@ -785,10 +840,25 @@ class StreamableHttpServerInfo(MCPServerInfo):
     )
     ```
 
+    For servers protected with OAuth 2.0, using the Client Credentials grant:
+
+    ```python
+    server_info = StreamableHttpServerInfo(
+        url="https://my-mcp-server.com/mcp",
+        oauth_config=OAuthConfig(
+            client_id="my-client-id",
+            client_secret=Secret.from_env_var("MCP_CLIENT_SECRET"),
+            issuer="https://auth.example.com",
+        ),
+    )
+    ```
+
     :param url: Full URL of the MCP server (streamable HTTP endpoint)
     :param token: Authentication token for the server (optional, generates "Authorization: Bearer `<token>`" header)
     :param headers: Custom HTTP headers (optional, takes precedence over token parameter if provided)
     :param timeout: Connection timeout in seconds
+    :param oauth_config: OAuth 2.0 configuration (optional). Can't be combined with `token` or an
+        `Authorization` header.
     """
 
     url: str
@@ -798,12 +868,15 @@ class StreamableHttpServerInfo(MCPServerInfo):
     max_retries: int = 3
     base_delay: float = 1.0
     max_delay: float = 30.0
+    oauth_config: OAuthConfig | None = None
 
     def __post_init__(self) -> None:
-        """Validate the URL."""
+        """Validate the URL and the authentication settings."""
         if not is_valid_http_url(self.url):
             message = f"Invalid url: {self.url}"
             raise ValueError(message)
+
+        _validate_oauth_config(self.oauth_config, self.token, self.headers)
 
     def create_client(self) -> MCPClient:
         """
@@ -1012,7 +1085,7 @@ class MCPTool(Tool):
             super().__init__(
                 name=name,
                 description=description or tool_info.description or "",
-                parameters=tool_info.inputSchema,
+                parameters=mcp_field_value(model=tool_info, name="input_schema"),
                 function=self._invoke_tool,
                 outputs_to_string=outputs_to_string,
                 inputs_from_state=inputs_from_state,
@@ -1143,7 +1216,7 @@ class MCPTool(Tool):
                 return _extract_first_text_element(result)
 
             return result
-        except asyncio.TimeoutError as e:
+        except TimeoutError as e:
             message = f"Tool invocation timed out after {self._invocation_timeout} seconds"
             raise TimeoutError(message) from e
         except Exception as e:
@@ -1152,41 +1225,31 @@ class MCPTool(Tool):
             message = f"Failed to invoke tool '{self.name}' with args: {kwargs} , got error: {e!s}"
             raise MCPInvocationError(message, self.name, kwargs) from e
 
-    def _get_valid_inputs(self) -> set[str]:
+    # Older Haystack versions annotate the return as set[str], but also skip validation for None.
+    def _get_valid_inputs(self) -> set[str] | None:  # type: ignore[override]
         """
-        Return the set of valid input parameter names from the MCP tool schema.
+        Return valid input names from the MCP schema, or None before lazy discovery.
 
-        Used to validate that `inputs_from_state` only references parameters that actually exist.
-        Unlike the default implementation that introspects the function signature,
-        this returns parameters from the MCP tool's JSON schema.
+        MCPTool wraps a generic callable, so accepted parameter names come from the
+        remote JSON schema.
 
-        When eager_connect=False and we have placeholder parameters, returns an empty set
-        to skip validation until warm_up() is called.
-
-        :returns: Set of valid input parameter names from the MCP tool schema.
+        :returns: Schema property names, an empty set for a tool without inputs,
+            or None when the lazy connection has not fetched the schema yet.
         """
-        # Get parameters from the JSON schema (not from function introspection)
-        # MCPTool uses _invoke_tool(**kwargs) so introspection would only find 'kwargs'
-        properties = self.parameters.get("properties", {})
+        if not self._eager_connect and self._client is None:
+            return None
 
-        # If we have placeholder parameters (eager_connect=False), return empty set to skip validation
-        # Validation will happen during warm_up when real schema is fetched
-        if not properties:
-            return set()
-
-        return set(properties.keys())
+        return set(self.parameters.get("properties", {}))
 
     def warm_up(self) -> None:
-        """Connect and fetch the tool schema if eager_connect is turned off."""
+        """Connect and fetch the tool schema unless already connected."""
         with self._lock:
             if self._client is not None:
                 return
             tool = self._connect_and_initialize(self.name)
-            self.parameters = tool.inputSchema
+            self.parameters = mcp_field_value(model=tool, name="input_schema")
 
-            # Validate inputs_from_state now that we have the real schema
-            # Note: Duplicates Tool.__post_init__() logic, but needed here for early error detection
-            # when eager_connect=False (validation was skipped during __init__ via empty _get_valid_inputs())
+            # Lazy construction skips name validation until the remote schema is available.
             if self._inputs_from_state:
                 valid_inputs = set(self.parameters.get("properties", {}).keys())
                 for state_key, param_name in self._inputs_from_state.items():
@@ -1223,9 +1286,13 @@ class MCPTool(Tool):
             "connection_timeout": self._connection_timeout,
             "invocation_timeout": self._invocation_timeout,
             "eager_connect": self._eager_connect,
-            "outputs_to_string": self._outputs_to_string,
+            "outputs_to_string": (
+                _serialize_outputs_to_string(self._outputs_to_string) if self._outputs_to_string is not None else None
+            ),
             "inputs_from_state": self._inputs_from_state,
-            "outputs_to_state": self._outputs_to_state,
+            "outputs_to_state": (
+                _serialize_outputs_to_state(self._outputs_to_state) if self._outputs_to_state is not None else None
+            ),
         }
         return {
             "type": generate_qualified_class_name(type(self)),
@@ -1264,6 +1331,10 @@ class MCPTool(Tool):
         outputs_to_string = inner_data.get("outputs_to_string")
         inputs_from_state = inner_data.get("inputs_from_state")
         outputs_to_state = inner_data.get("outputs_to_state")
+        if outputs_to_string is not None:
+            outputs_to_string = _deserialize_outputs_to_string(outputs_to_string)
+        if outputs_to_state is not None:
+            outputs_to_state = _deserialize_outputs_to_state(outputs_to_state)
 
         # Create a new MCPTool instance with the deserialized parameters
         # This will establish a new connection to the MCP server
@@ -1288,6 +1359,9 @@ class MCPTool(Tool):
                     self._worker.stop()
             except Exception as e:
                 logger.debug(f"TOOL: Error during synchronous worker stop: {e!s}")
+            finally:
+                self._client = None
+                self._worker = None
 
     def __del__(self) -> None:
         """Cleanup resources when the tool is garbage collected."""

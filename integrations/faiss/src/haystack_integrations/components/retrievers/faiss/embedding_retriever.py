@@ -128,7 +128,10 @@ class FAISSEmbeddingRetriever:
             - `documents`: List of `Document`s that are similar to `query_embedding`.
         """
         filters = apply_filter_policy(self.filter_policy, self.filters, filters)
-        top_k = top_k or self.top_k
+        if top_k is None:
+            top_k = self.top_k
+        if top_k == 0:
+            return {"documents": []}
         docs = self.document_store.search(query_embedding=query_embedding, top_k=top_k, filters=filters)
         return {"documents": docs}
 

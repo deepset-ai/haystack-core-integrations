@@ -1,0 +1,15 @@
+loaders:
+  - modules:
+      - haystack_integrations.components.websearch.webrouter.webrouter_websearch
+      - haystack_integrations.components.websearch.webrouter.webrouter_answer
+      - haystack_integrations.components.fetchers.webrouter.webrouter_fetcher
+    search_path: [../src]
+processors:
+  - type: filter
+    documented_only: true
+    skip_empty_modules: true
+renderer:
+  description: WebRouter integration for Haystack
+  id: integrations-webrouter
+  filename: webrouter.md
+  title: WebRouter

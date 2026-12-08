@@ -7,7 +7,7 @@ name = "cognee-haystack"
 dynamic = ["version"]
 description = "Haystack integration for Cognee — memory for AI agents"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "Apache-2.0"
 keywords = []
 authors = [{ name = "deepset GmbH", email = "info@deepset.ai" }]
@@ -15,7 +15,6 @@ classifiers = [
   "License :: OSI Approved :: Apache Software License",
   "Development Status :: 3 - Alpha",
   "Programming Language :: Python",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -28,8 +27,10 @@ dependencies = [
   "cognee>=1.0.9",
   # litellm (pulled in transitively by cognee) ships a Rust extension from 1.83.8+ with no cp314
   # wheels and caps requires-python at <3.14, so on Python 3.14 constrain to the last pure-Python
-  # release. Other Python versions stay unpinned.
+  # release.
   "litellm<1.83.8; python_version >= '3.14'",
+  # litellm 1.107.0 was compromised on PyPI (its wheels install a credential stealer), so never resolve to it.
+  "litellm!=1.107.0",
 ]
 
 [project.urls]

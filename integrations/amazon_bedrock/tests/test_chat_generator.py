@@ -8,23 +8,23 @@ from botocore.exceptions import ClientError
 from haystack import Pipeline
 from haystack.components.agents import Agent
 from haystack.components.generators.utils import print_streaming_chunk
-
-try:
-    from haystack.components.tools import ToolInvoker
-except ImportError:  # ToolInvoker was removed in Haystack 3.0
-    ToolInvoker = None
 from haystack.dataclasses import (
     ChatMessage,
     ChatRole,
     FileContent,
     ImageContent,
+    ReasoningContent,
     StreamingChunk,
     TextContent,
     ToolCall,
 )
-from haystack.tools import Tool, Toolset, create_tool_from_function
+from haystack.tools import Tool, Toolset, create_tool_from_function, tool
+from haystack.utils import Secret
 
-from haystack_integrations.common.amazon_bedrock.errors import AmazonBedrockInferenceError
+from haystack_integrations.common.amazon_bedrock.errors import (
+    AmazonBedrockConfigurationError,
+    AmazonBedrockInferenceError,
+)
 from haystack_integrations.components.generators.amazon_bedrock import (
     AmazonBedrockChatGenerator,
 )
@@ -55,7 +55,7 @@ MODELS_TO_TEST_WITH_IMAGE_INPUT = [
     "qwen.qwen3-vl-235b-a22b",
 ]
 
-MODELS_TO_TEST_WITH_IMAGE_TOOL_OUTPUT = [
+MODELS_TO_TEST_WITH_MULTIMODAL_TOOL_OUTPUT = [
     "global.anthropic.claude-sonnet-4-6",
 ]
 
@@ -76,7 +76,8 @@ MODELS_TO_TEST_WITH_THINKING_TOOLS_STREAMING = [
     "global.anthropic.claude-sonnet-4-6",
 ]
 
-MODELS_TO_TEST_WITH_PROMPT_CACHING = ["us.amazon.nova-micro-v1:0"]  # cheap, fast model
+# smallest Claude model; Claude models report cache writes split by TTL
+MODELS_TO_TEST_WITH_PROMPT_CACHING = ["global.anthropic.claude-haiku-4-5-20251001-v1:0"]
 
 
 def hello_world():
@@ -190,7 +191,7 @@ def top_song_tool_config():
 
 class TestAmazonBedrockChatGenerator:
     @pytest.mark.parametrize("boto3_config", [None, {"read_timeout": 1000}])
-    def test_to_dict(self, mock_boto3_session, boto3_config):
+    def test_to_dict(self, boto3_config):
         """
         Test that the to_dict method returns the correct dictionary without aws credentials
         """
@@ -203,6 +204,7 @@ class TestAmazonBedrockChatGenerator:
                 "guardrailIdentifier": "test",
                 "guardrailVersion": "test",
             },
+            tools_strict=True,
         )
         expected_dict = {
             "type": CLASS_TYPE,
@@ -243,13 +245,14 @@ class TestAmazonBedrockChatGenerator:
                 },
                 "tools_cachepoint_config": None,
                 "system_cachepoint_config": None,
+                "tools_strict": True,
             },
         }
 
         assert generator.to_dict() == expected_dict
 
     @pytest.mark.parametrize("boto3_config", [None, {"read_timeout": 1000}])
-    def test_from_dict(self, mock_boto3_session: Any, boto3_config: dict[str, Any] | None):
+    def test_from_dict(self, boto3_config: dict[str, Any] | None):
         """
         Test that the from_dict method returns the correct object
         """
@@ -289,14 +292,16 @@ class TestAmazonBedrockChatGenerator:
                     "tools": None,
                     "stop_words": ["stop"],  # this parameter will be ignored
                     "guardrail_config": None,
+                    "tools_strict": True,
                 },
             }
         )
         assert generator.model == "global.anthropic.claude-sonnet-4-6"
         assert generator.streaming_callback == print_streaming_chunk
         assert generator.boto3_config == boto3_config
+        assert generator.tools_strict is True
 
-    def test_from_dict_aws_region_name(self, mock_boto3_session: Any):
+    def test_from_dict_aws_region_name(self):
         """
         Test that aws_region_name as str value is correctly parsed
         """
@@ -315,26 +320,15 @@ class TestAmazonBedrockChatGenerator:
         serialized = generator.to_dict()
         assert serialized["init_parameters"]["aws_region_name"] == "my-fake-region"
 
-    def test_default_constructor(self, mock_boto3_session, mock_aioboto3_session, set_env_variables):
+    def test_default_constructor(self):
         """
         Test that the default constructor sets the correct values
         """
         layer = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         assert layer.model == "global.anthropic.claude-sonnet-4-6"
+        assert layer.client is None
 
-        # assert mocked boto3 client called exactly once
-        mock_boto3_session.assert_called_once()
-
-        # assert mocked boto3 client was called with the correct parameters
-        mock_boto3_session.assert_called_with(
-            aws_access_key_id="some_fake_id",
-            aws_secret_access_key="some_fake_key",
-            aws_session_token="some_fake_token",
-            region_name="fake_region",
-            profile_name="some_fake_profile",
-        )
-
-    def test_constructor_with_generation_kwargs(self, mock_boto3_session):
+    def test_constructor_with_generation_kwargs(self):
         """
         Test that model_kwargs are correctly set in the constructor
         """
@@ -352,7 +346,7 @@ class TestAmazonBedrockChatGenerator:
         with pytest.raises(ValueError, match="cannot be None or empty string"):
             AmazonBedrockChatGenerator(model="")
 
-    def test_serde_in_pipeline(self, mock_boto3_session, monkeypatch):
+    def test_serde_in_pipeline(self, monkeypatch):
         # Set mock AWS credentials
         monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-key")
         monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
@@ -426,6 +420,7 @@ class TestAmazonBedrockChatGenerator:
                         "guardrail_config": None,
                         "tools_cachepoint_config": None,
                         "system_cachepoint_config": None,
+                        "tools_strict": False,
                     },
                 }
             },
@@ -441,7 +436,7 @@ class TestAmazonBedrockChatGenerator:
         new_pipeline = Pipeline.loads(pipeline.dumps())
         assert new_pipeline.get_component("generator").tools == [tool]
 
-    def test_prepare_request_params_tool_config(self, top_song_tool_config, mock_boto3_session, set_env_variables):
+    def test_prepare_request_params_tool_config(self, top_song_tool_config):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         request_params, _ = generator._prepare_request_params(
             messages=[ChatMessage.from_user("What's the capital of France?")],
@@ -451,7 +446,30 @@ class TestAmazonBedrockChatGenerator:
         assert request_params["messages"] == [{"content": [{"text": "What's the capital of France?"}], "role": "user"}]
         assert request_params["toolConfig"] == top_song_tool_config
 
-    def test_prepare_request_params_guardrail_config(self, mock_boto3_session, set_env_variables):
+    def test_prepare_request_params_empty_tools_overrides_init_tools(self, tools):
+        generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6", tools=tools)
+        # an empty list must disable tools for this call, not fall back to the init tools
+        request_params, _ = generator._prepare_request_params(
+            messages=[ChatMessage.from_user("What's the capital of France?")],
+            tools=[],
+        )
+
+        assert "toolConfig" not in request_params
+
+    def test_prepare_request_params_wraps_cachepoint_configs(self, tools):
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6",
+            tools=tools,
+            tools_cachepoint_config={"type": "default", "ttl": "5m"},
+            system_cachepoint_config={"type": "default", "ttl": "1h"},
+        )
+        request_params, _ = generator._prepare_request_params(
+            messages=[ChatMessage.from_system("Be brief."), ChatMessage.from_user("Hi")],
+        )
+        assert request_params["toolConfig"]["tools"][-1] == {"cachePoint": {"type": "default", "ttl": "5m"}}
+        assert request_params["system"][-1] == {"cachePoint": {"type": "default", "ttl": "1h"}}
+
+    def test_prepare_request_params_guardrail_config(self):
         generator = AmazonBedrockChatGenerator(
             model="global.anthropic.claude-sonnet-4-6",
             guardrail_config={
@@ -468,22 +486,32 @@ class TestAmazonBedrockChatGenerator:
             "guardrailVersion": "test",
         }
 
-    def test_constructor_with_system_cachepoint_config(self, mock_boto3_session):
+    def test_constructor_with_system_cachepoint_config(self):
         generator = AmazonBedrockChatGenerator(
             model="global.anthropic.claude-sonnet-4-6",
             system_cachepoint_config={"type": "default"},
         )
-        assert generator.system_cachepoint_config == {"cachePoint": {"type": "default"}}
+        assert generator.system_cachepoint_config == {"type": "default"}
 
-    def test_to_dict_with_system_cachepoint_config(self, mock_boto3_session):
+    def test_to_dict_with_system_cachepoint_config(self):
         generator = AmazonBedrockChatGenerator(
             model="global.anthropic.claude-sonnet-4-6",
             system_cachepoint_config={"type": "default"},
         )
         serialized = generator.to_dict()
-        assert serialized["init_parameters"]["system_cachepoint_config"] == {"cachePoint": {"type": "default"}}
+        assert serialized["init_parameters"]["system_cachepoint_config"] == {"type": "default"}
 
-    def test_prepare_request_params_response_format(self, mock_boto3_session, set_env_variables):
+    def test_cachepoint_config_round_trip(self):
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6",
+            tools_cachepoint_config={"type": "default", "ttl": "5m"},
+            system_cachepoint_config={"type": "default", "ttl": "1h"},
+        )
+        restored = AmazonBedrockChatGenerator.from_dict(generator.to_dict())
+        assert restored.tools_cachepoint_config == {"type": "default", "ttl": "5m"}
+        assert restored.system_cachepoint_config == {"type": "default", "ttl": "1h"}
+
+    def test_prepare_request_params_response_format(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         schema = {
             "type": "object",
@@ -515,7 +543,7 @@ class TestAmazonBedrockChatGenerator:
             }
         }
 
-    def test_prepare_request_params_response_format_missing_schema_key(self, mock_boto3_session, set_env_variables):
+    def test_prepare_request_params_response_format_missing_schema_key(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         with pytest.raises(ValueError, match="'response_format' must contain a 'schema' key"):
             generator._prepare_request_params(
@@ -523,7 +551,7 @@ class TestAmazonBedrockChatGenerator:
                 generation_kwargs={"response_format": {"name": "test"}},
             )
 
-    def test_init_with_mixed_tools(self, mock_boto3_session, set_env_variables):
+    def test_init_with_mixed_tools(self):
         def tool_fn(city: str) -> str:
             return city
 
@@ -556,7 +584,7 @@ class TestAmazonBedrockChatGenerator:
 
         assert generator.tools == [weather_tool, toolset]
 
-    def test_prepare_request_params_with_mixed_tools(self, mock_boto3_session, set_env_variables):
+    def test_prepare_request_params_with_mixed_tools(self):
         def tool_fn(city: str) -> str:
             return city
 
@@ -619,6 +647,31 @@ class TestAmazonBedrockChatGenerator:
             ]
         }
 
+    def test_prepare_request_params_tools_strict(self):
+        weather_tool = Tool(
+            name="weather",
+            description="Weather lookup",
+            parameters={"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
+            function=lambda city: city,
+        )
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6", tools=[weather_tool], tools_strict=True
+        )
+
+        request_params, _ = generator._prepare_request_params(messages=[ChatMessage.from_user("Weather in Paris?")])
+
+        assert request_params["toolConfig"]["tools"][0]["toolSpec"]["strict"] is True
+
+    def test_tools_strict_leaves_a_tool_config_in_generation_kwargs_as_given(self):
+        tool_config = {"tools": [{"toolSpec": {"name": "weather", "inputSchema": {"json": {"type": "object"}}}}]}
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6", generation_kwargs={"toolConfig": tool_config}, tools_strict=True
+        )
+
+        request_params, _ = generator._prepare_request_params(messages=[ChatMessage.from_user("Weather in Paris?")])
+
+        assert request_params["toolConfig"] == tool_config
+
     @pytest.mark.parametrize(
         "generation_kwargs,additional_model_request_fields",
         [
@@ -664,6 +717,7 @@ class TestAmazonBedrockChatGenerator:
                     "parallel_tool_use": None,
                     "tool_choice_type": None,
                     "adaptive_thinking_effort": None,
+                    "thinking_display": None,
                 },
                 {},
             ),
@@ -692,12 +746,69 @@ class TestAmazonBedrockChatGenerator:
                     "thinking": {"type": "disabled"},
                 },
             ),
+            (
+                {
+                    "adaptive_thinking_effort": "high",
+                    "thinking_display": "summarized",
+                },
+                {
+                    "thinking": {"type": "adaptive", "display": "summarized"},
+                    "output_config": {"effort": "high"},
+                },
+            ),
+            (
+                # thinking_display is merged into an explicitly passed thinking dict
+                {
+                    "thinking": {"type": "adaptive"},
+                    "thinking_display": "omitted",
+                },
+                {
+                    "thinking": {"type": "adaptive", "display": "omitted"},
+                },
+            ),
+            (
+                # thinking type in_between with effort
+                {
+                    "thinking_type": "in_between",
+                    "thinking_display": "summarized",
+                    "output_config_effort": "high",
+                },
+                {
+                    "thinking": {"type": "in_between", "display": "summarized"},
+                    "output_config": {"effort": "high"},
+                },
+            ),
+            (
+                # thinking type adaptive with effort
+                {
+                    "thinking_type": "adaptive",
+                    "thinking_display": "summarized",
+                    "output_config_effort": "high",
+                },
+                {
+                    "thinking": {"type": "adaptive", "display": "summarized"},
+                    "output_config": {"effort": "high"},
+                },
+            ),
+            (
+                # cache_control is forwarded unchanged
+                {"cache_control": {"type": "ephemeral"}},
+                {"cache_control": {"type": "ephemeral"}},
+            ),
+            (
+                # cache_control_ttl is merged into cache_control, defaulting the type to ephemeral
+                {"cache_control_ttl": "1h"},
+                {"cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            ),
+            (
+                # cache_control_ttl overrides the ttl of an existing cache_control
+                {"cache_control": {"type": "ephemeral", "ttl": "5m"}, "cache_control_ttl": "1h"},
+                {"cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            ),
         ],
     )
     def test_prepare_request_params_with_flattened_generation_kwargs(
         self,
-        mock_boto3_session,
-        set_env_variables,
         generation_kwargs,
         additional_model_request_fields,
     ):
@@ -712,18 +823,66 @@ class TestAmazonBedrockChatGenerator:
         else:
             assert request_params["additionalModelRequestFields"] == additional_model_request_fields
 
-    def test_init_connection_error(self):
-        with patch("boto3.Session", side_effect=Exception("connection refused")):
-            with pytest.raises(Exception, match="Could not connect to Amazon Bedrock"):
-                AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
+    def test_prepare_request_params_with_flattened_generation_kwargs_does_not_leak_across_runs(self):
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6",
+            generation_kwargs={
+                "tool_choice": {"type": "auto"},
+                "thinking": {"type": "adaptive"},
+                "output_config": {"effort": "low"},
+            },
+        )
+        messages = [ChatMessage.from_user("What's the capital of France?")]
 
-    def test_get_async_session_creates_and_caches(self, mock_boto3_session, set_env_variables):
+        first_params, _ = generator._prepare_request_params(
+            messages=messages,
+            generation_kwargs={
+                "parallel_tool_use": False,
+                "thinking_display": "summarized",
+                "adaptive_thinking_effort": "high",
+            },
+        )
+        assert first_params["additionalModelRequestFields"] == {
+            "tool_choice": {"type": "auto", "disable_parallel_tool_use": True},
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": "high"},
+        }
+
+        second_params, _ = generator._prepare_request_params(messages=messages)
+        assert second_params["additionalModelRequestFields"] == {
+            "tool_choice": {"type": "auto"},
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "low"},
+        }
+        assert generator.generation_kwargs == {
+            "tool_choice": {"type": "auto"},
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "low"},
+        }
+
+    def test_cache_control_ttl_does_not_mutate_init_cache_control(self):
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6",
+            generation_kwargs={"cache_control": {"type": "ephemeral", "ttl": "5m"}},
+        )
+        messages = [ChatMessage.from_user("What's the capital of France?")]
+
+        first_params, _ = generator._prepare_request_params(
+            messages=messages, generation_kwargs={"cache_control_ttl": "1h"}
+        )
+        assert first_params["additionalModelRequestFields"] == {"cache_control": {"type": "ephemeral", "ttl": "1h"}}
+
+        second_params, _ = generator._prepare_request_params(messages=messages)
+        assert second_params["additionalModelRequestFields"] == {"cache_control": {"type": "ephemeral", "ttl": "5m"}}
+        assert generator.generation_kwargs == {"cache_control": {"type": "ephemeral", "ttl": "5m"}}
+
+    def test_get_async_session_creates_and_caches(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         session1 = generator._get_async_session()
         session2 = generator._get_async_session()
         assert session1 is session2
 
-    def test_get_async_session_error(self, mock_boto3_session, set_env_variables):
+    def test_get_async_session_error(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         with patch(
             "haystack_integrations.components.generators.amazon_bedrock.chat.chat_generator.get_aws_session",
@@ -732,7 +891,7 @@ class TestAmazonBedrockChatGenerator:
             with pytest.raises(Exception, match="Could not connect to Amazon Bedrock"):
                 generator._get_async_session()
 
-    def test_from_dict_without_stop_words_or_callback(self, mock_boto3_session):
+    def test_from_dict_without_stop_words_or_callback(self):
         generator = AmazonBedrockChatGenerator.from_dict(
             {
                 "type": CLASS_TYPE,
@@ -744,7 +903,7 @@ class TestAmazonBedrockChatGenerator:
         assert generator.model == "global.anthropic.claude-sonnet-4-6"
         assert generator.streaming_callback is None
 
-    def test_prepare_request_params_response_format_without_description(self, mock_boto3_session, set_env_variables):
+    def test_prepare_request_params_response_format_without_description(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         schema = {"type": "object", "properties": {"name": {"type": "string"}}}
         request_params, _ = generator._prepare_request_params(
@@ -754,14 +913,14 @@ class TestAmazonBedrockChatGenerator:
         json_schema_block = request_params["outputConfig"]["textFormat"]["structure"]["jsonSchema"]
         assert "description" not in json_schema_block
 
-    def test_resolve_flattened_kwargs_both_parallel_flags_raises(self, mock_boto3_session, set_env_variables):
+    def test_resolve_flattened_kwargs_both_parallel_flags_raises(self):
         _ = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         with pytest.raises(ValueError, match="Cannot set both disable_parallel_tool_use and parallel_tool_use"):
             AmazonBedrockChatGenerator._resolve_flattened_generation_kwargs(
                 {"disable_parallel_tool_use": True, "parallel_tool_use": True}
             )
 
-    def test_from_dict_resolves_tools_cachepoint_config_ttl(self, mock_boto3_session):
+    def test_from_dict_resolves_tools_cachepoint_config_ttl(self):
         generator = AmazonBedrockChatGenerator.from_dict(
             {
                 "type": CLASS_TYPE,
@@ -771,9 +930,9 @@ class TestAmazonBedrockChatGenerator:
                 },
             }
         )
-        assert generator.tools_cachepoint_config == {"cachePoint": {"type": "default", "ttl": "1h"}}
+        assert generator.tools_cachepoint_config == {"type": "default", "ttl": "1h"}
 
-    def test_from_dict_resolves_tools_cachepoint_config_ttl_preserves_existing_type(self, mock_boto3_session):
+    def test_from_dict_resolves_tools_cachepoint_config_ttl_preserves_existing_type(self):
         generator = AmazonBedrockChatGenerator.from_dict(
             {
                 "type": CLASS_TYPE,
@@ -784,9 +943,9 @@ class TestAmazonBedrockChatGenerator:
                 },
             }
         )
-        assert generator.tools_cachepoint_config == {"cachePoint": {"type": "default", "ttl": "5m"}}
+        assert generator.tools_cachepoint_config == {"type": "default", "ttl": "5m"}
 
-    def test_from_dict_resolves_system_cachepoint_config_ttl(self, mock_boto3_session):
+    def test_from_dict_resolves_system_cachepoint_config_ttl(self):
         generator = AmazonBedrockChatGenerator.from_dict(
             {
                 "type": CLASS_TYPE,
@@ -796,9 +955,9 @@ class TestAmazonBedrockChatGenerator:
                 },
             }
         )
-        assert generator.system_cachepoint_config == {"cachePoint": {"type": "default", "ttl": "1h"}}
+        assert generator.system_cachepoint_config == {"type": "default", "ttl": "1h"}
 
-    def test_from_dict_resolves_system_cachepoint_config_ttl_preserves_existing_type(self, mock_boto3_session):
+    def test_from_dict_resolves_system_cachepoint_config_ttl_preserves_existing_type(self):
         generator = AmazonBedrockChatGenerator.from_dict(
             {
                 "type": CLASS_TYPE,
@@ -809,22 +968,28 @@ class TestAmazonBedrockChatGenerator:
                 },
             }
         )
-        assert generator.system_cachepoint_config == {"cachePoint": {"type": "default", "ttl": "5m"}}
+        assert generator.system_cachepoint_config == {"type": "default", "ttl": "5m"}
 
-    def test_run_completion(self, mock_boto3_session, set_env_variables):
+    @pytest.mark.parametrize(
+        ("stop_reason", "expected_reason", "text"),
+        [("end_turn", "stop", "Paris"), ("model_context_window_exceeded", "length", "The capital of France is")],
+    )
+    def test_run_completion(self, stop_reason, expected_reason, text):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         generator.client = MagicMock()
         generator.client.converse.return_value = {
-            "output": {"message": {"role": "assistant", "content": [{"text": "Paris"}]}},
-            "stopReason": "end_turn",
+            "output": {"message": {"role": "assistant", "content": [{"text": text}]}},
+            "stopReason": stop_reason,
             "usage": {"inputTokens": 10, "outputTokens": 5},
             "metrics": {"latencyMs": 100},
         }
         result = generator.run([ChatMessage.from_user("What's the capital of France?")])
         assert len(result["replies"]) == 1
-        assert result["replies"][0].text == "Paris"
+        reply = result["replies"][0]
+        assert reply.text == text
+        assert reply.meta["finish_reason"] == expected_reason
 
-    def test_run_with_generation_kwargs(self, mock_boto3_session, set_env_variables):
+    def test_run_with_generation_kwargs(self):
         generator = AmazonBedrockChatGenerator(
             model="global.anthropic.claude-sonnet-4-6",
             generation_kwargs={"maxTokens": 100, "temperature": 0.5},
@@ -841,7 +1006,7 @@ class TestAmazonBedrockChatGenerator:
         _, kwargs = generator.client.converse.call_args
         assert kwargs["inferenceConfig"] == {"maxTokens": 100, "temperature": 0.9}
 
-    def test_run_client_error(self, mock_boto3_session, set_env_variables):
+    def test_run_client_error(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         generator.client = MagicMock()
         generator.client.converse.side_effect = ClientError(
@@ -850,7 +1015,11 @@ class TestAmazonBedrockChatGenerator:
         with pytest.raises(AmazonBedrockInferenceError):
             generator.run([ChatMessage.from_user("Hello")])
 
-    def test_run_streaming(self, mock_boto3_session, set_env_variables):
+    @pytest.mark.parametrize(
+        ("stop_reason", "expected_reason", "text"),
+        [("end_turn", "stop", "Paris"), ("model_context_window_exceeded", "length", "The capital of France is")],
+    )
+    def test_run_streaming(self, stop_reason, expected_reason, text):
         chunks = []
 
         def callback(chunk: StreamingChunk):
@@ -860,8 +1029,8 @@ class TestAmazonBedrockChatGenerator:
         generator.client = MagicMock()
         events = [
             {"messageStart": {"role": "assistant"}},
-            {"contentBlockDelta": {"delta": {"text": "Paris"}, "contentBlockIndex": 0}},
-            {"messageStop": {"stopReason": "end_turn"}},
+            {"contentBlockDelta": {"delta": {"text": text}, "contentBlockIndex": 0}},
+            {"messageStop": {"stopReason": stop_reason}},
             {"metadata": {"usage": {"inputTokens": 5, "outputTokens": 3}, "metrics": {"latencyMs": 50}}},
         ]
         mock_stream = MagicMock()
@@ -869,11 +1038,16 @@ class TestAmazonBedrockChatGenerator:
         generator.client.converse_stream.return_value = {"stream": mock_stream}
 
         result = generator.run([ChatMessage.from_user("What's the capital of France?")])
-        assert len(result["replies"]) >= 1
+        assert len(result["replies"]) == 1
+        reply = result["replies"][0]
+        assert reply.text == text
+        assert reply.meta["finish_reason"] == expected_reason
+        assert reply.meta["usage"]["prompt_tokens"] == 5
+        assert reply.meta["usage"]["completion_tokens"] == 3
         assert len(chunks) > 0
 
     @pytest.mark.asyncio
-    async def test_run_async_completion(self, mock_boto3_session, set_env_variables):
+    async def test_run_async_completion(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         mock_response = {
             "output": {"message": {"role": "assistant", "content": [{"text": "Paris"}]}},
@@ -897,7 +1071,7 @@ class TestAmazonBedrockChatGenerator:
         assert result["replies"][0].text == "Paris"
 
     @pytest.mark.asyncio
-    async def test_run_async_with_generation_kwargs(self, mock_boto3_session, set_env_variables):
+    async def test_run_async_with_generation_kwargs(self):
         generator = AmazonBedrockChatGenerator(
             model="global.anthropic.claude-sonnet-4-6",
             generation_kwargs={"maxTokens": 100, "temperature": 0.5},
@@ -923,7 +1097,7 @@ class TestAmazonBedrockChatGenerator:
         _, kwargs = mock_async_client.converse.call_args
         assert kwargs["inferenceConfig"] == {"maxTokens": 100, "temperature": 0.9}
 
-    def test_run_with_string_input(self, mock_boto3_session, set_env_variables):
+    def test_run_with_string_input(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         generator.client = MagicMock()
         generator.client.converse.return_value = {
@@ -940,7 +1114,7 @@ class TestAmazonBedrockChatGenerator:
         assert isinstance(result["replies"][0], ChatMessage)
 
     @pytest.mark.asyncio
-    async def test_run_async_with_string_input(self, mock_boto3_session, set_env_variables):
+    async def test_run_async_with_string_input(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         mock_response = {
             "output": {"message": {"role": "assistant", "content": [{"text": "Paris"}]}},
@@ -965,6 +1139,56 @@ class TestAmazonBedrockChatGenerator:
         assert isinstance(result["replies"], list)
         assert len(result["replies"]) == 1
         assert isinstance(result["replies"][0], ChatMessage)
+
+
+class TestComponentLifecycle:
+    def test_warm_up_uses_resolved_credentials(self, mock_boto3_session, set_env_variables):
+        generator = AmazonBedrockChatGenerator(model="anthropic.claude-v2")
+        generator.warm_up()
+        mock_boto3_session.assert_called_once_with(
+            aws_access_key_id="some_fake_id",
+            aws_secret_access_key="some_fake_key",
+            aws_session_token="some_fake_token",
+            region_name="fake_region",
+            profile_name="some_fake_profile",
+        )
+
+    def test_key_resolved_at_warm_up_not_init(self, monkeypatch):
+        monkeypatch.delenv("MISSING_AWS_ACCESS_KEY", raising=False)
+        generator = AmazonBedrockChatGenerator(
+            model="anthropic.claude-v2",
+            aws_access_key_id=Secret.from_env_var("MISSING_AWS_ACCESS_KEY"),
+        )
+        with pytest.raises(AmazonBedrockConfigurationError):
+            generator.warm_up()
+
+    def test_warm_up_connection_error(self, mock_boto3_session):
+        mock_boto3_session.side_effect = Exception("connection refused")
+        generator = AmazonBedrockChatGenerator(model="anthropic.claude-v2")
+        with pytest.raises(AmazonBedrockConfigurationError):
+            generator.warm_up()
+
+    def test_sync_lifecycle(self, mock_boto3_session):
+        generator = AmazonBedrockChatGenerator(model="anthropic.claude-v2")
+        client = mock_boto3_session.return_value.client.return_value
+        generator.warm_up()
+        assert generator.client is client
+        generator.close()
+        client.close.assert_called_once_with()
+        assert generator.client is None
+        generator.warm_up()
+        assert mock_boto3_session.call_count == 2
+
+    def test_warm_up_is_idempotent(self, mock_boto3_session):
+        generator = AmazonBedrockChatGenerator(model="anthropic.claude-v2")
+        generator.warm_up()
+        generator.warm_up()
+        mock_boto3_session.assert_called_once()
+
+    def test_close_is_safe_without_warm_up(self):
+        generator = AmazonBedrockChatGenerator(model="anthropic.claude-v2")
+        generator.close()
+        assert generator.client is None
 
 
 # In the CI, those tests are skipped if AWS Authentication fails
@@ -1085,31 +1309,36 @@ class TestAmazonBedrockChatGeneratorInference:
         assert first_reply.text
         assert "earth" in first_reply.text.lower()
 
-    @pytest.mark.parametrize("model_name", MODELS_TO_TEST_WITH_IMAGE_TOOL_OUTPUT)
-    def test_live_run_agent_with_images_in_tool_result(self, model_name, test_files_path):
-        def retrieve_image():
+    @pytest.mark.parametrize("model_name", MODELS_TO_TEST_WITH_MULTIMODAL_TOOL_OUTPUT)
+    def test_live_run_agent_with_multimodal_content_in_tool_result(self, model_name, test_files_path):
+        def retrieve_multimodal_content():
             return [
-                TextContent("Here is the retrieved image."),
+                TextContent("Here are the retrieved image and document."),
                 ImageContent.from_file_path(test_files_path / "apple.jpg", size=(100, 100)),
+                FileContent.from_file_path(test_files_path / "sample_pdf_1.pdf"),
             ]
 
-        image_retriever_tool = create_tool_from_function(
-            name="retrieve_image",
-            description="Tool to retrieve an image",
-            function=retrieve_image,
+        multimodal_retriever_tool = create_tool_from_function(
+            name="retrieve_multimodal_content",
+            description="Tool to retrieve an image and a document",
+            function=retrieve_multimodal_content,
+            outputs_to_string={"raw_result": True},
         )
-        image_retriever_tool.outputs_to_string = {"raw_result": True}
 
         agent = Agent(
             chat_generator=AmazonBedrockChatGenerator(model=model_name),
-            system_prompt="You are an Agent that can retrieve images and describe them.",
-            tools=[image_retriever_tool],
+            system_prompt="You are an Agent that can retrieve and analyze images and documents.",
+            tools=[multimodal_retriever_tool],
         )
 
-        user_message = ChatMessage.from_user("Retrieve the image and describe it in max 5 words.")
+        user_message = ChatMessage.from_user(
+            "Retrieve the image and document. Identify what is shown in the image. Then determine whether the document "
+            "is a paper about Large Language Models and answer that part with exactly 'yes' or 'no'. Respond briefly."
+        )
         result = agent.run(messages=[user_message])
 
         assert "apple" in result["last_message"].text.lower()
+        assert "no" in result["last_message"].text.lower()
 
     @pytest.mark.parametrize("model_name", MODELS_TO_TEST)
     def test_default_inference_with_streaming(self, model_name, chat_messages):
@@ -1140,6 +1369,30 @@ class TestAmazonBedrockChatGeneratorInference:
         assert ChatMessage.is_from(first_reply, ChatRole.ASSISTANT), "First reply is not from the assistant"
         assert "paris" in first_reply.text.lower(), "First reply does not contain 'paris'"
         assert first_reply.meta, "First reply has no metadata"
+
+    def test_live_run_with_tools_strict_and_decorated_tool(self):
+        """
+        Strict tool use rejects schemas without `additionalProperties: false`, which `@tool` does not set.
+        """
+
+        @tool
+        def get_weather(city: str, days: int = 1) -> str:
+            """Get the weather forecast for a city.
+
+            :param city: The city to look up.
+            :param days: Number of forecast days.
+            """
+            return f"sunny in {city} for {days} days"
+
+        component = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6", tools=[get_weather], tools_strict=True
+        )
+        results = component.run(messages=[ChatMessage.from_user("What's the weather like in Paris?")])
+
+        message = results["replies"][0]
+        assert message.tool_call is not None
+        assert message.tool_call.tool_name == "get_weather"
+        assert message.tool_call.arguments["city"] == "Paris"
 
     @pytest.mark.parametrize("model_name", MODELS_TO_TEST_WITH_TOOLS)
     def test_live_run_with_multi_tool_calls(self, model_name, tools):
@@ -1331,6 +1584,32 @@ class TestAmazonBedrockChatGeneratorInference:
         assert len(final_message.text) > 0
         assert "paris" in final_message.text.lower()
 
+    def test_live_run_with_tool_call_from_other_provider_and_thinking(self, tools):
+        component = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-haiku-4-5-20251001-v1:0",
+            tools=tools,
+            generation_kwargs={"maxTokens": 8192, "thinking": {"type": "enabled", "budget_tokens": 1024}},
+        )
+        # Tool call and reasoning as produced by OpenAIResponsesChatGenerator: the reasoning has no signature
+        tool_call = ToolCall(id="call_a82vwFAIzku9SmBuQuecQSRq", tool_name="weather", arguments={"city": "Paris"})
+        messages = [
+            ChatMessage.from_user("What's the weather like in Paris?"),
+            ChatMessage.from_assistant(
+                tool_calls=[tool_call],
+                reasoning=ReasoningContent(
+                    reasoning_text="I need to use the weather tool.", extra={"id": "rs_0d13efdd", "type": "reasoning"}
+                ),
+            ),
+            ChatMessage.from_tool(tool_result="22° C", origin=tool_call),
+        ]
+
+        results = component.run(messages)
+
+        assert len(results["replies"]) == 1
+        final_message = results["replies"][0]
+        assert not final_message.tool_calls
+        assert "paris" in final_message.text.lower()
+
     @pytest.mark.parametrize("model_name", MODELS_TO_TEST_WITH_THINKING_TOOLS_STREAMING)
     def test_live_run_with_tool_call_and_thinking_streaming(self, model_name, tools):
         initial_messages = [ChatMessage.from_user("What's the weather like in Paris?")]
@@ -1503,8 +1782,9 @@ class TestAmazonBedrockChatGeneratorInference:
 
         system_message = ChatMessage.from_system("Always respond with: 'Life is beautiful' (and nothing else).")
 
+        # Claude Haiku 4.5 caches only prompts of at least 4,096 tokens
         user_message = ChatMessage.from_user(
-            "User message that should be long enough to cache. " * 100,
+            "User message that should be long enough to cache. " * 450,
             meta={"cachePoint": {"type": "default"}},
         )
         messages = [system_message, user_message]
@@ -1517,29 +1797,21 @@ class TestAmazonBedrockChatGeneratorInference:
         # tests run in parallel based on the workflow matrix, so this request should either hit the cache (read tokens)
         # or populate it (write tokens)
         assert usage["cache_read_input_tokens"] > 1000 or usage["cache_write_input_tokens"] > 1000
-        assert "cache_details" in usage
+        if usage["cache_write_input_tokens"] > 0:
+            # a cache point without `ttl` uses the default 5-minute TTL
+            expected = [{"ttl": "5m", "inputTokens": usage["cache_write_input_tokens"]}]
+            assert usage["cache_details"] == expected, f"Unexpected usage stats: {usage}"
 
     @pytest.mark.parametrize("model_name", MODELS_TO_TEST_WITH_TOOLS[:1])  # just one model is enough
-    @pytest.mark.skipif(ToolInvoker is None, reason="ToolInvoker is not available in the installed haystack-ai version")
-    def test_pipeline_with_amazon_bedrock_chat_generator(self, model_name, tools):
+    def test_agent_with_amazon_bedrock_chat_generator(self, model_name, tools):
         """
-        Test that the AmazonBedrockChatGenerator component can be used in a pipeline
+        Test that the AmazonBedrockChatGenerator component can drive tool calls in an Agent
         """
+        agent = Agent(chat_generator=AmazonBedrockChatGenerator(model=model_name), tools=tools)
+        result = agent.run(messages=[ChatMessage.from_user("What's the weather like in Paris?")])
 
-        pipeline = Pipeline()
-        pipeline.add_component("generator", AmazonBedrockChatGenerator(model=model_name, tools=tools))
-        pipeline.add_component("tool_invoker", ToolInvoker(tools=tools))
-
-        pipeline.connect("generator", "tool_invoker")
-
-        results = pipeline.run(
-            data={"generator": {"messages": [ChatMessage.from_user("What's the weather like in Paris?")]}}
-        )
-
-        assert (
-            "The weather in Paris is sunny and 32°C"
-            == results["tool_invoker"]["tool_messages"][0].tool_call_result.result
-        )
+        tool_results = [msg.tool_call_result.result for msg in result["messages"] if msg.tool_call_result]
+        assert "The weather in Paris is sunny and 32°C" in tool_results
 
 
 # In the CI, those tests are skipped if AWS Authentication fails

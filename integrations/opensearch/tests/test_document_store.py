@@ -26,7 +26,7 @@ from tests.test_document_store_common import OpenSearchDocumentStoreTestMixin
 
 @patch("haystack_integrations.document_stores.opensearch.document_store.OpenSearch")
 def test_to_dict(_mock_opensearch_client):
-    document_store = OpenSearchDocumentStore(hosts="some hosts")
+    document_store = OpenSearchDocumentStore(hosts="some hosts", multivector_embedding_dim=2)
     res = document_store.to_dict()
     assert res == {
         "type": "haystack_integrations.document_stores.opensearch.document_store.OpenSearchDocumentStore",
@@ -38,6 +38,7 @@ def test_to_dict(_mock_opensearch_client):
                 "dynamic_templates": [{"strings": {"mapping": {"type": "keyword"}, "match_mapping_type": "string"}}],
                 "properties": {
                     "content": {"type": "text"},
+                    "multivector_embedding": {"type": "object", "enabled": False},
                     "embedding": {"dimension": 768, "index": True, "type": "knn_vector"},
                 },
             },
@@ -54,6 +55,7 @@ def test_to_dict(_mock_opensearch_client):
             "verify_certs": None,
             "timeout": None,
             "nested_fields": None,
+            "multivector_embedding_dim": 2,
         },
     }
 
@@ -77,6 +79,7 @@ def test_from_dict(_mock_opensearch_client):
             "index": "default",
             "max_chunk_bytes": 1000,
             "embedding_dim": 1536,
+            "multivector_embedding_dim": 2,
             "create_index": False,
             "return_embedding": True,
             "aws_service": "es",
@@ -91,10 +94,12 @@ def test_from_dict(_mock_opensearch_client):
     assert document_store._index == "default"
     assert document_store._max_chunk_bytes == 1000
     assert document_store._embedding_dim == 1536
+    assert document_store._multivector_embedding_dim == 2
     assert document_store._method is None
     assert document_store._mappings == {
         "properties": {
             "embedding": {"type": "knn_vector", "index": True, "dimension": 1536},
+            "multivector_embedding": {"type": "object", "enabled": False},
             "content": {"type": "text"},
         },
         "dynamic_templates": [
@@ -169,15 +174,52 @@ def test_init_is_lazy(_mock_opensearch_client):
     _mock_opensearch_client.assert_not_called()
 
 
+def test_init_invalid_multivector_embedding_dim():
+    with pytest.raises(ValueError, match="multivector_embedding_dim must be greater than zero"):
+        OpenSearchDocumentStore(multivector_embedding_dim=0)
+
+
 @patch("haystack_integrations.document_stores.opensearch.document_store.OpenSearch")
 def test_get_default_mappings(_mock_opensearch_client):
     store = OpenSearchDocumentStore(hosts="testhost", embedding_dim=1536, method={"name": "hnsw"})
+    assert "multivector_embedding" not in store._mappings["properties"]
     assert store._mappings["properties"]["embedding"] == {
         "type": "knn_vector",
         "index": True,
         "dimension": 1536,
         "method": {"name": "hnsw"},
     }
+
+
+@patch("haystack_integrations.document_stores.opensearch.document_store.OpenSearch")
+def test_create_index_with_multivector_embedding_dim(mock_client):
+    store = OpenSearchDocumentStore(multivector_embedding_dim=2, create_index=False)
+    indices = mock_client.return_value.indices
+    indices.exists.return_value = False
+
+    store.create_index(index="documents")
+
+    request = indices.create.call_args.kwargs
+    assert request["index"] == "documents"
+    assert request["body"]["mappings"]["properties"]["multivector_embedding"] == {"type": "object", "enabled": False}
+
+
+def test_create_index_rejects_disabled_source_for_multivectors():
+    store = OpenSearchDocumentStore(multivector_embedding_dim=2)
+    mappings = {**store._mappings, "_source": {"enabled": False}}
+
+    with pytest.raises(ValueError, match="requires the original document data"):
+        store.create_index(mappings=mappings)
+
+
+@pytest.mark.parametrize("multivector_embedding_dim", [None, 3])
+def test_write_documents_requires_matching_multivector_embedding_dim(multivector_embedding_dim):
+    store = OpenSearchDocumentStore(multivector_embedding_dim=multivector_embedding_dim)
+    store._client = MagicMock()
+    document = Document(multivector_embedding=[[1.0, 0.0]])
+
+    with pytest.raises(ValueError, match="multivector_embedding_dim"):
+        store.write_documents([document])
 
 
 @patch("haystack_integrations.document_stores.opensearch.document_store.OpenSearch")
@@ -296,6 +338,41 @@ def test_bm25_retrieval_reraises_other_transport_errors(_mock_opensearch_client)
         store._bm25_retrieval("some query", fuzziness="AUTO")
 
     assert store._client.search.call_count == 1
+
+
+@pytest.mark.parametrize("scale_score, expected_score", [(False, 8.0), (True, pytest.approx(0.7310585786300049))])
+def test_bm25_retrieval_scale_score(scale_score, expected_score):
+    store = OpenSearchDocumentStore(hosts="testhost")
+    store._client = MagicMock()
+    store._client.search.return_value = {"hits": {"hits": [{"_source": {"id": "1", "content": "doc"}, "_score": 8.0}]}}
+
+    results = store._bm25_retrieval("doc", scale_score=scale_score)
+
+    assert results[0].score == expected_score
+
+
+def test_embedding_retrieval_excludes_embeddings_from_source_by_default():
+    store = OpenSearchDocumentStore(multivector_embedding_dim=2)
+    store._client = MagicMock()
+    store._client.search.return_value = {"hits": {"hits": []}}
+
+    store._embedding_retrieval(query_embedding=[1.0, 0.0])
+
+    body = store._client.search.call_args.kwargs["body"]
+    assert body["_source"]["excludes"] == ["embedding", "multivector_embedding"]
+
+
+@pytest.mark.parametrize("query_embedding", [[], [[1.0, 0.0], [1.0]]])
+def test_prepare_multivector_search_request_invalid_embedding(query_embedding):
+    store = OpenSearchDocumentStore(multivector_embedding_dim=2)
+    with pytest.raises(ValueError, match="non-empty and match multivector_embedding_dim"):
+        store._prepare_multivector_search_request(query_embedding, filters=None, top_k=1)
+
+
+def test_prepare_multivector_search_request_invalid_top_k():
+    store = OpenSearchDocumentStore(multivector_embedding_dim=2)
+    with pytest.raises(ValueError, match="top_k"):
+        store._prepare_multivector_search_request([[1.0, 0.0]], filters=None, top_k=0)
 
 
 @patch("haystack_integrations.document_stores.opensearch.document_store.OpenSearch")
@@ -552,6 +629,15 @@ def test_ensure_index_exists_direct_index(_mock_opensearch_client):
     mock_client.indices.exists.assert_called_once_with(index="my-index")
     mock_client.indices.get_mapping.assert_called_once_with(index="my-index")
     mock_client.indices.create.assert_not_called()
+
+
+def test_ensure_index_exists_rejects_missing_multivector_mapping():
+    store = OpenSearchDocumentStore(index="existing", multivector_embedding_dim=2)
+    store._client = MagicMock()
+    store._client.indices.get_mapping.return_value = {"existing": {"mappings": {"properties": {}}}}
+
+    with pytest.raises(ValueError, match="not configured for multivector embeddings"):
+        store._ensure_index_exists()
 
 
 @patch("haystack_integrations.document_stores.opensearch.document_store.OpenSearch")
@@ -857,6 +943,19 @@ class TestDocumentStore(
         assert results[0].content == "Most similar document"
         assert results[1].content == "2nd best document"
 
+    def test_multivector_retrieval(self, opensearch_store):
+        store = opensearch_store(multivector_embedding_dim=2, return_embedding=True)
+        documents = [
+            Document(id="a", multivector_embedding=[[1.0, 0.0], [0.0, 1.0]]),
+            Document(id="b", multivector_embedding=[[0.5, 0.0]]),
+            Document(id="missing"),
+        ]
+        store.write_documents(documents)
+        result = store._multivector_retrieval([[1.0, 0.0], [0.0, 1.0]])
+        assert [doc.id for doc in result] == ["a", "b"]
+        assert [doc.score for doc in result] == pytest.approx([4.0, 2.5])
+        assert result[0].multivector_embedding == documents[0].multivector_embedding
+
     def test_embedding_retrieval_with_filters(
         self, document_store_embedding_dim_4_no_emb_returned: OpenSearchDocumentStore
     ):
@@ -990,20 +1089,17 @@ class TestDocumentStore(
 
         assert mock_bulk.call_args.kwargs["max_chunk_bytes"] == DEFAULT_MAX_CHUNK_BYTES
 
-    def test_embedding_retrieval_but_dont_return_embeddings_for_embedding_retrieval(
-        self, document_store_embedding_dim_4_no_emb_returned: OpenSearchDocumentStore
-    ):
-        docs = [
-            Document(content="Most similar document", embedding=[1.0, 1.0, 1.0, 1.0]),
-            Document(content="2nd best document", embedding=[0.8, 0.8, 0.8, 1.0]),
-            Document(content="Not very similar document", embedding=[0.0, 0.8, 0.3, 0.9]),
-        ]
-        document_store_embedding_dim_4_no_emb_returned.write_documents(docs)
-        results = document_store_embedding_dim_4_no_emb_returned._embedding_retrieval(
-            query_embedding=[0.1, 0.1, 0.1, 0.1], top_k=2, filters={}
-        )
-        assert len(results) == 2
-        assert results[0].embedding is None
+    @pytest.mark.parametrize("return_embedding", [False, True])
+    def test_embedding_retrieval_respects_return_embedding(self, opensearch_store, return_embedding):
+        store = opensearch_store(embedding_dim=2, multivector_embedding_dim=2, return_embedding=return_embedding)
+        document = Document(embedding=[1.0, 0.0], multivector_embedding=[[1.0, 0.0], [0.0, 1.0]])
+        store.write_documents([document])
+
+        (result,) = store._embedding_retrieval(query_embedding=[1.0, 0.0])
+
+        assert result.id == document.id
+        assert result.embedding == (document.embedding if return_embedding else None)
+        assert result.multivector_embedding == (document.multivector_embedding if return_embedding else None)
 
     def test_embedding_retrieval_but_dont_return_embeddings_for_bm25_retrieval(
         self, document_store_embedding_dim_4_no_emb_returned: OpenSearchDocumentStore
@@ -1070,155 +1166,53 @@ class TestDocumentStore(
         assert len(results) == 1
         assert results[0].content == "New document after delete all"
 
-    def test_get_metadata_field_unique_values(self, document_store: OpenSearchDocumentStore):
-        # Test with string values
+    def test_get_metadata_field_unique_values_pagination_beyond_total(self, document_store: OpenSearchDocumentStore):
+        """
+        Edge case not covered by the shared GetMetadataFieldUniqueValuesTest mixin's pagination test:
+        requesting a page starting beyond the total count must return an empty page with the correct total.
+        """
         docs = [
-            Document(content="Python programming", meta={"category": "A", "language": "Python"}),
-            Document(content="Java programming", meta={"category": "B", "language": "Java"}),
-            Document(content="Python scripting", meta={"category": "A", "language": "Python"}),
-            Document(content="JavaScript development", meta={"category": "C", "language": "JavaScript"}),
-            Document(content="Python data science", meta={"category": "A", "language": "Python"}),
-            Document(content="Java backend", meta={"category": "B", "language": "Java"}),
+            Document(content="Doc 1", meta={"category": "A"}),
+            Document(content="Doc 2", meta={"category": "B"}),
+            Document(content="Doc 3", meta={"category": "C"}),
         ]
         document_store.write_documents(docs)
 
-        # Test getting all unique values without search term
-        unique_values, total_count = document_store.get_metadata_field_unique_values(
-            metadata_field="category", search_term=None, from_=0, size=10
-        )
-        assert set(unique_values) == {"A", "B", "C"}
-        assert total_count == 3
-
-        # Test field name normalization - the "meta." prefix is optional and must give identical results
-        unique_values_prefixed, total_count_prefixed = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.category", search_term=None, from_=0, size=10
-        )
-        assert set(unique_values_prefixed) == set(unique_values)
-        assert total_count_prefixed == total_count
-
-        unique_languages, total_languages = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.language", search_term=None, from_=0, size=10
-        )
-        assert set(unique_languages) == {"Python", "Java", "JavaScript"}
-        assert total_languages == 3
-
-        # Test pagination - first page
-        unique_values_page1, total_count_page1 = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.category", search_term=None, from_=0, size=2
-        )
-        assert len(unique_values_page1) == 2
-        assert all(val in ["A", "B", "C"] for val in unique_values_page1)
-        assert total_count_page1 == 3
-
-        # Test pagination - second page, via from_ (triggers the offset-walk internally)
-        unique_values_page2, total_count_page2 = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.category", search_term=None, from_=2, size=2
-        )
-        assert len(unique_values_page2) == 1
-        assert unique_values_page2[0] in ["A", "B", "C"]
-        assert total_count_page2 == 3
-
-        # Pages don't overlap and together cover all values
-        assert not set(unique_values_page1).intersection(set(unique_values_page2))
-        assert set(unique_values_page1) | set(unique_values_page2) == {"A", "B", "C"}
-
-        # Test pagination - from_ beyond total count (should return empty, but a valid total_count)
         unique_values_beyond, total_beyond = document_store.get_metadata_field_unique_values(
             metadata_field="meta.category", search_term=None, from_=10, size=10
         )
         assert len(unique_values_beyond) == 0
         assert total_beyond == 3
 
-        # Test with search term - filter by the metadata field's own VALUE matching "Python"
-        # ("language" values are "Python"/"Java"/"JavaScript", so searching "Python" against
-        # the "category" field's values ("A"/"B"/"C") should match nothing)
-        unique_values_filtered, total_filtered = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.category", search_term="Python", from_=0, size=10
-        )
-        assert set(unique_values_filtered) == set()
-        assert total_filtered == 0
+    def test_get_metadata_field_unique_values_distinct_types(self, document_store: OpenSearchDocumentStore):
+        """
+        Override: the base mixin test stores int, float, str and bool under the *same* metadata field
+        name and expects all four back as distinct values. OpenSearch's dynamic field mapping fixes a
+        field's type from the first document written to it, so that scenario raises a
+        mapper_parsing_exception here instead.
 
-        # Searching "language" values themselves for the substring "Java" must match both
-        # "Java" and "JavaScript" (substring match on the field's own value).
-        unique_languages_filtered, total_java = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.language", search_term="Java", from_=0, size=10
-        )
-        assert set(unique_languages_filtered) == {"Java", "JavaScript"}
-        assert total_java == 2
-
-        # Case-insensitivity: a lowercase search term must still match the differently-cased values above.
-        unique_languages_lower, total_lower = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.language", search_term="java", from_=0, size=10
-        )
-        assert set(unique_languages_lower) == {"Java", "JavaScript"}
-        assert total_lower == 2
-
-        # Test with integer values
-        int_docs = [
-            Document(content="Doc 1", meta={"priority": 1}),
-            Document(content="Doc 2", meta={"priority": 2}),
-            Document(content="Doc 3", meta={"priority": 1}),
-            Document(content="Doc 4", meta={"priority": 3}),
-        ]
-        document_store.write_documents(int_docs)
-        unique_priorities, total_priorities = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.priority", search_term=None, from_=0, size=10
-        )
-        assert set(unique_priorities) == {1, 2, 3}
-        assert total_priorities == 3
-
-        # search_term now matches against the field's own value, not the content, so searching
-        # for content text ("Doc 1") against the "priority" field's values ("1"/"2"/"3") matches nothing.
-        unique_priorities_filtered, total_priorities_filtered = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.priority", search_term="Doc 1", from_=0, size=10
-        )
-        assert set(unique_priorities_filtered) == set()
-        assert total_priorities_filtered == 0
-
-        # search_term matching the field's own (stringified) value (e.g. "1") does match, but the
-        # returned value itself keeps its original type (int here).
-        unique_priorities_by_value, total_priorities_by_value = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.priority", search_term="1", from_=0, size=10
-        )
-        assert set(unique_priorities_by_value) == {1}
-        assert total_priorities_by_value == 1
-
-        # Prove the semantic change explicitly with a document whose CONTENT contains the search
-        # term but whose target metadata field value does NOT: it must now be EXCLUDED.
-        content_match_docs = [
-            Document(content="This mentions needle in the text", meta={"topic": "unrelated"}),
-        ]
-        document_store.write_documents(content_match_docs)
-        unique_topics_content_only, total_topics_content_only = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.topic", search_term="needle", from_=0, size=10
-        )
-        assert set(unique_topics_content_only) == set()
-        assert total_topics_content_only == 0
-
-        # And a document whose metadata field VALUE contains the search term but whose content does
-        # NOT: it must now be INCLUDED.
-        value_match_docs = [
-            Document(content="Nothing special here", meta={"topic": "needle-in-haystack"}),
-        ]
-        document_store.write_documents(value_match_docs)
-        unique_topics_value_only, total_topics_value_only = document_store.get_metadata_field_unique_values(
-            metadata_field="meta.topic", search_term="needle", from_=0, size=10
-        )
-        assert set(unique_topics_value_only) == {"needle-in-haystack"}
-        assert total_topics_value_only == 1
-
-    def test_get_metadata_field_unique_values_with_filters(self, document_store: OpenSearchDocumentStore):
+        This adapts the same intent - int, float, str and bool must come back as distinct, unmangled
+        types via get_metadata_field_unique_values() - using one field per type instead of one shared
+        field, which is what OpenSearch can actually support.
+        """
         docs = [
-            Document(content="Doc 1", meta={"category": "A", "status": "active"}),
-            Document(content="Doc 2", meta={"category": "B", "status": "active"}),
-            Document(content="Doc 3", meta={"category": "C", "status": "inactive"}),
+            Document(content="Doc 1", meta={"priority_int": 1}),
+            Document(content="Doc 2", meta={"priority_str": "1"}),
+            Document(content="Doc 3", meta={"priority_float": 1.0}),
+            Document(content="Doc 4", meta={"priority_bool": True}),
         ]
         document_store.write_documents(docs)
 
-        filters = {"field": "meta.status", "operator": "==", "value": "active"}
-        values, total = document_store.get_metadata_field_unique_values("meta.category", filters=filters)
-        assert set(values) == {"A", "B"}
-        assert total == 2
+        int_values, int_count = document_store.get_metadata_field_unique_values(metadata_field="priority_int")
+        str_values, str_count = document_store.get_metadata_field_unique_values(metadata_field="priority_str")
+        float_values, float_count = document_store.get_metadata_field_unique_values(metadata_field="priority_float")
+        bool_values, bool_count = document_store.get_metadata_field_unique_values(metadata_field="priority_bool")
+
+        assert (int_count, str_count, float_count, bool_count) == (1, 1, 1, 1)
+        assert int_values == [1] and type(int_values[0]) is int
+        assert str_values == ["1"] and type(str_values[0]) is str
+        assert float_values == [1.0] and type(float_values[0]) is float
+        assert bool_values == [True] and type(bool_values[0]) is bool
 
     def test_write_with_routing(self, document_store: OpenSearchDocumentStore):
         """Test writing documents with routing metadata"""
@@ -1788,8 +1782,9 @@ class TestDocumentStore(
         finally:
             client.indices.delete_alias(index=document_store._index, name=alias_name)
 
-    def test_get_metadata_fields_info_with_alias(self, document_store: OpenSearchDocumentStore):
+    def test_get_metadata_fields_info_with_alias(self, opensearch_store):
         """get_metadata_fields_info reads the mapping via alias without KeyError."""
+        document_store = opensearch_store(multivector_embedding_dim=2)
         alias_name = f"alias_mfi_{document_store._index}"
         client = document_store._client
         client.indices.put_alias(index=document_store._index, name=alias_name)
@@ -1805,8 +1800,136 @@ class TestDocumentStore(
             alias_store.write_documents([Document(content="doc", meta={"category": "A", "count": 1})])
 
             fields_info = alias_store.get_metadata_fields_info()
+            assert "multivector_embedding" not in fields_info
             assert "category" in fields_info
             assert fields_info["category"]["type"] == "keyword"
             assert "count" in fields_info
         finally:
             client.indices.delete_alias(index=document_store._index, name=alias_name)
+
+    @pytest.mark.parametrize(
+        "filters, expected_prices",
+        [
+            pytest.param(
+                {
+                    "operator": "AND",
+                    "conditions": [
+                        {"field": "meta.price", "operator": ">", "value": 5},
+                        {"field": "meta.price", "operator": ">", "value": 1},
+                    ],
+                },
+                [6],
+                id="and_same_operator",
+            ),
+            pytest.param(
+                {
+                    "operator": "AND",
+                    "conditions": [
+                        {"field": "meta.price", "operator": "<", "value": 3},
+                        {"field": "meta.price", "operator": "<=", "value": 5},
+                    ],
+                },
+                [0, 1, 2],
+                id="and_same_side",
+            ),
+            pytest.param(
+                {
+                    "operator": "NOT",
+                    "conditions": [
+                        {"field": "meta.price", "operator": "<=", "value": 1},
+                        {"field": "meta.price", "operator": "<=", "value": 5},
+                    ],
+                },
+                [2, 3, 4, 5, 6],
+                id="not_same_operator",
+            ),
+        ],
+    )
+    def test_filter_documents_same_field_ranges_keep_every_bound(
+        self, document_store: OpenSearchDocumentStore, filters, expected_prices
+    ):
+        document_store.write_documents([Document(content=f"doc {price}", meta={"price": price}) for price in range(7)])
+
+        result = document_store.filter_documents(filters=filters)
+
+        assert sorted(doc.meta["price"] for doc in result) == expected_prices
+
+    @pytest.mark.parametrize(
+        ("operator", "value", "expected"),
+        [
+            ("==", "A Foo Document", ["A Foo Document"]),
+            ("!=", "A Foo Document", ["Another Bar Text", "Document about Foo, a guide"]),
+            ("in", ["A Foo Document", "missing text"], ["A Foo Document"]),
+            ("not in", ["A Foo Document"], ["Another Bar Text", "Document about Foo, a guide"]),
+            ("in", [], []),
+            ("not in", [], ["A Foo Document", "Another Bar Text", "Document about Foo, a guide"]),
+            # Documented limitation: a phrase inside a longer content also matches
+            ("==", "Foo Document", ["A Foo Document"]),
+        ],
+        ids=["eq", "ne", "in", "not_in", "in_empty", "not_in_empty", "eq_partial_phrase"],
+    )
+    def test_filter_documents_on_multi_word_content(
+        self, document_store: OpenSearchDocumentStore, operator, value, expected
+    ):
+        # `content` is an analyzed text field, so a term query would never match a value of more than one word.
+        # The last document has the same words as "A Foo Document" in another order, so it must not match it.
+        document_store.write_documents(
+            [
+                Document(content="A Foo Document"),
+                Document(content="Another Bar Text"),
+                Document(content="Document about Foo, a guide"),
+            ]
+        )
+
+        result = document_store.filter_documents(filters={"field": "content", "operator": operator, "value": value})
+
+        assert sorted(doc.content for doc in result) == expected
+
+    def test_delete_by_filter_content_in_empty_list_deletes_nothing(self, document_store: OpenSearchDocumentStore):
+        document_store.write_documents([Document(content="A Foo Document"), Document(content="Another Bar Text")])
+
+        deleted = document_store.delete_by_filter(
+            filters={"field": "content", "operator": "in", "value": []}, refresh=True
+        )
+
+        assert deleted == 0
+        assert document_store.count_documents() == 2
+
+    def test_filter_documents_same_field_date_ranges_keep_every_bound(self, document_store: OpenSearchDocumentStore):
+        # the shape FilterPolicy.MERGE produces from init filters and runtime filters on the same field
+        document_store.write_documents(
+            [
+                Document(content="march", meta={"date": "2021-03-01"}),
+                Document(content="september", meta={"date": "2021-09-01"}),
+            ]
+        )
+        filters = {
+            "operator": "AND",
+            "conditions": [
+                {"field": "meta.date", "operator": ">=", "value": "2021-06-01"},
+                {"field": "meta.date", "operator": ">=", "value": "2021-01-01"},
+            ],
+        }
+
+        result = document_store.filter_documents(filters=filters)
+
+        assert [doc.meta["date"] for doc in result] == ["2021-09-01"]
+
+    @pytest.mark.parametrize("key", ["file-name", "x = 1; ctx.op = 'delete'; //"])
+    def test_update_by_filter_treats_meta_keys_as_data(self, document_store: OpenSearchDocumentStore, key: str):
+        # Keys that aren't valid Painless identifiers must neither break the update script nor be executed by it.
+        docs = [
+            Document(content="a", meta={"tenant": "t1"}),
+            Document(content="b", meta={"tenant": "t1"}),
+            Document(content="c", meta={"tenant": "t2"}),
+        ]
+        document_store.write_documents(docs)
+
+        updated = document_store.update_by_filter(
+            filters={"field": "meta.tenant", "operator": "==", "value": "t1"}, meta={key: "v"}, refresh=True
+        )
+
+        assert updated == 2
+        assert document_store.count_documents() == 3
+        result = document_store.filter_documents(filters={"field": "meta.tenant", "operator": "==", "value": "t1"})
+        assert [doc.meta[key] for doc in result] == ["v", "v"]

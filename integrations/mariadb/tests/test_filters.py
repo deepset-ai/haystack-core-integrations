@@ -92,6 +92,26 @@ class TestFilterConversion:
             {"field": "meta.tag", "operator": operator, "value": value}
         ) == (clause, params)
 
+    @pytest.mark.parametrize(
+        ("operator", "value", "clause", "params"),
+        [
+            ("==", "no_value", " WHERE JSON_UNQUOTE(JSON_EXTRACT(meta, '$.tag')) = ?", ["no_value"]),
+            ("in", ["no_value", "x"], " WHERE JSON_UNQUOTE(JSON_EXTRACT(meta, '$.tag')) IN (?, ?)", ["no_value", "x"]),
+        ],
+    )
+    def test_value_equal_to_no_value_sentinel_keeps_its_param(self, operator, value, clause, params):
+        # the literal "no_value" must not be mistaken for the internal NO_VALUE marker and dropped from params
+        assert _convert_filters_to_where_clause_and_params(
+            {"field": "meta.tag", "operator": operator, "value": value}
+        ) == (clause, params)
+
+    @pytest.mark.parametrize(("operator", "clause"), [("in", " WHERE FALSE"), ("not in", " WHERE TRUE")])
+    def test_in_operators_with_empty_list(self, operator, clause):
+        # "IN ()" is a syntax error in MariaDB
+        assert _convert_filters_to_where_clause_and_params(
+            {"field": "meta.tag", "operator": operator, "value": []}
+        ) == (clause, [])
+
     def test_top_level_field(self):
         assert _convert_filters_to_where_clause_and_params({"field": "id", "operator": "==", "value": "doc-1"}) == (
             " WHERE `id` = ?",
@@ -136,7 +156,31 @@ class TestFilterConversion:
                 {"operator": "XOR", "conditions": [{"field": "meta.x", "operator": "==", "value": 1}]},
                 "Unknown logical operator",
             ),
+            ({"operator": "AND", "conditions": []}, "must not be empty"),
+            ({"operator": "OR", "conditions": []}, "must not be empty"),
+            ({"operator": "NOT", "conditions": []}, "must not be empty"),
+            (
+                {
+                    "operator": "AND",
+                    "conditions": [
+                        {"field": "meta.x", "operator": "==", "value": 1},
+                        {"operator": "OR", "conditions": []},
+                    ],
+                },
+                "must not be empty",
+            ),
             ({"field": "meta.bad; DROP TABLE t", "operator": "==", "value": 1}, "Invalid meta field name"),
+            ({"field": "meta.author\n", "operator": "==", "value": 1}, "Invalid meta field name"),
+            ({"field": "id` OR 1=1 --", "operator": "==", "value": 1}, "Invalid document field name"),
+            (
+                {"field": "content`; DROP TABLE documents; --", "operator": "==", "value": 1},
+                "Invalid document field name",
+            ),
+            (
+                {"field": "id` UNION SELECT * FROM information_schema.tables --", "operator": "==", "value": 1},
+                "Invalid document field name",
+            ),
+            ({"field": "id\n", "operator": "==", "value": 1}, "Invalid document field name"),
             ({"field": "meta.x", "operator": "in", "value": "not-a-list"}, None),
             ({"field": "meta.x", "operator": "like", "value": 5}, None),
             ({"field": "meta.x", "operator": "not like", "value": 5}, None),

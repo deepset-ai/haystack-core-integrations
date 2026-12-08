@@ -5,7 +5,7 @@
 import inspect
 import json
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, ClassVar, Literal, get_args
 
 from haystack import component, default_from_dict, default_to_dict, logging
@@ -31,9 +31,11 @@ from haystack.tools import (
     flatten_tools_or_toolsets,
     serialize_tools_or_toolset,
 )
-from haystack.utils import Secret, deserialize_callable, deserialize_secrets_inplace, serialize_callable
-from ibm_watsonx_ai import Credentials
+from haystack.utils import Secret, deserialize_callable, serialize_callable
+from httpx import Timeout
+from ibm_watsonx_ai import APIClient, Credentials
 from ibm_watsonx_ai.foundation_models import ModelInference
+from ibm_watsonx_ai.utils.utils import HttpClientConfig
 
 logger = logging.getLogger(__name__)
 
@@ -155,10 +157,6 @@ class WatsonxChatGenerator:
         """
         Creates an instance of WatsonxChatGenerator.
 
-        Before initializing the component, you can set environment variables:
-        - `WATSONX_TIMEOUT` to override the default timeout
-        - `WATSONX_MAX_RETRIES` to override the default retry count
-
         :param api_key: IBM Cloud API key for watsonx.ai access.
             Can be set via `WATSONX_API_KEY` environment variable or passed directly.
         :param model: The model ID to use for completions. Defaults to "ibm/granite-4-h-small".
@@ -179,9 +177,9 @@ class WatsonxChatGenerator:
             - `stop_sequences`: List of sequences where generation should stop
             - `random_seed`: Seed for reproducible results
         :param timeout: Timeout in seconds for API requests.
-            Defaults to environment variable `WATSONX_TIMEOUT` or 30 seconds.
+            When omitted, the IBM SDK uses its default timeout.
         :param max_retries: Maximum number of retry attempts for failed requests.
-            Defaults to environment variable `WATSONX_MAX_RETRIES` or 5.
+            When omitted, the IBM SDK uses its default retry policy.
         :param verify: SSL verification setting. Can be:
             - True: Verify SSL certificates (default)
             - False: Skip verification (insecure)
@@ -201,17 +199,24 @@ class WatsonxChatGenerator:
         self.streaming_callback = streaming_callback
         self.tools = tools
 
-        self._initialize_client()
+        self.client: ModelInference | None = None
 
-    def _initialize_client(self) -> None:
-        """Initialize the Watsonx client with configured credentials."""
-        credentials = Credentials(api_key=self.api_key.resolve_value(), url=self.api_base_url)
+    def warm_up(self) -> None:
+        """Create the Watsonx client."""
+        if self.client is not None:
+            return
+
+        credentials = Credentials(api_key=self.api_key.resolve_value(), url=self.api_base_url, verify=self.verify)
+        project_id = self.project_id.resolve_value()
+        client_kwargs: dict[str, Any] = {}
+        if self.timeout is not None:
+            config = HttpClientConfig(timeout=Timeout(self.timeout))
+            client_kwargs = {"httpx_client": config, "async_httpx_client": config}
 
         self.client = ModelInference(
             model_id=self.model,
-            credentials=credentials,
-            project_id=self.project_id.resolve_value(),
-            verify=self.verify,
+            api_client=APIClient(credentials=credentials, **client_kwargs),
+            project_id=project_id,
             max_retries=self.max_retries,
         )
 
@@ -248,7 +253,6 @@ class WatsonxChatGenerator:
         :returns:
             The deserialized component instance.
         """
-        deserialize_secrets_inplace(data["init_parameters"], keys=["api_key", "project_id"])
         deserialize_tools_or_toolset_inplace(data["init_parameters"], key="tools")
         init_params = data.get("init_parameters", {})
         serialized_callback = init_params.get("streaming_callback")
@@ -288,6 +292,9 @@ class WatsonxChatGenerator:
         messages = _normalize_messages(messages)
         if not messages:
             return {"replies": []}
+
+        self.warm_up()
+        assert self.client is not None  # noqa: S101
 
         resolved_streaming_callback = select_streaming_callback(
             init_callback=self.streaming_callback, runtime_callback=streaming_callback, requires_async=False
@@ -333,6 +340,9 @@ class WatsonxChatGenerator:
         if not messages:
             return {"replies": []}
 
+        self.warm_up()
+        assert self.client is not None  # noqa: S101
+
         resolved_streaming_callback = select_streaming_callback(
             init_callback=self.streaming_callback, runtime_callback=streaming_callback, requires_async=True
         )
@@ -356,7 +366,7 @@ class WatsonxChatGenerator:
         watsonx_messages = []
         content: str | dict[str, Any] | list[dict[str, Any]] | None
 
-        flattened_tools = flatten_tools_or_toolsets(tools or self.tools)
+        flattened_tools = flatten_tools_or_toolsets(tools if tools is not None else self.tools)
         _check_duplicate_tool_names(flattened_tools)
         tool_definitions = [{"type": "function", "function": {**tool.tool_spec}} for tool in flattened_tools]
 
@@ -422,7 +432,7 @@ class WatsonxChatGenerator:
             "model_version": chunk.get("model_version"),
             "created": chunk.get("created"),
             "created_at": chunk.get("created_at"),
-            "received_at": datetime.now(timezone.utc).isoformat(),
+            "received_at": datetime.now(UTC).isoformat(),
         }
 
         if choice["delta"] and (choice_delta_tool_calls := choice["delta"].get("tool_calls")):
@@ -471,6 +481,7 @@ class WatsonxChatGenerator:
         :returns:
             A dictionary with the generated responses as ChatMessage instances.
         """
+        assert self.client is not None  # noqa: S101
         chunks: list[StreamingChunk] = []
         stream = self.client.chat_stream(
             messages=api_args["messages"], params=api_args["params"], tools=api_args.get("tools")
@@ -503,6 +514,7 @@ class WatsonxChatGenerator:
 
     def _handle_standard(self, api_args: dict[str, Any]) -> dict[str, list[ChatMessage]]:
         """Handle synchronous standard response."""
+        assert self.client is not None  # noqa: S101
         response = self.client.chat(
             messages=api_args["messages"], params=api_args["params"], tools=api_args.get("tools")
         )
@@ -515,6 +527,7 @@ class WatsonxChatGenerator:
         callback: StreamingCallbackT,
     ) -> dict[str, list[ChatMessage]]:
         """Handle asynchronous streaming response."""
+        assert self.client is not None  # noqa: S101
         chunks: list[StreamingChunk] = []
         stream_generator = await self.client.achat_stream(
             messages=api_args["messages"], params=api_args["params"], tools=api_args.get("tools")
@@ -550,6 +563,7 @@ class WatsonxChatGenerator:
 
     async def _handle_async_standard(self, api_args: dict[str, Any]) -> dict[str, list[ChatMessage]]:
         """Handle asynchronous standard response."""
+        assert self.client is not None  # noqa: S101
         response = await self.client.achat(
             messages=api_args["messages"], params=api_args["params"], tools=api_args.get("tools")
         )

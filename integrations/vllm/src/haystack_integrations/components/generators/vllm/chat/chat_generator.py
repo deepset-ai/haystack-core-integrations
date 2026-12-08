@@ -1,90 +1,142 @@
+# SPDX-FileCopyrightText: 2022-present deepset GmbH <info@deepset.ai>
+#
+# SPDX-License-Identifier: Apache-2.0
+
 import asyncio
-import dataclasses
 import inspect
-import json
+from dataclasses import replace
 from typing import Any
 
-from haystack import default_from_dict, default_to_dict, logging
+from haystack import component
+from haystack.components.generators.chat import OpenAIChatGenerator
 from haystack.components.generators.chat.openai import (
-    _check_finish_reason,
     _convert_chat_completion_chunk_to_streaming_chunk,
 )
-from haystack.components.generators.utils import (
-    _convert_streaming_chunks_to_chat_message,
-    _normalize_messages,
-    _serialize_object,
-)
-from haystack.core.component import component
-from haystack.dataclasses import ChatMessage, ToolCall
-from haystack.dataclasses.chat_message import ReasoningContent
-from haystack.dataclasses.streaming_chunk import (
+from haystack.dataclasses import (
+    ChatMessage,
+    ChatRole,
     ComponentInfo,
+    ReasoningContent,
     StreamingCallbackT,
     StreamingChunk,
     SyncStreamingCallbackT,
-    select_streaming_callback,
 )
-from haystack.tools import (
-    ToolsType,
-    _check_duplicate_tool_names,
-    deserialize_tools_or_toolset_inplace,
-    flatten_tools_or_toolsets,
-    serialize_tools_or_toolset,
-    warm_up_tools,
-)
-from haystack.utils import Secret, deserialize_callable, serialize_callable
-from openai import AsyncOpenAI, AsyncStream, OpenAI, Stream
-from openai.types.chat import ChatCompletion, ChatCompletionChunk
+from haystack.tools import ToolsType
+from haystack.utils import Secret
+from openai import AsyncStream, Stream
+from openai.types.chat import ChatCompletion, ChatCompletionChunk, ParsedChatCompletion
 from openai.types.chat.chat_completion import Choice
 
-from haystack_integrations.common.vllm.utils import _create_openai_clients
-
-logger = logging.getLogger(__name__)
+from haystack_integrations.common.vllm.utils import _openai_client_kwargs
 
 
-def _convert_chat_completion_to_chat_message(completion: ChatCompletion, choice: Choice) -> ChatMessage:
+def _convert_vllm_chunk_to_streaming_chunks(
+    chunk: ChatCompletionChunk, previous_chunks: list[StreamingChunk], component_info: ComponentInfo
+) -> list[StreamingChunk]:
     """
-    Convert a vLLM chat completion response to a ChatMessage, including reasoning content if present.
+    Convert a vLLM streaming chunk to StreamingChunks, including reasoning content.
 
-    :param completion: The completion returned by the vLLM API.
-    :param choice: The choice returned by the vLLM API.
-    :return: The ChatMessage.
+    A `StreamingChunk` holds only one of reasoning, text, or tool calls. vLLM can send several of them in one delta,
+    for example when `</think>` falls inside a multi-token delta (`--stream-interval` > 1), so such a delta is split
+    into a reasoning chunk, then a text chunk, then a tool call chunk.
     """
-    message = choice.message
-    text = message.content
+    choice = chunk.choices[0] if chunk.choices else None
+    if choice is not None and choice.delta.content and choice.delta.tool_calls:
+        # the parent converter would put both into one StreamingChunk, which rejects that, so convert them separately
+        sources = [
+            # text half: drop tool_calls and finish_reason (the trailing tool-call chunk carries finish_reason)
+            chunk.model_copy(
+                update={
+                    "choices": [
+                        choice.model_copy(
+                            update={
+                                "finish_reason": None,
+                                "delta": choice.delta.model_copy(update={"tool_calls": None}),
+                            }
+                        )
+                    ]
+                }
+            ),
+            # tool-call half: drop content
+            chunk.model_copy(
+                update={
+                    "choices": [choice.model_copy(update={"delta": choice.delta.model_copy(update={"content": None})})]
+                }
+            ),
+        ]
+    else:
+        sources = [chunk]
+    payload_chunks = [
+        _convert_chat_completion_chunk_to_streaming_chunk(
+            chunk=source, previous_chunks=previous_chunks, component_info=component_info
+        )
+        for source in sources
+    ]
+    # the parent converter ignores the `reasoning` field vLLM adds to the delta
+    reasoning_text = getattr(choice.delta, "reasoning", None) if choice is not None else None
+    has_payload = any(c.content or c.tool_calls for c in payload_chunks)
+    # the last chunk with reasoning, content, or tool calls tells which block the stream is currently in
+    last_block = next((c for c in reversed(previous_chunks) if c.reasoning or c.content or c.tool_calls), None)
 
-    tool_calls = []
-    if message.tool_calls:
-        for tc in message.tool_calls:
-            if not hasattr(tc, "function"):
-                continue
-            try:
-                arguments = json.loads(tc.function.arguments)
-                tool_calls.append(ToolCall(id=tc.id, tool_name=tc.function.name, arguments=arguments))
-            except json.JSONDecodeError:
-                logger.warning(
-                    "vLLM returned a malformed JSON string for tool call arguments. This tool call "
-                    "will be skipped. Tool call ID: {_id}, Tool name: {_name}, Arguments: {_arguments}",
-                    _id=tc.id,
-                    _name=tc.function.name,
-                    _arguments=tc.function.arguments,
-                )
+    streaming_chunks: list[StreamingChunk] = []
+    if reasoning_text:
+        # reasoning that follows text or a tool call starts a new block instead of reusing index 0
+        if last_block is None:
+            index, start = 0, True
+        elif last_block.reasoning is not None:
+            index, start = last_block.index or 0, False
+        else:
+            index, start = (last_block.index or 0) + 1, True
+        reasoning_chunk = StreamingChunk(
+            content="",
+            reasoning=ReasoningContent(reasoning_text=reasoning_text),
+            index=index,
+            start=start,
+            # a reasoning-only delta replaces the parent's empty chunk, so it carries its finish reason
+            finish_reason=None if has_payload else payload_chunks[0].finish_reason,
+            component_info=component_info,
+            # the text or tool calls that follow carry the finish reason and tool calls of the delta
+            meta=payload_chunks[0].meta
+            if not has_payload
+            else {**payload_chunks[0].meta, "finish_reason": None, "tool_calls": None},
+        )
+        if not has_payload:
+            return [reasoning_chunk]
+        streaming_chunks.append(reasoning_chunk)
+        last_block = reasoning_chunk
 
-    meta: dict[str, Any] = {
-        "model": completion.model,
-        "index": choice.index,
-        "finish_reason": choice.finish_reason,
-        "usage": _serialize_object(completion.usage),
-    }
-
-    reasoning_text = getattr(message, "reasoning", None)
-    reasoning = ReasoningContent(reasoning_text=reasoning_text) if reasoning_text else None
-
-    return ChatMessage.from_assistant(text=text, tool_calls=tool_calls, meta=meta, reasoning=reasoning)
+    for payload_chunk in payload_chunks:
+        streaming_chunk = payload_chunk
+        if streaming_chunk.content:
+            # the parent converter marks the second chunk of a stream as start, assuming the first one only carries
+            # `role`, so derive start and index from the previous block instead. Text after tool calls keeps the
+            # parent's start and index.
+            if last_block is None:
+                streaming_chunk = replace(streaming_chunk, start=True, index=0)
+            elif last_block.reasoning is not None:
+                streaming_chunk = replace(streaming_chunk, start=True, index=(last_block.index or 0) + 1)
+            elif last_block.content:
+                streaming_chunk = replace(streaming_chunk, start=False, index=last_block.index)
+        elif streaming_chunk.tool_calls and last_block is not None:
+            # the parent converter uses the provider's tool call index as chunk index, which collides with the
+            # reasoning or text block before the tool calls, so shift the chunk index past that block. Later tool
+            # calls keep the shift of the first one. `ToolCallDelta.index` keeps the provider's index, which the tool
+            # calls are assembled by.
+            seen = [*previous_chunks, *streaming_chunks]
+            previous_tool_chunk = next((c for c in reversed(seen) if c.tool_calls), None)
+            if previous_tool_chunk is not None and previous_tool_chunk.tool_calls:
+                offset = (previous_tool_chunk.index or 0) - previous_tool_chunk.tool_calls[0].index
+            else:
+                offset = (last_block.index or 0) + 1
+            streaming_chunk = replace(streaming_chunk, index=streaming_chunk.tool_calls[0].index + offset)
+        streaming_chunks.append(streaming_chunk)
+        if streaming_chunk.content or streaming_chunk.tool_calls:
+            last_block = streaming_chunk
+    return streaming_chunks
 
 
 @component
-class VLLMChatGenerator:
+class VLLMChatGenerator(OpenAIChatGenerator):
     """
     A component for generating chat completions using models served with [vLLM](https://docs.vllm.ai/).
 
@@ -241,36 +293,27 @@ class VLLMChatGenerator:
             For more information, see the [HTTPX documentation](https://www.python-httpx.org/api/#client).
         """
 
-        self.model = model
-        self.api_key = api_key
-        self.streaming_callback = streaming_callback
-        self.api_base_url = api_base_url
-        self.generation_kwargs = generation_kwargs or {}
-        self.timeout = timeout
-        self.max_retries = max_retries
-        self.tools = tools
-        self.http_client_kwargs = http_client_kwargs
+        super(VLLMChatGenerator, self).__init__(  # noqa: UP008
+            api_key=api_key,  # type: ignore[arg-type] # vLLM accepts None, differently from OpenAIChatGenerator
+            model=model,
+            streaming_callback=streaming_callback,
+            api_base_url=api_base_url,
+            generation_kwargs=generation_kwargs,
+            timeout=timeout,
+            max_retries=max_retries,
+            tools=tools,
+            http_client_kwargs=http_client_kwargs,
+        )
+        self.api_base_url: str = api_base_url
 
-        _check_duplicate_tool_names(flatten_tools_or_toolsets(self.tools))
-
-        self._client: OpenAI | None = None
-        self._async_client: AsyncOpenAI | None = None
-        self._is_warmed_up = False
-
-    def warm_up(self) -> None:
-        """Create the OpenAI clients and warm up tools."""
-        if self._is_warmed_up:
-            return
-
-        self._client, self._async_client = _create_openai_clients(
+    def _client_kwargs(self) -> dict[str, Any]:
+        """Build vLLM client options with optional authentication and SDK defaults."""
+        return _openai_client_kwargs(
             api_key=self.api_key,
             api_base_url=self.api_base_url,
             timeout=self.timeout,
             max_retries=self.max_retries,
-            http_client_kwargs=self.http_client_kwargs,
         )
-        warm_up_tools(self.tools)
-        self._is_warmed_up = True
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -279,273 +322,87 @@ class VLLMChatGenerator:
         :returns:
             The serialized component as a dictionary.
         """
-        callback_name = serialize_callable(self.streaming_callback) if self.streaming_callback else None
-        return default_to_dict(
-            self,
-            model=self.model,
-            streaming_callback=callback_name,
-            api_base_url=self.api_base_url,
-            generation_kwargs=self.generation_kwargs,
-            api_key=self.api_key,
-            timeout=self.timeout,
-            max_retries=self.max_retries,
-            tools=serialize_tools_or_toolset(self.tools),
-            http_client_kwargs=self.http_client_kwargs,
-        )
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "VLLMChatGenerator":
-        """
-        Deserialize this component from a dictionary.
-
-        :param data: The dictionary representation of this component.
-        :returns:
-            The deserialized component instance.
-        """
-        deserialize_tools_or_toolset_inplace(data["init_parameters"], key="tools")
-        init_params = data.get("init_parameters", {})
-        serialized_callback_handler = init_params.get("streaming_callback")
-        if serialized_callback_handler:
-            data["init_parameters"]["streaming_callback"] = deserialize_callable(serialized_callback_handler)
-        return default_from_dict(cls, data)
+        data = super(VLLMChatGenerator, self).to_dict()  # noqa: UP008
+        init_parameters = inspect.signature(type(self).__init__).parameters
+        data["init_parameters"] = {
+            key: value for key, value in data["init_parameters"].items() if key in init_parameters
+        }
+        return data
 
     def _prepare_api_call(
         self,
+        *,
         messages: list[ChatMessage],
-        streaming_callback: StreamingCallbackT | None,
-        generation_kwargs: dict[str, Any] | None,
-        tools: ToolsType | None,
+        streaming_callback: StreamingCallbackT | None = None,
+        generation_kwargs: dict[str, Any] | None = None,
+        tools: ToolsType | None = None,
+        tools_strict: bool | None = None,
     ) -> dict[str, Any]:
-        """Build the kwargs dict for the OpenAI chat completions API call."""
-        generation_kwargs = {**self.generation_kwargs, **(generation_kwargs or {})}
+        """Prepare the request, omitting a trailing assistant message without text or tool calls."""
+        # An empty final assistant turn can make reasoning models stop without writing an answer.
+        if (
+            messages
+            and messages[-1].is_from(ChatRole.ASSISTANT)
+            and not messages[-1].texts
+            and not messages[-1].tool_calls
+        ):
+            messages = messages[:-1]
+        return super(VLLMChatGenerator, self)._prepare_api_call(  # noqa: UP008
+            messages=messages,
+            streaming_callback=streaming_callback,
+            generation_kwargs=generation_kwargs,
+            tools=tools,
+            tools_strict=tools_strict,
+        )
 
-        openai_formatted_messages = [message.to_openai_dict_format() for message in messages]
+    def _convert_chat_completion_to_chat_message(
+        self, completion: ChatCompletion | ParsedChatCompletion, choice: Choice
+    ) -> ChatMessage:
+        """Convert a completion while preserving vLLM reasoning content."""
+        message = super(VLLMChatGenerator, self)._convert_chat_completion_to_chat_message(  # noqa: UP008
+            completion=completion, choice=choice
+        )
+        reasoning = getattr(choice.message, "reasoning", None)
+        if not reasoning:
+            return message
+        return ChatMessage.from_assistant(
+            text=message.text, tool_calls=message.tool_calls, meta=message.meta, reasoning=reasoning
+        )
 
-        flattened_tools = flatten_tools_or_toolsets(tools or self.tools)
-        _check_duplicate_tool_names(flattened_tools)
-        tool_definitions = None
-        if flattened_tools:
-            tool_definitions = [{"type": "function", "function": t.tool_spec} for t in flattened_tools]
-
-        api_kwargs: dict[str, Any] = {
-            "model": self.model,
-            "messages": openai_formatted_messages,
-            "stream": streaming_callback is not None,
-            **generation_kwargs,
-        }
-        if tool_definitions:
-            api_kwargs["tools"] = tool_definitions
-
-        return api_kwargs
-
-    def _handle_stream_response(self, chat_completion: Stream, callback: SyncStreamingCallbackT) -> list[ChatMessage]:
-        """Handle a synchronous streaming response, extracting reasoning content from vLLM's reasoning chunks."""
+    def _handle_stream_response(
+        self, chat_completion: Stream[ChatCompletionChunk], callback: SyncStreamingCallbackT
+    ) -> list[ChatMessage]:
+        """Handle vLLM streams that can emit multiple chunks per API delta."""
         component_info = ComponentInfo.from_component(self)
         chunks: list[StreamingChunk] = []
-
-        # track reasoning and content blocks. We use these flags to detect the transition and mark start=True
-        # on the first chunk of each block
-        reasoning_started = False
-        content_started = False
-
         for chunk in chat_completion:
-            assert len(chunk.choices) <= 1  # noqa: S101
-
-            reasoning_text = None
-            if chunk.choices:
-                reasoning_text = getattr(chunk.choices[0].delta, "reasoning", None)
-
-            if reasoning_text:
-                streaming_chunk = StreamingChunk(
-                    content="",
-                    reasoning=ReasoningContent(reasoning_text=reasoning_text),
-                    index=0,
-                    start=not reasoning_started,
-                    component_info=component_info,
-                    meta={
-                        "model": chunk.model,
-                        "index": chunk.choices[0].index,
-                        "finish_reason": chunk.choices[0].finish_reason,
-                    },
-                )
-                reasoning_started = True
-            else:
-                streaming_chunk = _convert_chat_completion_chunk_to_streaming_chunk(
-                    chunk=chunk, previous_chunks=chunks, component_info=component_info
-                )
-                # _convert_chat_completion_chunk_to_streaming_chunk doesn't know about reasoning chunks
-                # We set start=True on the first content chunk after reasoning.
-                if reasoning_started and not content_started:
-                    streaming_chunk = dataclasses.replace(streaming_chunk, start=True)
-                    content_started = True
-
-            chunks.append(streaming_chunk)
-            callback(streaming_chunk)
-
-        return [_convert_streaming_chunks_to_chat_message(chunks=chunks)]
+            assert len(chunk.choices) <= 1, "Streaming responses should have at most one choice."  # noqa: S101
+            for streaming_chunk in _convert_vllm_chunk_to_streaming_chunks(
+                chunk=chunk, previous_chunks=chunks, component_info=component_info
+            ):
+                chunks.append(streaming_chunk)
+                callback(streaming_chunk)
+        return [self._convert_streaming_chunks_to_chat_message(chunks=chunks)]
 
     async def _handle_async_stream_response(
         self, chat_completion: AsyncStream[ChatCompletionChunk], callback: StreamingCallbackT
     ) -> list[ChatMessage]:
-        """Handle an asynchronous streaming response, extracting reasoning content from vLLM's reasoning chunks."""
+        """Handle async vLLM streams that can emit multiple chunks per API delta."""
         component_info = ComponentInfo.from_component(self)
         chunks: list[StreamingChunk] = []
-        reasoning_started = False
-        content_started = False
         try:
             async for chunk in chat_completion:
-                assert len(chunk.choices) <= 1  # noqa: S101
-
-                reasoning_text = None
-                if chunk.choices:
-                    reasoning_text = getattr(chunk.choices[0].delta, "reasoning", None)
-
-                if reasoning_text:
-                    streaming_chunk = StreamingChunk(
-                        content="",
-                        reasoning=ReasoningContent(reasoning_text=reasoning_text),
-                        index=0,
-                        start=not reasoning_started,
-                        component_info=component_info,
-                        meta={
-                            "model": chunk.model,
-                            "index": chunk.choices[0].index,
-                            "finish_reason": chunk.choices[0].finish_reason,
-                        },
-                    )
-                    reasoning_started = True
-                else:
-                    streaming_chunk = _convert_chat_completion_chunk_to_streaming_chunk(
-                        chunk=chunk, previous_chunks=chunks, component_info=component_info
-                    )
-                    if reasoning_started and not content_started:
-                        streaming_chunk = dataclasses.replace(streaming_chunk, start=True)
-                        content_started = True
-
-                chunks.append(streaming_chunk)
-                # sync callbacks are allowed in async contexts with Haystack >= 3.0, so only await async ones
-                callback_result = callback(streaming_chunk)
-                if inspect.isawaitable(callback_result):
-                    await callback_result
+                assert len(chunk.choices) <= 1, "Streaming responses should have at most one choice."  # noqa: S101
+                for streaming_chunk in _convert_vllm_chunk_to_streaming_chunks(
+                    chunk=chunk, previous_chunks=chunks, component_info=component_info
+                ):
+                    chunks.append(streaming_chunk)
+                    # haystack-ai >= 3.0 also accepts sync callbacks in async runs, so only await async ones
+                    callback_result = callback(streaming_chunk)
+                    if inspect.isawaitable(callback_result):
+                        await callback_result
         except asyncio.CancelledError:
+            # shield the close so the stream is released even though the task is being cancelled
             await asyncio.shield(chat_completion.close())
             raise
-
-        return [_convert_streaming_chunks_to_chat_message(chunks=chunks)]
-
-    @component.output_types(replies=list[ChatMessage])
-    def run(
-        self,
-        messages: list[ChatMessage] | str,
-        streaming_callback: StreamingCallbackT | None = None,
-        generation_kwargs: dict[str, Any] | None = None,
-        *,
-        tools: ToolsType | None = None,
-    ) -> dict[str, list[ChatMessage]]:
-        """
-        Run the VLLM chat generator on the given input data.
-
-        :param messages:
-            A list of ChatMessage instances representing the input messages.
-            If a string is provided, it is converted to a list containing a ChatMessage with user role.
-        :param streaming_callback:
-            A callback function that is called when a new token is received from the stream.
-        :param generation_kwargs:
-            Additional keyword arguments for text generation. These are merged per key with the
-            `generation_kwargs` passed at initialization: keys provided here take precedence, keys set only
-            at initialization are kept.
-            For details on vLLM API parameters, see
-            [vLLM documentation](https://docs.vllm.ai/en/stable/serving/openai_compatible_server/).
-        :param tools:
-            A list of Tool and/or Toolset objects, or a single Toolset for which the model can prepare calls.
-            If set, it will override the `tools` parameter provided during initialization.
-
-        :returns:
-            A dictionary with the following key:
-            - `replies`: A list containing the generated responses as ChatMessage instances.
-        """
-        messages = _normalize_messages(messages)
-        if not self._is_warmed_up:
-            self.warm_up()
-
-        if len(messages) == 0:
-            return {"replies": []}
-
-        streaming_callback = select_streaming_callback(
-            init_callback=self.streaming_callback, runtime_callback=streaming_callback, requires_async=False
-        )
-
-        api_kwargs = self._prepare_api_call(messages, streaming_callback, generation_kwargs, tools)
-        assert self._client is not None  # noqa: S101
-        chat_completion = self._client.chat.completions.create(**api_kwargs)
-
-        if streaming_callback is not None:
-            completions = self._handle_stream_response(chat_completion, streaming_callback)
-        else:
-            completions = [
-                _convert_chat_completion_to_chat_message(chat_completion, choice) for choice in chat_completion.choices
-            ]
-
-        for message in completions:
-            _check_finish_reason(message.meta)
-
-        return {"replies": completions}
-
-    @component.output_types(replies=list[ChatMessage])
-    async def run_async(
-        self,
-        messages: list[ChatMessage] | str,
-        streaming_callback: StreamingCallbackT | None = None,
-        generation_kwargs: dict[str, Any] | None = None,
-        *,
-        tools: ToolsType | None = None,
-    ) -> dict[str, list[ChatMessage]]:
-        """
-        Run the VLLM chat generator on the given input data asynchronously.
-
-        :param messages:
-            A list of ChatMessage instances representing the input messages.
-            If a string is provided, it is converted to a list containing a ChatMessage with user role.
-        :param streaming_callback:
-            A callback function that is called when a new token is received from the stream.
-            Must be a coroutine.
-        :param generation_kwargs:
-            Additional keyword arguments for text generation. These are merged per key with the
-            `generation_kwargs` passed at initialization: keys provided here take precedence, keys set only
-            at initialization are kept.
-            For details on vLLM API parameters, see
-            [vLLM documentation](https://docs.vllm.ai/en/stable/serving/openai_compatible_server/).
-        :param tools:
-            A list of Tool and/or Toolset objects, or a single Toolset for which the model can prepare calls.
-            If set, it will override the `tools` parameter provided during initialization.
-
-        :returns:
-            A dictionary with the following key:
-            - `replies`: A list containing the generated responses as ChatMessage instances.
-        """
-        messages = _normalize_messages(messages)
-        if not self._is_warmed_up:
-            self.warm_up()
-
-        if len(messages) == 0:
-            return {"replies": []}
-
-        streaming_callback = select_streaming_callback(
-            init_callback=self.streaming_callback, runtime_callback=streaming_callback, requires_async=True
-        )
-
-        api_kwargs = self._prepare_api_call(messages, streaming_callback, generation_kwargs, tools)
-        assert self._async_client is not None  # noqa: S101
-        chat_completion = await self._async_client.chat.completions.create(**api_kwargs)
-
-        if streaming_callback is not None:
-            completions = await self._handle_async_stream_response(chat_completion, streaming_callback)
-        else:
-            completions = [
-                _convert_chat_completion_to_chat_message(chat_completion, choice) for choice in chat_completion.choices
-            ]
-
-        for message in completions:
-            _check_finish_reason(message.meta)
-
-        return {"replies": completions}
+        return [self._convert_streaming_chunks_to_chat_message(chunks=chunks)]

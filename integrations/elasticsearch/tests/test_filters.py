@@ -107,8 +107,8 @@ filters_data = [
         },
     ),
     (
-        {"operator": "AND", "conditions": [{"field": "text", "operator": "==", "value": "A Foo Document 1"}]},
-        {"bool": {"must": [{"match": {"text": {"query": "A Foo Document 1", "minimum_should_match": "100%"}}}]}},
+        {"operator": "AND", "conditions": [{"field": "content", "operator": "==", "value": "A Foo Document 1"}]},
+        {"bool": {"must": [{"match_phrase": {"content": "A Foo Document 1"}}]}},
     ),
     (
         {
@@ -204,6 +204,19 @@ def test_or_of_ranges_on_same_field_are_not_merged():
     }
 
 
+def test_equal_with_list_passes_field_as_script_param():
+    # The field name must be bound as a script parameter, never interpolated into the Painless source,
+    # otherwise a quote in the field name breaks out of the string literal and injects code.
+    field = "x'].size()); return 1; //"
+    result = _normalize_filters({"field": f"meta.{field}", "operator": "==", "value": ["a", "b"]})
+
+    script = result["bool"]["must"]["terms_set"][field]["minimum_should_match_script"]
+    assert script == {
+        "source": "Math.max(params.num_terms, doc[params.field].size())",
+        "params": {"field": field},
+    }
+
+
 def test_normalize_filters_invalid_operator():
     with pytest.raises(FilterError):
         _normalize_filters({"operator": "INVALID", "conditions": []})
@@ -242,6 +255,84 @@ def test_normalize_ranges():
     ]
 
 
+def test_and_of_same_operator_ranges_keeps_both_bounds():
+    # `price > 5 AND price > 1` must stay two separate range clauses under `must`.
+    # Merging them into a single range makes the second `gt` overwrite the first,
+    # silently dropping a bound and matching documents the filter excludes.
+    filters = {
+        "operator": "AND",
+        "conditions": [
+            {"field": "meta.price", "operator": ">", "value": 5},
+            {"field": "meta.price", "operator": ">", "value": 1},
+        ],
+    }
+    assert _normalize_filters(filters) == {
+        "bool": {
+            "must": [
+                {"range": {"price": {"gt": 5}}},
+                {"range": {"price": {"gt": 1}}},
+            ]
+        }
+    }
+
+
+def test_not_of_same_operator_ranges_keeps_both_bounds():
+    filters = {
+        "operator": "NOT",
+        "conditions": [
+            {"field": "meta.price", "operator": "<=", "value": 5},
+            {"field": "meta.price", "operator": "<=", "value": 1},
+        ],
+    }
+    assert _normalize_filters(filters) == {
+        "bool": {
+            "must_not": [
+                {
+                    "bool": {
+                        "must": [
+                            {"range": {"price": {"lte": 5}}},
+                            {"range": {"price": {"lte": 1}}},
+                        ]
+                    }
+                }
+            ]
+        }
+    }
+
+
+def test_and_of_same_side_bounds_keeps_both_clauses():
+    # `lt` and `lte` constrain the same side, and Elasticsearch keeps only one of them per
+    # clause, so they must not be merged even though the keys differ.
+    filters = {
+        "operator": "AND",
+        "conditions": [
+            {"field": "meta.price", "operator": "<", "value": 3},
+            {"field": "meta.price", "operator": "<=", "value": 5},
+        ],
+    }
+    assert _normalize_filters(filters) == {
+        "bool": {
+            "must": [
+                {"range": {"price": {"lt": 3}}},
+                {"range": {"price": {"lte": 5}}},
+            ]
+        }
+    }
+
+
+def test_normalize_ranges_starts_a_new_clause_on_a_repeated_bound():
+    conditions = [
+        {"range": {"price": {"gt": 1}}},
+        {"range": {"price": {"gt": 5}}},
+        {"range": {"price": {"lt": 10}}},
+    ]
+    # The `lt` still merges into the first clause; only the repeated `gt` splits.
+    assert _normalize_ranges(conditions) == [
+        {"range": {"price": {"gt": 1, "lt": 10}}},
+        {"range": {"price": {"gt": 5}}},
+    ]
+
+
 def test_normalize_filters_rejects_non_dict():
     with pytest.raises(FilterError, match="Filters must be a dictionary"):
         _normalize_filters("not-a-dict")  # type: ignore[arg-type]
@@ -263,11 +354,42 @@ def test_not_equal_none_list_text_and_term():
     ne_list = _normalize_filters({"field": "meta.k", "operator": "!=", "value": [1, 2]})
     assert ne_list == {"bool": {"must": {"bool": {"must_not": {"terms": {"k": [1, 2]}}}}}}
 
-    ne_text = _normalize_filters({"field": "text", "operator": "!=", "value": "hello"})
-    assert "must_not" in ne_text["bool"]["must"]["bool"]
+    ne_text = _normalize_filters({"field": "content", "operator": "!=", "value": "hello"})
+    assert ne_text == {"bool": {"must": {"bool": {"must_not": {"match_phrase": {"content": "hello"}}}}}}
 
     ne_term = _normalize_filters({"field": "meta.k", "operator": "!=", "value": "v"})
     assert ne_term == {"bool": {"must": {"bool": {"must_not": {"term": {"k": "v"}}}}}}
+
+
+@pytest.mark.parametrize(
+    ("operator", "value", "expected"),
+    [
+        (
+            "in",
+            ["a b", "c"],
+            {
+                "bool": {
+                    "should": [
+                        {"match_phrase": {"content": "a b"}},
+                        {"match_phrase": {"content": "c"}},
+                    ]
+                }
+            },
+        ),
+        (
+            "not in",
+            ["a b"],
+            {"bool": {"must_not": [{"match_phrase": {"content": "a b"}}]}},
+        ),
+        # An empty `should` would match every document, so an empty list falls back to `terms`
+        ("in", [], {"terms": {"content": []}}),
+        ("not in", [], {"bool": {"must_not": {"terms": {"content": []}}}}),
+    ],
+    ids=["in", "not_in", "in_empty", "not_in_empty"],
+)
+def test_in_and_not_in_on_content(operator, value, expected):
+    result = _normalize_filters({"field": "content", "operator": operator, "value": value})
+    assert result == {"bool": {"must": expected}}
 
 
 @pytest.mark.parametrize(

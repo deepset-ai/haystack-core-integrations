@@ -25,7 +25,7 @@ class OllamaTextEmbedder:
         model: str = "nomic-embed-text",
         url: str = "http://localhost:11434",
         generation_kwargs: dict[str, Any] | None = None,
-        timeout: int = 120,
+        timeout: float = 120,
         keep_alive: float | str | None = None,
         dimensions: int | None = None,
     ) -> None:
@@ -62,8 +62,30 @@ class OllamaTextEmbedder:
         self.model = model
         self.dimensions = dimensions
 
-        self._client = Client(host=self.url, timeout=self.timeout)
-        self._async_client = AsyncClient(host=self.url, timeout=self.timeout)
+        self._client: Client | None = None
+        self._async_client: AsyncClient | None = None
+
+    def warm_up(self) -> None:
+        """Create the synchronous Ollama client."""
+        if self._client is None:
+            self._client = Client(host=self.url, timeout=self.timeout)
+
+    async def warm_up_async(self) -> None:
+        """Create the asynchronous Ollama client."""
+        if self._async_client is None:
+            self._async_client = AsyncClient(host=self.url, timeout=self.timeout)
+
+    def close(self) -> None:
+        """Close the synchronous Ollama client."""
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    async def close_async(self) -> None:
+        """Close the asynchronous Ollama client."""
+        if self._async_client is not None:
+            await self._async_client.close()
+            self._async_client = None
 
     @component.output_types(embedding=list[float], meta=dict[str, Any])
     def run(
@@ -75,17 +97,20 @@ class OllamaTextEmbedder:
         :param text:
             Text to be converted to an embedding.
         :param generation_kwargs:
-            Optional arguments to pass to the Ollama generation endpoint, such as temperature,
-            top_p, etc. See the
+            Per-call overrides for Ollama inference options, merged on top of the `generation_kwargs` passed at
+            initialization. See the
             [Ollama docs](https://github.com/jmorganca/ollama/blob/main/docs/modelfile.md#valid-parameters-and-values).
         :returns: A dictionary with the following keys:
             - `embedding`: The computed embeddings
             - `meta`: The metadata collected during the embedding process
         """
+        self.warm_up()
+        assert self._client is not None  # noqa: S101
+
         result = self._client.embed(
             model=self.model,
             input=text,
-            options=generation_kwargs,
+            options={**self.generation_kwargs, **(generation_kwargs or {})},
             keep_alive=self.keep_alive,
             dimensions=self.dimensions,
         )
@@ -102,17 +127,20 @@ class OllamaTextEmbedder:
         :param text:
             Text to be converted to an embedding.
         :param generation_kwargs:
-            Optional arguments to pass to the Ollama generation endpoint, such as temperature,
-            top_p, etc. See the
+            Per-call overrides for Ollama inference options, merged on top of the `generation_kwargs` passed at
+            initialization. See the
             [Ollama docs](https://github.com/jmorganca/ollama/blob/main/docs/modelfile.md#valid-parameters-and-values).
         :returns: A dictionary with the following keys:
             - `embedding`: The computed embeddings
             - `meta`: The metadata collected during the embedding process
         """
+        await self.warm_up_async()
+        assert self._async_client is not None  # noqa: S101
+
         result = await self._async_client.embed(
             model=self.model,
             input=text,
-            options=generation_kwargs,
+            options={**self.generation_kwargs, **(generation_kwargs or {})},
             keep_alive=self.keep_alive,
             dimensions=self.dimensions,
         )

@@ -4,6 +4,7 @@
 
 # ruff: noqa: S110
 
+import json
 import struct
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -383,6 +384,24 @@ class TestValkeyDocumentStore(
         # Results should be ordered by similarity
         assert results[0].id == "ne1"  # Closest to query
 
+    @pytest.mark.parametrize("value", ["sports|news", "back\\slash"], ids=["pipe", "backslash"])
+    def test_filter_documents_matches_tag_values_with_pipe_or_backslash(self, document_store, value):
+        docs = [
+            Document(id="t1", content="doc 1", embedding=[0.1, 0.2, 0.3], meta={"category": value}),
+            Document(id="t2", content="doc 2", embedding=[0.2, 0.3, 0.4], meta={"category": "sports"}),
+            Document(id="t3", content="doc 3", embedding=[0.3, 0.4, 0.5], meta={"category": "news"}),
+        ]
+        document_store.write_documents(docs)
+
+        def ids(operator, filter_value):
+            filters = {"field": "meta.category", "operator": operator, "value": filter_value}
+            return sorted(doc.id for doc in document_store.filter_documents(filters))
+
+        assert ids("==", value) == ["t1"]
+        assert ids("!=", value) == ["t2", "t3"]
+        assert ids("in", [value]) == ["t1"]
+        assert ids("not in", [value]) == ["t2", "t3"]
+
     def test_search_by_embedding_with_range_filter(self, document_store):
         docs = [
             Document(id="r1", content="doc 1", embedding=[0.1, 0.2, 0.3], meta={"timestamp": 100, "priority": 1}),
@@ -535,6 +554,42 @@ class TestValkeyDocumentStore(
 
         assert len(results) == 2
         assert {doc.id for doc in results} == {"nf1", "nf2"}
+
+    def test_filter_documents_returns_every_document_past_the_knn_limit(self, document_store):
+        # Documents without an embedding all share the same dummy vector, so a KNN-based listing
+        # returned only part of them, and raised once the store held more than 10000 documents.
+        total = 10_001
+        for start in range(0, total, 500):
+            document_store.write_documents(
+                [
+                    Document(id=str(i), content=f"doc {i}", meta={"category": "even" if i % 2 == 0 else "odd"})
+                    for i in range(start, min(start + 500, total))
+                ]
+            )
+
+        assert len(document_store.filter_documents()) == total
+
+        even = document_store.filter_documents({"field": "meta.category", "operator": "==", "value": "even"})
+        assert len(even) == 5001
+        assert all(doc.score is None for doc in even)
+
+    def test_filter_documents_raises_when_the_server_caps_the_results(self, document_store):
+        # Lower the server-wide cap so the test doesn't need 100000 documents; restored in `finally`.
+        client = document_store._get_connection()
+        config = ValkeyDocumentStore._NONVECTOR_RESULTS_CAP_CONFIG
+        original = client.config_get([config])[config.encode()]
+        document_store.write_documents(
+            [Document(id=str(i), content=f"doc {i}", meta={"category": "news"}) for i in range(20)]
+            + [Document(id="s", content="sports doc", meta={"category": "sports"})]
+        )
+        client.config_set({config: "10"})
+        try:
+            with pytest.raises(ValkeyDocumentStoreError, match="may be incomplete"):
+                document_store.filter_documents({"field": "meta.category", "operator": "==", "value": "news"})
+            sports = document_store.filter_documents({"field": "meta.category", "operator": "==", "value": "sports"})
+            assert [doc.id for doc in sports] == ["s"]
+        finally:
+            client.config_set({config: original})
 
     def test_filter_documents_complex_nested(self, document_store):
         docs = [
@@ -738,82 +793,6 @@ class TestValkeyDocumentStore(
         with pytest.raises(ValueError, match="not configured for filtering"):
             document_store.get_metadata_field_min_max("unknown_field")
 
-    def test_get_metadata_field_unique_values(self, document_store):
-        """Test get_metadata_field_unique_values returns distinct values and total count."""
-        docs = [
-            Document(id="gmv1", content="doc 1", embedding=[0.1, 0.2, 0.3], meta={"category": "apple", "priority": 1}),
-            Document(id="gmv2", content="doc 2", embedding=[0.2, 0.3, 0.4], meta={"category": "banana", "priority": 2}),
-            Document(id="gmv3", content="doc 3", embedding=[0.3, 0.4, 0.5], meta={"category": "apple", "priority": 3}),
-        ]
-        document_store.write_documents(docs)
-        values, total = document_store.get_metadata_field_unique_values("category", from_=0, size=10)
-        assert total == 2
-        assert set(values) == {"apple", "banana"}
-        assert len(values) == 2
-
-    def test_get_metadata_field_unique_values_pagination(self, document_store):
-        """Test get_metadata_field_unique_values with from_ and size."""
-        docs = [
-            Document(id=f"gmvp{i}", content=f"doc {i}", embedding=[0.1, 0.2, 0.3], meta={"category": f"cat_{i}"})
-            for i in range(5)
-        ]
-        document_store.write_documents(docs)
-        values, total = document_store.get_metadata_field_unique_values("category", from_=1, size=2)
-        assert total == 5
-        assert len(values) == 2
-        assert sorted(values)[0] >= "cat_0"
-
-    def test_get_metadata_field_unique_values_with_search_term(self, document_store):
-        """Test get_metadata_field_unique_values with search_term filter."""
-        docs = [
-            Document(id="gmvs1", content="doc 1", embedding=[0.1, 0.2, 0.3], meta={"category": "apple_pie"}),
-            Document(id="gmvs2", content="doc 2", embedding=[0.2, 0.3, 0.4], meta={"category": "banana"}),
-            Document(id="gmvs3", content="doc 3", embedding=[0.3, 0.4, 0.5], meta={"category": "apple_jam"}),
-        ]
-        document_store.write_documents(docs)
-        values, total = document_store.get_metadata_field_unique_values(
-            "category", search_term="apple", from_=0, size=10
-        )
-        assert total == 2
-        assert set(values) == {"apple_pie", "apple_jam"}
-
-    def test_get_metadata_field_unique_values_with_filters(self, document_store):
-        """Test get_metadata_field_unique_values restricts documents using the filters param."""
-        docs = [
-            Document(
-                id="gmvf1", content="doc 1", embedding=[0.1, 0.2, 0.3], meta={"category": "A", "status": "active"}
-            ),
-            Document(
-                id="gmvf2", content="doc 2", embedding=[0.2, 0.3, 0.4], meta={"category": "B", "status": "active"}
-            ),
-            Document(
-                id="gmvf3", content="doc 3", embedding=[0.3, 0.4, 0.5], meta={"category": "C", "status": "inactive"}
-            ),
-        ]
-        document_store.write_documents(docs)
-
-        filters = {"field": "meta.status", "operator": "==", "value": "active"}
-        values, total = document_store.get_metadata_field_unique_values("category", filters=filters)
-        assert set(values) == {"A", "B"}
-        assert total == 2
-
-    def test_get_metadata_field_unique_values_preserves_non_string_types(self, document_store):
-        """Non-string metadata values (e.g. ints) are returned in their original type, not stringified."""
-        docs = [
-            Document(id="gmvt1", content="doc 1", embedding=[0.1, 0.2, 0.3], meta={"priority": 1}),
-            Document(id="gmvt2", content="doc 2", embedding=[0.2, 0.3, 0.4], meta={"priority": 2}),
-            Document(id="gmvt3", content="doc 3", embedding=[0.3, 0.4, 0.5], meta={"priority": 1}),
-        ]
-        document_store.write_documents(docs)
-        values, total = document_store.get_metadata_field_unique_values("priority")
-        assert total == 2
-        assert set(values) == {1, 2}
-
-    def test_get_metadata_field_unique_values_unknown_field_raises(self, document_store):
-        """Test get_metadata_field_unique_values raises for unconfigured field."""
-        with pytest.raises(ValueError, match="not configured for filtering"):
-            document_store.get_metadata_field_unique_values("unknown_field")
-
     def test_count_unique_metadata_by_filter_invalid_field_raises(self, document_store):
         """Test count_unique_metadata_by_filter raises for unconfigured field."""
         document_store.write_documents(
@@ -837,6 +816,25 @@ class TestValkeyDocumentStoreStaticMethods:
         """Test _parse_metric static method with invalid metric."""
         with pytest.raises(ValueError, match="Unsupported metric: invalid"):
             ValkeyDocumentStore._parse_metric("invalid")
+
+    def test_build_filter_query_and_options_without_filters(self):
+        query, options = ValkeyDocumentStore._build_filter_query_and_options(None, 42, supported_fields={})
+
+        assert "KNN" not in query
+        assert query == ValkeyDocumentStore._MATCH_ALL_QUERY
+        assert options.limit.count == 42
+        assert not options.params
+
+    def test_build_filter_query_and_options_with_filters(self):
+        query, options = ValkeyDocumentStore._build_filter_query_and_options(
+            {"field": "meta.category", "operator": "==", "value": "news"},
+            7,
+            supported_fields={"meta_category": "tag"},
+        )
+
+        assert "KNN" not in query
+        assert "@meta_category:{news}" in query
+        assert options.limit.count == 7
 
     def test_to_float32_bytes(self):
         """Test _to_float32_bytes static method."""
@@ -1256,8 +1254,8 @@ def test_prepare_document_dict_validates_tag_field_type():
         store._prepare_document_dict(doc)
 
 
-def test_prepare_document_dict_validates_numeric_field_type():
-    """Test that numeric fields reject non-numeric values."""
+def test_prepare_document_dict_omits_non_numeric_value_from_index():
+    """Test that a non-numeric value for a numeric field is omitted from the index but kept in the payload."""
     store = ValkeyDocumentStore(
         index_name="test_validation",
         embedding_dim=3,
@@ -1265,8 +1263,10 @@ def test_prepare_document_dict_validates_numeric_field_type():
     )
     doc = Document(content="test", embedding=[0.1, 0.2, 0.3], meta={"priority": "high"})
 
-    with pytest.raises(ValueError, match="Field 'priority' expects numeric value but got str"):
-        store._prepare_document_dict(doc)
+    doc_dict = store._prepare_document_dict(doc)
+
+    assert doc_dict["meta_priority"] is None
+    assert doc_dict["payload"]["meta"]["priority"] == "high"
 
 
 @pytest.fixture
@@ -1461,6 +1461,111 @@ class TestValkeyDocumentStoreErrorPaths:
             }
             with pytest.raises(FilterError):
                 unit_store._embedding_retrieval([0.1, 0.2, 0.3], filters=bad_filters, limit=5)
+
+    @staticmethod
+    def _ft_search_result(*docs):
+        return [
+            len(docs),
+            {
+                f"unit_test:{doc['id']}".encode(): {
+                    b"payload": json.dumps(doc).encode(),
+                    b"vector": json.dumps([-10.0, -10.0, -10.0]).encode(),
+                }
+                for doc in docs
+            },
+        ]
+
+    def test_filter_documents_runs_a_filter_only_search(self, unit_store):
+        unit_store._client = MagicMock()
+        filters = {"field": "meta.category", "operator": "==", "value": "news"}
+        with (
+            patch.object(unit_store, "count_documents", return_value=2),
+            patch.object(ds_module, "sync_ft") as mock_ft,
+        ):
+            mock_ft.search.return_value = self._ft_search_result(
+                {"id": "a", "content": "doc a", "meta": {"category": "news"}, "score": 0.5},
+            )
+            documents = unit_store.filter_documents(filters)
+
+        _, index_name, query, options = mock_ft.search.call_args.args
+        assert index_name == "unit_test"
+        assert "KNN" not in query
+        assert "@meta_category:{news}" in query
+        assert options.limit.count == 2
+        assert [(doc.id, doc.score, doc.embedding) for doc in documents] == [("a", None, None)]
+
+    def test_filter_documents_skips_the_search_when_the_store_is_empty(self, unit_store):
+        unit_store._client = MagicMock()
+        with (
+            patch.object(unit_store, "count_documents", return_value=0),
+            patch.object(ds_module, "sync_ft") as mock_ft,
+        ):
+            assert unit_store.filter_documents() == []
+        mock_ft.search.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_filter_documents_async_runs_a_filter_only_search(self, unit_store):
+        search = AsyncMock(
+            return_value=self._ft_search_result({"id": "a", "content": "doc a", "meta": {}, "score": 0.5})
+        )
+        with (
+            patch.object(unit_store, "count_documents_async", AsyncMock(return_value=3)),
+            patch.object(unit_store, "_get_connection_async", AsyncMock(return_value=MagicMock())),
+            patch.object(ds_module.ft, "search", search),
+        ):
+            documents = await unit_store.filter_documents_async()
+
+        _, index_name, query, options = search.call_args.args
+        assert index_name == "unit_test"
+        assert query == ValkeyDocumentStore._MATCH_ALL_QUERY
+        assert options.limit.count == 3
+        assert [(doc.id, doc.score) for doc in documents] == [("a", None)]
+
+    @pytest.mark.asyncio
+    async def test_filter_documents_async_skips_the_search_when_the_store_is_empty(self, unit_store):
+        search = AsyncMock()
+        with (
+            patch.object(unit_store, "count_documents_async", AsyncMock(return_value=0)),
+            patch.object(ds_module.ft, "search", search),
+        ):
+            assert await unit_store.filter_documents_async() == []
+        search.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "config, expected",
+        [
+            ({b"search.max-nonvector-search-results-fetched": b"500"}, 500),
+            ({b"search.max-nonvector-search-results-fetched": b"0"}, None),  # 0 disables the cap
+            ({}, None),  # Valkey Search < 1.2.0 has no cap
+            (None, 100_000),  # CONFIG GET failed: assume the default
+        ],
+    )
+    def test_parse_nonvector_results_cap(self, config, expected):
+        assert ValkeyDocumentStore._parse_nonvector_results_cap(config) == expected
+
+    def test_filter_documents_raises_when_the_results_reach_the_server_cap(self, unit_store):
+        unit_store._client = MagicMock()
+        unit_store._client.config_get.return_value = {b"search.max-nonvector-search-results-fetched": b"1"}
+        with (
+            patch.object(unit_store, "count_documents", return_value=5),
+            patch.object(ds_module, "sync_ft") as mock_ft,
+        ):
+            mock_ft.search.return_value = self._ft_search_result({"id": "a", "content": "doc a", "meta": {}})
+            with pytest.raises(ValkeyDocumentStoreError, match="may be incomplete"):
+                unit_store.filter_documents()
+
+    @pytest.mark.asyncio
+    async def test_filter_documents_async_raises_when_the_results_reach_the_server_cap(self, unit_store):
+        client = MagicMock()
+        client.config_get = AsyncMock(return_value={b"search.max-nonvector-search-results-fetched": b"1"})
+        search = AsyncMock(return_value=self._ft_search_result({"id": "a", "content": "doc a", "meta": {}}))
+        with (
+            patch.object(unit_store, "count_documents_async", AsyncMock(return_value=5)),
+            patch.object(unit_store, "_get_connection_async", AsyncMock(return_value=client)),
+            patch.object(ds_module.ft, "search", search),
+        ):
+            with pytest.raises(ValkeyDocumentStoreError, match="may be incomplete"):
+                await unit_store.filter_documents_async()
 
     def test_write_documents_empty_list_returns_zero(self, unit_store, caplog):
         assert unit_store.write_documents([]) == 0

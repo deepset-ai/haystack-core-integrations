@@ -1,5 +1,86 @@
 # Changelog
 
+## [integrations/ollama-v7.2.2] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - keep the underlying error in OllamaDocumentEmbedder.run_async (#4357)
+
+
+## [integrations/ollama-v7.2.1] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - send tool_name with tool results (#4338)
+
+
+## [integrations/ollama-v7.2.0] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - apply init generation_kwargs in OllamaTextEmbedder and OllamaDocumentEmbedder (#4266)
+
+
+## [integrations/ollama-v7.1.1] - 2026-11-26
+
+### 🐛 Bug Fixes
+
+- Ollama - map done_reason "length" to finish_reason "length" (#4303)
+
+
+## [integrations/ollama-v7.1.0] - 2026-11-25
+
+### 🚀 Features
+
+- Strengthen Ollama retry mechanism (#4328)
+
+### 🐛 Bug Fixes
+
+- Ollama - handle streamed tool calls without arguments (#4315)
+
+
+## [integrations/ollama-v7.0.2] - 2026-10-16
+
+### 🐛 Bug Fixes
+
+- *(ollama)* Allow contentless assistant messages in the chat message converter (#4106)
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
+## [integrations/ollama-v7.0.1] - 2026-09-24
+
+### 🐛 Bug Fixes
+
+- Ollama - respect an empty runtime tools list (#3976)
+
+
+## [integrations/ollama-v7.0.0] - 2026-09-10
+
+### 🚀 Features
+
+- [**breaking**] Ollama - add lifecycle handling (#3931)
+
+### 🐛 Bug Fixes
+
+- Fix new issues raised by ruff 0.16.0 (#3670)
+
+### ⚙️ CI
+
+- Improve changelog generation; fix existing changelogs (#3883)
+
+### 🧹 Chores
+
+- Clarify how generation_kwargs passed in run are handled (#3805)
+- [**breaking**] Remove deprecated `OllamaGenerator` (use `OllamaChatGenerator` instead) (#3886)
+
+
 ## [integrations/ollama-v6.8.0] - 2026-07-09
 
 ### 🐛 Bug Fixes
@@ -31,10 +112,14 @@
 
 ### 🚀 Features
 
-- *(ollama)* Add dimensions parameter to OllamaDocumentEmbedder and OllamaTextEmbedder (#3322)
 - Ollama - accept str as ChatGenerator input; deprecate generator; rm generator example (#3388)
 
-### 🌀 Miscellaneous
+
+## [integrations/ollama-v6.5.0] - 2026-05-21
+
+### 🚀 Features
+
+- *(ollama)* Add dimensions parameter to OllamaDocumentEmbedder and OllamaTextEmbedder (#3322)
 
 
 ## [integrations/ollama-v6.4.0] - 2026-05-21
@@ -299,7 +384,6 @@
 
 ### 🌀 Miscellaneous
 
-- Chore: update changelog for `ollama-haystack==2.0.0` (#1214)
 - Chore: use class methods to create `ChatMessage` (#1222)
 
 ## [integrations/ollama-v2.0.0] - 2024-11-22
@@ -419,11 +503,16 @@
 
 ### 🌀 Miscellaneous
 
+- Ollama: improve test (#191)
+- Mount Ollama in haystack_integrations (#216)
+
+## [integrations/ollama-v0.0.2] - 2024-01-09
+
+### 🌀 Miscellaneous
+
 - Docs: Ollama docstrings update (#171)
 - Add example of OllamaGenerator (#170)
 - Ollama Chat Generator (#176)
-- Ollama: improve test (#191)
-- Mount Ollama in haystack_integrations (#216)
 
 ## [integrations/ollama-v0.0.1] - 2024-01-03
 

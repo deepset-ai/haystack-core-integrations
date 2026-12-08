@@ -9,7 +9,8 @@ from haystack import default_from_dict, default_to_dict, logging
 from haystack.dataclasses.document import Document
 from haystack.document_stores.errors import DocumentStoreError, DuplicateDocumentError
 from haystack.document_stores.types import DuplicatePolicy
-from haystack.utils.auth import Secret, deserialize_secrets_inplace
+from haystack.errors import FilterError
+from haystack.utils.auth import Secret
 from psycopg import AsyncConnection, Connection, Cursor, Error, IntegrityError
 from psycopg.cursor_async import AsyncCursor
 from psycopg.rows import DictRow, dict_row
@@ -21,6 +22,7 @@ from pgvector.psycopg import register_vector, register_vector_async
 
 from .converters import _from_haystack_to_pg_documents, _from_pg_to_haystack_documents
 from .filters import _convert_filters_to_where_clause_and_params, _validate_filters
+from .table_replacement import replace_table, replace_table_async
 
 logger = logging.getLogger(__name__)
 
@@ -221,7 +223,6 @@ class PgvectorDocumentStore:
         :returns:
             Deserialized component.
         """
-        deserialize_secrets_inplace(data["init_parameters"], ["connection_string"])
         return default_from_dict(cls, data)
 
     def close(self) -> None:
@@ -370,6 +371,47 @@ class PgvectorDocumentStore:
 
         return result
 
+    def _create_connection(self) -> Connection:
+        """
+        Opens a new connection to the PostgreSQL database.
+
+        Subclasses can override this method to connect differently (e.g. through a cloud provider's connector).
+        It must only open and return the connection: autocommit, the pgvector extension, vector type
+        registration, cursors, and table initialization are handled by `_ensure_db_setup`.
+
+        :raises DocumentStoreError: If the connection cannot be opened.
+        """
+        conn_str = self.connection_string.resolve_value() or ""
+        try:
+            return Connection.connect(conn_str)
+        except Error as e:
+            msg = (
+                "Failed to connect to PostgreSQL database.  Ensure the connection string follows the "
+                "PostgreSQL connection specification: "
+                "https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING."
+            )
+            raise DocumentStoreError(msg) from e
+
+    async def _create_connection_async(self) -> AsyncConnection:
+        """
+        Opens a new async connection to the PostgreSQL database.
+
+        Async counterpart of `_create_connection`, overridable in the same way. Everything else is handled by
+        `_ensure_db_setup_async`.
+
+        :raises DocumentStoreError: If the connection cannot be opened.
+        """
+        conn_str = self.connection_string.resolve_value() or ""
+        try:
+            return await AsyncConnection.connect(conn_str)
+        except Error as e:
+            msg = (
+                "Failed to connect to PostgreSQL database.  Ensure the connection string follows the "
+                "PostgreSQL connection specification: "
+                "https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING."
+            )
+            raise DocumentStoreError(msg) from e
+
     def _ensure_db_setup(self) -> None:
         """
         Ensures that the connection to the PostgreSQL database exists and is valid.
@@ -387,16 +429,7 @@ class PgvectorDocumentStore:
             except Error as e:
                 logger.debug("Failed to close connection: {e}", e=str(e))
 
-        conn_str = self.connection_string.resolve_value() or ""
-        try:
-            connection = Connection.connect(conn_str)
-        except Error as e:
-            msg = (
-                "Failed to connect to PostgreSQL database.  Ensure the connection string follows the "
-                "PostgreSQL connection specification: "
-                "https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING."
-            )
-            raise DocumentStoreError(msg) from e
+        connection = self._create_connection()
         connection.autocommit = True
         if self.create_extension:
             connection.execute("CREATE EXTENSION IF NOT EXISTS vector")
@@ -430,16 +463,7 @@ class PgvectorDocumentStore:
         if self._async_connection:
             await self._async_connection.close()
 
-        conn_str = self.connection_string.resolve_value() or ""
-        try:
-            async_connection = await AsyncConnection.connect(conn_str)
-        except Error as e:
-            msg = (
-                "Failed to connect to PostgreSQL database.  Ensure the connection string follows the "
-                "PostgreSQL connection specification: "
-                "https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING."
-            )
-            raise DocumentStoreError(msg) from e
+        async_connection = await self._create_connection_async()
         await async_connection.set_autocommit(True)
         if self.create_extension:
             await async_connection.execute("CREATE EXTENSION IF NOT EXISTS vector")
@@ -612,6 +636,176 @@ class PgvectorDocumentStore:
             error_msg=f"Could not delete table {self.schema_name}.{self.table_name} in PgvectorDocumentStore",
         )
 
+    def replace_table(
+        self,
+        staging_store: "PgvectorDocumentStore",
+        *,
+        backup_table_name: str | None = None,
+        lock_timeout_ms: int = 5000,
+    ) -> str:
+        """
+        Atomically replace this store's table with the table of a populated staging store.
+
+        Use this to rebuild a document store without downtime: write the new documents into a staging store, then
+        swap it in. Queries see either the old or the new documents, never a partially filled table. The former
+        table is kept as a backup until you drop it.
+
+        Requirements:
+        - `staging_store` must connect to the same PostgreSQL database and use the same `schema_name`,
+          `embedding_dimension`, `vector_type`, `vector_function`, `language`, and `search_strategy`, plus the same
+          `hnsw_index_creation_kwargs` with the `hnsw` search strategy.
+        - Index names are unique per schema, so `staging_store` needs its own `keyword_index_name` and, with the
+          `hnsw` search strategy, its own `hnsw_index_name`. A staging store with the default index names fails
+          when it creates its table.
+        - The staging table must already exist. This method never creates it.
+        - Pause writes to this store during the swap. A write that is in flight when the swap starts lands in the
+          backup table, not in the promoted one.
+
+        Locking: the swap takes an `ACCESS EXCLUSIVE` lock on both tables, so it first waits for running queries on
+        them to finish. While it waits, new reads and writes on both tables wait too. If the locks are not acquired
+        within `lock_timeout_ms`, nothing is changed. The renames themselves are fast.
+
+        After a successful swap, this store serves the promoted documents under its own table and index names, and
+        `staging_store` is repointed to the backup: its `table_name`, `keyword_index_name`, and, with the `hnsw`
+        search strategy, `hnsw_index_name` are set to the backup names. Call `staging_store.delete_table()` to
+        drop the former documents once you no longer need them. Because these attributes change,
+        `staging_store.to_dict()` also returns the backup names after the swap.
+
+        Don't create stores that serve queries with `recreate_table=True`. Any new instance with that setting, for
+        example in another process or a pipeline loaded from YAML, drops the live table when it first connects.
+
+        ### Usage example
+
+        ```python
+        from haystack import Document
+        from haystack_integrations.document_stores.pgvector import PgvectorDocumentStore
+
+        live_store = PgvectorDocumentStore(table_name="docs", embedding_dimension=768)
+        live_store.write_documents([Document(content="The current corpus")])  # already serving queries
+
+        # The staging store can reuse the same names on every rebuild: after a swap they are free again.
+        staging_store = PgvectorDocumentStore(
+            table_name="docs_staging",
+            embedding_dimension=768,
+            keyword_index_name="docs_staging_keyword_index",
+        )
+        staging_store.write_documents([Document(content="The rebuilt corpus")])
+
+        # Pause writes to live_store, then swap.
+        backup_table_name = live_store.replace_table(staging_store)
+
+        # live_store now serves the rebuilt corpus. staging_store points at the backup table.
+        staging_store.delete_table()
+        ```
+
+        :param staging_store: A populated store whose table replaces this store's table. Must meet the
+            requirements above.
+        :param backup_table_name: Name to keep the former table under. Must not exist yet. If not set, a unique
+            name of the form `<table_name>_backup_<suffix>` is generated.
+        :param lock_timeout_ms: How long to wait for the table locks, in milliseconds, before giving up. Reads and
+            writes on both tables also wait during this time. Must be a positive integer.
+        :returns: The name of the backup table that now holds the former documents.
+        :raises TypeError: If `lock_timeout_ms` is not an `int`.
+        :raises ValueError: If `staging_store` is configured incompatibly with this store as described in the
+            requirements above, connects to a different database, or if `backup_table_name` is invalid or
+            `lock_timeout_ms` is not positive.
+        :raises DocumentStoreError: If either table doesn't exist, the tables have different columns or
+            constraints, an expected index is missing, `backup_table_name` or a generated backup index name is
+            already taken, the locks are not acquired within `lock_timeout_ms`, or the database reports another
+            error. In every case the swap is rolled back and nothing is changed.
+        """
+        return replace_table(
+            self,
+            staging_store,
+            backup_table_name=backup_table_name,
+            lock_timeout_ms=lock_timeout_ms,
+        )
+
+    async def replace_table_async(
+        self,
+        staging_store: "PgvectorDocumentStore",
+        *,
+        backup_table_name: str | None = None,
+        lock_timeout_ms: int = 5000,
+    ) -> str:
+        """
+        Asynchronously and atomically replace this store's table with the table of a populated staging store.
+
+        Use this to rebuild a document store without downtime: write the new documents into a staging store, then
+        swap it in. Queries see either the old or the new documents, never a partially filled table. The former
+        table is kept as a backup until you drop it.
+
+        Requirements:
+        - `staging_store` must connect to the same PostgreSQL database and use the same `schema_name`,
+          `embedding_dimension`, `vector_type`, `vector_function`, `language`, and `search_strategy`, plus the same
+          `hnsw_index_creation_kwargs` with the `hnsw` search strategy.
+        - Index names are unique per schema, so `staging_store` needs its own `keyword_index_name` and, with the
+          `hnsw` search strategy, its own `hnsw_index_name`. A staging store with the default index names fails
+          when it creates its table.
+        - The staging table must already exist. This method never creates it.
+        - Pause writes to this store during the swap. A write that is in flight when the swap starts lands in the
+          backup table, not in the promoted one.
+
+        Locking: the swap takes an `ACCESS EXCLUSIVE` lock on both tables, so it first waits for running queries on
+        them to finish. While it waits, new reads and writes on both tables wait too. If the locks are not acquired
+        within `lock_timeout_ms`, nothing is changed. The renames themselves are fast.
+
+        After a successful swap, this store serves the promoted documents under its own table and index names, and
+        `staging_store` is repointed to the backup: its `table_name`, `keyword_index_name`, and, with the `hnsw`
+        search strategy, `hnsw_index_name` are set to the backup names. Call `staging_store.delete_table_async()` to
+        drop the former documents once you no longer need them. Because these attributes change,
+        `staging_store.to_dict()` also returns the backup names after the swap.
+
+        Don't create stores that serve queries with `recreate_table=True`. Any new instance with that setting, for
+        example in another process or a pipeline loaded from YAML, drops the live table when it first connects.
+
+        ### Usage example
+
+        ```python
+        from haystack import Document
+        from haystack_integrations.document_stores.pgvector import PgvectorDocumentStore
+
+        live_store = PgvectorDocumentStore(table_name="docs", embedding_dimension=768)
+        await live_store.write_documents_async([Document(content="The current corpus")])  # already serving queries
+
+        # The staging store can reuse the same names on every rebuild: after a swap they are free again.
+        staging_store = PgvectorDocumentStore(
+            table_name="docs_staging",
+            embedding_dimension=768,
+            keyword_index_name="docs_staging_keyword_index",
+        )
+        await staging_store.write_documents_async([Document(content="The rebuilt corpus")])
+
+        # Pause writes to live_store, then swap.
+        backup_table_name = await live_store.replace_table_async(staging_store)
+
+        # live_store now serves the rebuilt corpus. staging_store points at the backup table.
+        await staging_store.delete_table_async()
+        ```
+
+        :param staging_store: A populated store whose table replaces this store's table. Must meet the
+            requirements above.
+        :param backup_table_name: Name to keep the former table under. Must not exist yet. If not set, a unique
+            name of the form `<table_name>_backup_<suffix>` is generated.
+        :param lock_timeout_ms: How long to wait for the table locks, in milliseconds, before giving up. Reads and
+            writes on both tables also wait during this time. Must be a positive integer.
+        :returns: The name of the backup table that now holds the former documents.
+        :raises TypeError: If `lock_timeout_ms` is not an `int`.
+        :raises ValueError: If `staging_store` is configured incompatibly with this store as described in the
+            requirements above, connects to a different database, or if `backup_table_name` is invalid or
+            `lock_timeout_ms` is not positive.
+        :raises DocumentStoreError: If either table doesn't exist, the tables have different columns or
+            constraints, an expected index is missing, `backup_table_name` or a generated backup index name is
+            already taken, the locks are not acquired within `lock_timeout_ms`, or the database reports another
+            error. In every case the swap is rolled back and nothing is changed.
+        """
+        return await replace_table_async(
+            self,
+            staging_store,
+            backup_table_name=backup_table_name,
+            lock_timeout_ms=lock_timeout_ms,
+        )
+
     def _build_hnsw_queries(self) -> tuple[Composed | None, SQL, Composed, Composed]:
         """Common method to build all HNSW-related SQL queries"""
 
@@ -655,8 +849,10 @@ class PgvectorDocumentStore:
             k: v for k, v in self.hnsw_index_creation_kwargs.items() if k in HNSW_INDEX_CREATION_VALID_KWARGS
         }
         if valid_kwargs:
-            kwargs_str = ", ".join(f"{k} = {v}" for k, v in valid_kwargs.items())
-            sql_create_hnsw_index += SQL(" WITH ({})").format(SQL(kwargs_str))
+            # the names are allowlisted; pass the values as literals, so they are never interpreted as SQL
+            sql_create_hnsw_index += SQL(" WITH ({})").format(
+                SQL(", ").join(SQL("{} = {}").format(SQL(k), SQLLiteral(v)) for k, v in valid_kwargs.items())
+            )
 
         return sql_set_hnsw_ef_search, sql_hnsw_index_exists, sql_drop_hnsw_index, sql_create_hnsw_index
 
@@ -923,7 +1119,7 @@ class PgvectorDocumentStore:
             )
             raise DocumentStoreError(error_msg) from e
 
-        # get the number of the inserted documents, inspired by psycopg3 docs
+        # executemany(returning=True) yields one result set per document, so walk them all with nextset()
         # https://www.psycopg.org/psycopg3/docs/api/cursors.html#psycopg.Cursor.executemany
         written_docs = 0
         while True:
@@ -980,9 +1176,14 @@ class PgvectorDocumentStore:
             )
             raise DocumentStoreError(error_msg) from e
 
+        # executemany(returning=True) yields one result set per document, so walk them all with nextset()
+        # https://www.psycopg.org/psycopg3/docs/api/cursors.html#psycopg.Cursor.executemany
         written_docs = 0
-        async for _ in self._async_cursor:
-            written_docs += 1
+        while True:
+            if await self._async_cursor.fetchone():
+                written_docs += 1
+            if not self._async_cursor.nextset():
+                break
 
         return written_docs
 
@@ -995,18 +1196,19 @@ class PgvectorDocumentStore:
         if not document_ids:
             return
 
-        document_ids_str = ", ".join(f"'{document_id}'" for document_id in document_ids)
-
-        delete_sql = SQL("DELETE FROM {schema_name}.{table_name} WHERE id IN ({document_ids_str})").format(
+        # pass the ids as a bound parameter, so they are never interpreted as SQL
+        delete_sql = SQL("DELETE FROM {schema_name}.{table_name} WHERE id = ANY(%s)").format(
             schema_name=Identifier(self.schema_name),
             table_name=Identifier(self.table_name),
-            document_ids_str=SQL(document_ids_str),
         )
 
         self._ensure_db_setup()
         assert self._cursor is not None
         self._execute_sql(
-            cursor=self._cursor, sql_query=delete_sql, error_msg="Could not delete documents from PgvectorDocumentStore"
+            cursor=self._cursor,
+            sql_query=delete_sql,
+            params=(document_ids,),
+            error_msg="Could not delete documents from PgvectorDocumentStore",
         )
 
     async def delete_documents_async(self, document_ids: list[str]) -> None:
@@ -1018,12 +1220,10 @@ class PgvectorDocumentStore:
         if not document_ids:
             return
 
-        document_ids_str = ", ".join(f"'{document_id}'" for document_id in document_ids)
-
-        delete_sql = SQL("DELETE FROM {schema_name}.{table_name} WHERE id IN ({document_ids_str})").format(
+        # pass the ids as a bound parameter, so they are never interpreted as SQL
+        delete_sql = SQL("DELETE FROM {schema_name}.{table_name} WHERE id = ANY(%s)").format(
             schema_name=Identifier(self.schema_name),
             table_name=Identifier(self.table_name),
-            document_ids_str=SQL(document_ids_str),
         )
 
         await self._ensure_db_setup_async()
@@ -1031,6 +1231,7 @@ class PgvectorDocumentStore:
         await self._execute_sql_async(
             cursor=self._async_cursor,
             sql_query=delete_sql,
+            params=(document_ids,),
             error_msg="Could not delete documents from PgvectorDocumentStore",
         )
 
@@ -1073,18 +1274,21 @@ class PgvectorDocumentStore:
         :param filters: The filters to apply to select documents for deletion.
             For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
         :returns: The number of documents deleted.
+        :raises FilterError: If `filters` is empty. Use `delete_all_documents()` to delete everything.
         """
         _validate_filters(filters)
+        if not filters:
+            # An empty filter would compile to an unqualified DELETE and empty the table
+            msg = "delete_by_filter requires a non-empty filter. Use delete_all_documents() to delete every document."
+            raise FilterError(msg)
 
         delete_sql = SQL("DELETE FROM {schema_name}.{table_name}").format(
             schema_name=Identifier(self.schema_name),
             table_name=Identifier(self.table_name),
         )
 
-        params = ()
-        if filters:
-            sql_where_clause, params = _convert_filters_to_where_clause_and_params(filters)
-            delete_sql += sql_where_clause
+        sql_where_clause, params = _convert_filters_to_where_clause_and_params(filters)
+        delete_sql += sql_where_clause
 
         self._ensure_db_setup()
         assert self._cursor is not None
@@ -1115,18 +1319,24 @@ class PgvectorDocumentStore:
         :param filters: The filters to apply to select documents for deletion.
             For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
         :returns: The number of documents deleted.
+        :raises FilterError: If `filters` is empty. Use `delete_all_documents_async()` to delete everything.
         """
         _validate_filters(filters)
+        if not filters:
+            # An empty filter would compile to an unqualified DELETE and empty the table
+            msg = (
+                "delete_by_filter_async requires a non-empty filter. "
+                "Use delete_all_documents_async() to delete every document."
+            )
+            raise FilterError(msg)
 
         delete_sql = SQL("DELETE FROM {schema_name}.{table_name}").format(
             schema_name=Identifier(self.schema_name),
             table_name=Identifier(self.table_name),
         )
 
-        params = ()
-        if filters:
-            sql_where_clause, params = _convert_filters_to_where_clause_and_params(filters)
-            delete_sql += sql_where_clause
+        sql_where_clause, params = _convert_filters_to_where_clause_and_params(filters)
+        delete_sql += sql_where_clause
 
         await self._ensure_db_setup_async()
         assert self._async_cursor is not None
@@ -1366,26 +1576,31 @@ class PgvectorDocumentStore:
             msg = f"vector_function must be one of {VALID_VECTOR_FUNCTIONS}, but got {vector_function}"
             raise ValueError(msg)
 
-        # the vector must be a string with this format: "'[3,1,2]'"
-        query_embedding_for_postgres = f"'[{','.join(str(el) for el in query_embedding)}]'"
+        # the vector must be a string with this format: "'[3.0,1.0,2.0]'"; the elements are converted to floats
+        # and the string is passed as a literal, so it is never interpreted as SQL
+        try:
+            query_embedding_for_postgres = SQLLiteral(f"[{','.join(str(float(el)) for el in query_embedding)}]")
+        except (TypeError, ValueError) as e:
+            msg = "query_embedding must be a list of floats"
+            raise TypeError(msg) from e
 
         # to compute the scores, we use the approach described in pgvector README:
         # https://github.com/pgvector/pgvector?tab=readme-ov-file#distances
         # cosine_similarity and inner_product are modified from the result of the operator
         if vector_function == "cosine_similarity":
-            score_definition = f"1 - (embedding <=> {query_embedding_for_postgres}) AS score"
-            order_by_definition = f"embedding <=> {query_embedding_for_postgres}"
+            score_definition = SQL("1 - (embedding <=> {}) AS score").format(query_embedding_for_postgres)
+            order_by_definition = SQL("embedding <=> {}").format(query_embedding_for_postgres)
         elif vector_function == "inner_product":
-            score_definition = f"(embedding <#> {query_embedding_for_postgres}) * -1 AS score"
-            order_by_definition = f"embedding <#> {query_embedding_for_postgres}"
+            score_definition = SQL("(embedding <#> {}) * -1 AS score").format(query_embedding_for_postgres)
+            order_by_definition = SQL("embedding <#> {}").format(query_embedding_for_postgres)
         elif vector_function == "l2_distance":
-            score_definition = f"embedding <-> {query_embedding_for_postgres} AS score"
-            order_by_definition = f"embedding <-> {query_embedding_for_postgres}"
+            score_definition = SQL("embedding <-> {} AS score").format(query_embedding_for_postgres)
+            order_by_definition = SQL("embedding <-> {}").format(query_embedding_for_postgres)
 
         sql_select = SQL("SELECT *, {score} FROM {schema_name}.{table_name}").format(
             schema_name=Identifier(self.schema_name),
             table_name=Identifier(self.table_name),
-            score=SQL(score_definition),
+            score=score_definition,
         )
 
         sql_where_clause: Composed | SQL = SQL("")
@@ -1395,7 +1610,7 @@ class PgvectorDocumentStore:
 
         sql_sort = SQL(" ORDER BY {order_by} ASC LIMIT {top_k}").format(
             top_k=SQLLiteral(top_k),
-            order_by=SQL(order_by_definition),
+            order_by=order_by_definition,
         )
 
         sql_query = sql_select + sql_where_clause + sql_sort
@@ -1950,6 +2165,9 @@ class PgvectorDocumentStore:
         # Use the `->` (jsonb) operator rather than `->>` (text) so DISTINCT/ORDER BY operate on the
         # value's original JSON type (numbers sort numerically, not lexicographically) and psycopg
         # decodes the result to its native Python type instead of a string.
+        #
+        # Not fixable here: JSONB equality treats a whole-number float (1.0) as identical to a
+        # numerically equal int (1), so DISTINCT still collapses them - see this method's docstring.
         sql_select = SQL("SELECT DISTINCT meta->{} AS value").format(field_literal)
         sql_from = SQL(" FROM {schema_name}.{table_name}").format(
             schema_name=Identifier(self.schema_name), table_name=Identifier(self.table_name)
@@ -1965,8 +2183,8 @@ class PgvectorDocumentStore:
 
         if search_term:
             # Case-insensitive substring match against the metadata field's own (text) value.
-            sql_where += SQL(" AND meta->>{} ILIKE %s").format(field_literal)
-            params += (f"%{search_term}%",)
+            sql_where += SQL(" AND strpos(lower(meta->>{}), lower(%s)) > 0").format(field_literal)
+            params += (search_term,)
 
         # count query
         sql_count = SQL("SELECT COUNT(DISTINCT meta->{} ) AS total").format(field_literal)
@@ -2005,6 +2223,12 @@ class PgvectorDocumentStore:
     ) -> tuple[list[Any], int]:
         """
         Returns unique values for a given metadata field, optionally filtered by a search term.
+
+        **Note**: values of different JSON type categories are kept distinct - a string, a number and
+        a boolean never collapse into each other, even when they share a textual form (e.g. the string
+        `"1"` and the number `1`). One exception: the ``meta`` column is JSONB, whose equality treats a
+        whole-number float (`1.0`) as identical to a numerically equal int (`1`), so those two collapse
+        into a single value. Floats with a fractional part (e.g. `1.5`) are unaffected.
 
         :param metadata_field: The name of the metadata field. Can include or omit the "meta." prefix.
         :param search_term: Optional search term to filter unique values by a case-insensitive substring
@@ -2051,6 +2275,12 @@ class PgvectorDocumentStore:
     ) -> tuple[list[Any], int]:
         """
         Asynchronously returns unique values for a given metadata field, optionally filtered by a search term.
+
+        **Note**: values of different JSON type categories are kept distinct - a string, a number and
+        a boolean never collapse into each other, even when they share a textual form (e.g. the string
+        `"1"` and the number `1`). One exception: the ``meta`` column is JSONB, whose equality treats a
+        whole-number float (`1.0`) as identical to a numerically equal int (`1`), so those two collapse
+        into a single value. Floats with a fractional part (e.g. `1.5`) are unaffected.
 
         :param metadata_field: The name of the metadata field. Can include or omit the "meta." prefix.
         :param search_term: Optional search term to filter unique values by a case-insensitive substring

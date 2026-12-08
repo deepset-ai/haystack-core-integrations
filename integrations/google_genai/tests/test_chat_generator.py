@@ -5,9 +5,10 @@
 import asyncio
 import json
 import os
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
+from google.genai import types
 from haystack.components.agents import Agent
 from haystack.components.generators.utils import print_streaming_chunk
 from haystack.dataclasses import (
@@ -103,11 +104,27 @@ def test_supported_models_is_non_empty_list_of_strings():
     assert all(isinstance(model, str) and model for model in GoogleGenAIChatGenerator.SUPPORTED_MODELS)
 
 
+def _parallel_call_stream_chunks():
+    """Chunks shaped like a Gemini 3 stream where each parallel function call arrives in its own chunk."""
+
+    def google_chunk(parts, finish_reason=None):
+        return types.GenerateContentResponse(
+            candidates=[types.Candidate(content=types.Content(role="model", parts=parts), finish_reason=finish_reason)]
+        )
+
+    return [
+        google_chunk([types.Part(text="Let me check both cities.")]),
+        google_chunk([types.Part(function_call=types.FunctionCall(id="c1", name="weather", args={"city": "Paris"}))]),
+        google_chunk([types.Part(function_call=types.FunctionCall(id="c2", name="weather", args={"city": "Berlin"}))]),
+        google_chunk([types.Part(text="")], finish_reason=types.FinishReason.STOP),
+    ]
+
+
 class TestGoogleGenAIChatGeneratorInitSerDe:
     def test_init_default(self, monkeypatch):
         monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
         component = GoogleGenAIChatGenerator()
-        assert component._model == "gemini-2.5-flash"
+        assert component._model == "gemini-3.8-flash"
         assert component._generation_kwargs == {}
         assert component._safety_settings == []
         assert component._streaming_callback is None
@@ -116,21 +133,16 @@ class TestGoogleGenAIChatGeneratorInitSerDe:
         assert component._api_key.resolve_value() == "test-api-key"
         assert component._timeout is None
         assert component._max_retries is None
+        assert component._client is None
+        assert component._async_client is None
 
-    def test_init_fail_wo_api_key(self, monkeypatch):
-        monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-        with pytest.raises(ValueError):
-            GoogleGenAIChatGenerator()
-
-    def test_init_fail_with_duplicate_tool_names(self, monkeypatch, tools):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_init_fail_with_duplicate_tool_names(self, tools):
         duplicate_tools = [tools[0], tools[0]]
         with pytest.raises(ValueError):
             GoogleGenAIChatGenerator(tools=duplicate_tools)
 
-    def test_init_with_parameters(self, monkeypatch):
+    def test_init_with_parameters(self):
         tool = Tool(name="name", description="description", parameters={"x": {"type": "string"}}, function=weather)
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key-from-env")
         component = GoogleGenAIChatGenerator(
             api_key=Secret.from_token("test-api-key-from-env"),
             model="gemini-2.5-flash",
@@ -151,16 +163,13 @@ class TestGoogleGenAIChatGeneratorInitSerDe:
         assert component._timeout == 30.0
         assert component._max_retries == 5
 
-    def test_init_with_toolset(self, tools, monkeypatch):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_init_with_toolset(self, tools):
         toolset = Toolset(tools)
         generator = GoogleGenAIChatGenerator(tools=toolset)
         assert generator._tools == toolset
 
-    def test_init_with_mixed_tools_and_toolsets(self, monkeypatch):
+    def test_init_with_mixed_tools_and_toolsets(self):
         """Test initialization with a mixed list of Tools and Toolsets."""
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
-
         tool1 = Tool(
             name="tool1",
             description="First tool",
@@ -192,8 +201,7 @@ class TestGoogleGenAIChatGeneratorInitSerDe:
         assert isinstance(generator._tools[1], Toolset)
         assert isinstance(generator._tools[2], Tool)
 
-    def test_to_dict_with_toolset(self, tools, monkeypatch):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_to_dict_with_toolset(self, tools):
         toolset = Toolset(tools)
         generator = GoogleGenAIChatGenerator(tools=toolset)
         data = generator.to_dict()
@@ -204,8 +212,7 @@ class TestGoogleGenAIChatGeneratorInitSerDe:
         assert data["init_parameters"]["timeout"] is None
         assert data["init_parameters"]["max_retries"] is None
 
-    def test_from_dict_with_toolset(self, tools, monkeypatch):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_from_dict_with_toolset(self, tools):
         toolset = Toolset(tools)
         component = GoogleGenAIChatGenerator(tools=toolset)
         data = component.to_dict()
@@ -216,10 +223,8 @@ class TestGoogleGenAIChatGeneratorInitSerDe:
         assert len(deserialized_component._tools) == len(tools)
         assert all(isinstance(tool, Tool) for tool in deserialized_component._tools)
 
-    def test_serde_with_mixed_tools_and_toolsets(self, monkeypatch):
+    def test_serde_with_mixed_tools_and_toolsets(self):
         """Test serialization/deserialization with mixed Tools and Toolsets."""
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
-
         tool1 = Tool(
             name="tool1",
             description="First tool",
@@ -253,9 +258,8 @@ class TestGoogleGenAIChatGeneratorInitSerDe:
         assert restored._tools[0].name == "tool1"
         assert len(restored._tools[1]) == 1
 
-    def test_to_dict_with_response_format_pydantic(self, monkeypatch):
+    def test_to_dict_with_response_format_pydantic(self):
         """Test that to_dict serializes a Pydantic response_format to a JSON schema dict."""
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
 
         class City(BaseModel):
             name: str
@@ -277,20 +281,16 @@ class TestGoogleGenAIChatGeneratorInitSerDe:
             "type": "object",
         }
 
-    def test_to_dict_with_response_format_dict(self, monkeypatch):
+    def test_to_dict_with_response_format_dict(self):
         """Test that to_dict preserves a dict response_format as is."""
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
-
         schema = {"type": "object", "properties": {"name": {"type": "string"}}}
         generator = GoogleGenAIChatGenerator(generation_kwargs={"response_format": schema})
         data = generator.to_dict()
 
         assert data["init_parameters"]["generation_kwargs"]["response_format"] == schema
 
-    def test_serde_with_response_format(self, monkeypatch):
+    def test_serde_with_response_format(self):
         """Test serialization/deserialization round-trip with response_format."""
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
-
         schema = {"type": "object", "properties": {"name": {"type": "string"}}}
         generator = GoogleGenAIChatGenerator(generation_kwargs={"response_format": schema, "temperature": 0.5})
         data = generator.to_dict()
@@ -300,23 +300,129 @@ class TestGoogleGenAIChatGeneratorInitSerDe:
         assert restored._generation_kwargs["temperature"] == 0.5
 
 
+class TestComponentLifecycle:
+    def test_key_resolved_at_warm_up_not_init(self, monkeypatch):
+        monkeypatch.delenv("MISSING_GOOGLE_API_KEY", raising=False)
+        component = GoogleGenAIChatGenerator(api_key=Secret.from_env_var("MISSING_GOOGLE_API_KEY"))
+
+        with pytest.raises(ValueError, match="MISSING_GOOGLE_API_KEY"):
+            component.warm_up()
+
+    @patch("haystack_integrations.components.generators.google_genai.chat.chat_generator._get_client")
+    def test_sync_lifecycle(self, mock_get_client):
+        component = GoogleGenAIChatGenerator(api_key=Secret.from_token("test-api-key"))
+        client = mock_get_client.return_value
+
+        component.warm_up()
+        assert component._client is client
+        assert component._async_client is None
+
+        component.close()
+        client.close.assert_called_once_with()
+        assert component._client is None
+
+        component.warm_up()
+        assert mock_get_client.call_count == 2
+
+    @patch("haystack_integrations.components.generators.google_genai.chat.chat_generator._get_client")
+    async def test_async_lifecycle(self, mock_get_client):
+        component = GoogleGenAIChatGenerator(api_key=Secret.from_token("test-api-key"))
+        client = mock_get_client.return_value
+        client.aclose = AsyncMock()
+
+        await component.warm_up_async()
+        assert component._async_client is client
+        assert component._client is None
+
+        await component.close_async()
+        client.aclose.assert_awaited_once_with()
+        assert component._async_client is None
+
+        await component.warm_up_async()
+        assert mock_get_client.call_count == 2
+
+    @patch("haystack_integrations.components.generators.google_genai.chat.chat_generator._get_client")
+    def test_warm_up_is_idempotent(self, mock_get_client):
+        component = GoogleGenAIChatGenerator(api_key=Secret.from_token("test-api-key"))
+        component.warm_up()
+        component.warm_up()
+        mock_get_client.assert_called_once_with(
+            api_key=component._api_key,
+            api="gemini",
+            vertex_ai_project=None,
+            vertex_ai_location=None,
+            timeout=None,
+            max_retries=None,
+        )
+
+    @patch("haystack_integrations.components.generators.google_genai.chat.chat_generator._get_client")
+    async def test_warm_up_async_is_idempotent(self, mock_get_client):
+        component = GoogleGenAIChatGenerator(api_key=Secret.from_token("test-api-key"))
+        await component.warm_up_async()
+        await component.warm_up_async()
+        mock_get_client.assert_called_once()
+
+    async def test_close_is_safe_without_warm_up(self):
+        component = GoogleGenAIChatGenerator(api_key=Secret.from_token("test-api-key"))
+        component.close()
+        await component.close_async()
+        assert component._client is None
+        assert component._async_client is None
+
+    @patch("haystack_integrations.components.generators.google_genai.chat.chat_generator._get_client")
+    async def test_close_and_close_async_are_independent(self, mock_get_client):
+        sync_client = MagicMock()
+        async_client = MagicMock()
+        async_client.aclose = AsyncMock()
+        mock_get_client.side_effect = [sync_client, async_client]
+        component = GoogleGenAIChatGenerator(api_key=Secret.from_token("test-api-key"))
+        component.warm_up()
+        await component.warm_up_async()
+
+        component.close()
+        assert component._client is None
+        assert component._async_client is async_client
+        async_client.aclose.assert_not_awaited()
+
+        await component.close_async()
+        assert component._async_client is None
+        sync_client.close.assert_called_once_with()
+
+
 class TestGoogleGenAIChatGeneratorRun:
-    def test_run_non_streaming(self, monkeypatch, mock_response):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_run_non_streaming(self, mock_response):
         component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
         component._client.models.generate_content = Mock(return_value=mock_response)
 
         results = component.run([ChatMessage.from_user("What's the capital of France?")])
 
         assert len(results["replies"]) == 1
         assert results["replies"][0].text == "Hello"
-        assert results["replies"][0].meta["model"] == "gemini-2.5-flash"
+        assert results["replies"][0].meta["model"] == "gemini-3.8-flash"
         assert results["replies"][0].meta["finish_reason"] == "stop"
         component._client.models.generate_content.assert_called_once()
 
-    def test_run_streaming(self, monkeypatch, mock_streaming_chunk):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    @pytest.mark.parametrize(
+        "response",
+        [
+            {"candidates": [{"finish_reason": "RECITATION"}]},
+            {"prompt_feedback": {"block_reason": "SAFETY"}},
+            {"prompt_feedback": {"block_reason": "OTHER"}},
+        ],
+    )
+    def test_run_content_filter(self, response):
         component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
+        component._client.models.generate_content.return_value = types.GenerateContentResponse.model_validate(response)
+
+        reply = component.run("Hello")["replies"][0]
+
+        assert reply.meta["finish_reason"] == "content_filter"
+
+    def test_run_streaming(self, mock_streaming_chunk):
+        component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
 
         chunks = [mock_streaming_chunk(text="Hello"), mock_streaming_chunk(text=" world", finish_reason="STOP")]
         component._client.models.generate_content_stream = Mock(return_value=iter(chunks))
@@ -336,9 +442,80 @@ class TestGoogleGenAIChatGeneratorRun:
         assert " world" in results["replies"][0].text
         assert len(callback_chunks) == 2
 
-    def test_run_extracts_system_message(self, monkeypatch, mock_response):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    @pytest.mark.parametrize(
+        "response",
+        [
+            {"candidates": [{"finish_reason": "RECITATION"}]},
+            {"prompt_feedback": {"block_reason": "SAFETY"}},
+            {"prompt_feedback": {"block_reason": "OTHER"}},
+        ],
+    )
+    def test_run_streaming_content_filter(self, response):
         component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
+        chunk = types.GenerateContentResponse.model_validate(response)
+        component._client.models.generate_content_stream.return_value = iter([chunk])
+        chunks = []
+
+        reply = component.run("Hello", streaming_callback=chunks.append)["replies"][0]
+
+        assert [chunk.finish_reason for chunk in chunks] == ["content_filter"]
+        assert reply.meta["finish_reason"] == "content_filter"
+
+    def test_run_streaming_gemini_3_tool_call_finish_reason(self):
+        """
+        Gemini 3 models send the terminal "STOP" in its own chunk, after the one holding the function call.
+        Both the streamed chunk and the aggregated reply must report "tool_calls".
+        """
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash")
+        component._client = MagicMock()
+
+        def google_chunk(parts, finish_reason=None):
+            return types.GenerateContentResponse(
+                candidates=[
+                    types.Candidate(content=types.Content(role="model", parts=parts), finish_reason=finish_reason)
+                ]
+            )
+
+        raw_chunks = [
+            google_chunk([types.Part(text="Checking the weather", thought=True)]),
+            google_chunk([types.Part(function_call=types.FunctionCall(name="weather", args={"city": "Paris"}))]),
+            google_chunk([], finish_reason=types.FinishReason.STOP),
+        ]
+        component._client.models.generate_content_stream = Mock(return_value=iter(raw_chunks))
+
+        callback_chunks = []
+        results = component.run(
+            [ChatMessage.from_user("What's the weather in Paris?")],
+            streaming_callback=callback_chunks.append,
+        )
+
+        # The terminal chunk handed to the callback carries the remapped finish reason
+        assert callback_chunks[-1].finish_reason == "tool_calls"
+        assert results["replies"][0].meta["finish_reason"] == "tool_calls"
+        assert results["replies"][0].tool_calls[0].tool_name == "weather"
+
+    def test_run_streaming_parallel_tool_calls_in_separate_chunks(self):
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash")
+        component._client = MagicMock()
+        component._client.models.generate_content_stream = Mock(return_value=iter(_parallel_call_stream_chunks()))
+
+        callback_chunks = []
+        results = component.run(
+            [ChatMessage.from_user("Weather in Paris and Berlin?")], streaming_callback=callback_chunks.append
+        )
+
+        reply = results["replies"][0]
+        assert [(tc.id, tc.tool_name, tc.arguments) for tc in reply.tool_calls] == [
+            ("c1", "weather", {"city": "Paris"}),
+            ("c2", "weather", {"city": "Berlin"}),
+        ]
+        assert reply.meta["finish_reason"] == "tool_calls"
+        assert [c.tool_calls[0].index for c in callback_chunks if c.tool_calls] == [0, 1]
+
+    def test_run_extracts_system_message(self, mock_response):
+        component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
         component._client.models.generate_content = Mock(return_value=mock_response)
 
         messages = [
@@ -354,9 +531,9 @@ class TestGoogleGenAIChatGeneratorRun:
         contents = call_kwargs.kwargs.get("contents") or call_kwargs[1].get("contents")
         assert len(contents) == 1
 
-    def test_run_with_tools_passes_tools_to_config(self, monkeypatch, mock_response, tools):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_run_with_tools_passes_tools_to_config(self, mock_response, tools):
         component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
         component._client.models.generate_content = Mock(return_value=mock_response)
 
         component.run([ChatMessage.from_user("Weather in Paris?")], tools=tools)
@@ -365,10 +542,23 @@ class TestGoogleGenAIChatGeneratorRun:
         config = call_kwargs.kwargs.get("config") or call_kwargs[1].get("config")
         assert config.tools is not None
 
-    def test_run_with_safety_settings(self, monkeypatch, mock_response):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_run_with_empty_tools_override(self, mock_response, tools):
+        # an empty runtime list must disable the init tools for this call, not fall back to them;
+        # generation_kwargs keeps a config object in the request so its tools can be inspected
+        component = GoogleGenAIChatGenerator(tools=tools, generation_kwargs={"temperature": 0.5})
+        component._client = MagicMock()
+        component._client.models.generate_content = Mock(return_value=mock_response)
+
+        component.run([ChatMessage.from_user("Weather in Paris?")])
+        assert component._client.models.generate_content.call_args.kwargs["config"].tools is not None
+
+        component.run([ChatMessage.from_user("Weather in Paris?")], tools=[])
+        assert component._client.models.generate_content.call_args.kwargs["config"].tools is None
+
+    def test_run_with_safety_settings(self, mock_response):
         safety = [{"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_MEDIUM_AND_ABOVE"}]
         component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
         component._client.models.generate_content = Mock(return_value=mock_response)
 
         component.run([ChatMessage.from_user("Hello")], safety_settings=safety)
@@ -378,9 +568,9 @@ class TestGoogleGenAIChatGeneratorRun:
         assert len(config.safety_settings) == 1
         assert config.safety_settings[0].category == "HARM_CATEGORY_HARASSMENT"
 
-    def test_run_with_generation_kwargs(self, monkeypatch, mock_response):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_run_with_generation_kwargs(self, mock_response):
         component = GoogleGenAIChatGenerator(generation_kwargs={"temperature": 0.5, "max_output_tokens": 100})
+        component._client = MagicMock()
         component._client.models.generate_content = Mock(return_value=mock_response)
 
         component.run([ChatMessage.from_user("Hello")], generation_kwargs={"temperature": 0.9})
@@ -390,25 +580,25 @@ class TestGoogleGenAIChatGeneratorRun:
         assert config.temperature == 0.9
         assert config.max_output_tokens == 100
 
-    def test_run_thinking_error_raises_helpful_message(self, monkeypatch):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
-        component = GoogleGenAIChatGenerator(model="gemini-2.0-flash", generation_kwargs={"thinking_budget": 1024})
+    def test_run_thinking_error_raises_helpful_message(self):
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash", generation_kwargs={"thinking_budget": 1024})
+        component._client = MagicMock()
         component._client.models.generate_content = Mock(side_effect=Exception("thinking_config is not supported"))
 
         with pytest.raises(RuntimeError, match="Thinking configuration error"):
             component.run([ChatMessage.from_user("Hello")])
 
-    def test_run_generic_error_raises_runtime_error(self, monkeypatch):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_run_generic_error_raises_runtime_error(self):
         component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
         component._client.models.generate_content = Mock(side_effect=Exception("Connection timeout"))
 
         with pytest.raises(RuntimeError, match="Error in Google Gen AI chat generation"):
             component.run([ChatMessage.from_user("Hello")])
 
-    def test_run_streaming_error_raises_runtime_error(self, monkeypatch):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_run_streaming_error_raises_runtime_error(self):
         component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
 
         def failing_stream():
             msg = "Stream interrupted"
@@ -423,9 +613,9 @@ class TestGoogleGenAIChatGeneratorRun:
                 streaming_callback=lambda chunk: None,
             )
 
-    def test_run_with_string_input(self, monkeypatch, mock_response):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_run_with_string_input(self, mock_response):
         component = GoogleGenAIChatGenerator()
+        component._client = MagicMock()
         component._client.models.generate_content = Mock(return_value=mock_response)
 
         result = component.run("What's the capital of France?")
@@ -439,8 +629,7 @@ class TestGoogleGenAIChatGeneratorRun:
         assert len(result["replies"]) == 1
         assert isinstance(result["replies"][0], ChatMessage)
 
-    def test_from_dict_with_streaming_callback(self, monkeypatch):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    def test_from_dict_with_streaming_callback(self):
         component = GoogleGenAIChatGenerator(streaming_callback=print_streaming_chunk)
         data = component.to_dict()
 
@@ -448,10 +637,10 @@ class TestGoogleGenAIChatGeneratorRun:
         assert restored._streaming_callback is print_streaming_chunk
 
     @pytest.mark.asyncio
-    async def test_run_async_non_streaming(self, monkeypatch, mock_response):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    async def test_run_async_non_streaming(self, mock_response):
         component = GoogleGenAIChatGenerator()
-        component._client.aio.models.generate_content = AsyncMock(return_value=mock_response)
+        component._async_client = MagicMock()
+        component._async_client.models.generate_content = AsyncMock(return_value=mock_response)
 
         results = await component.run_async([ChatMessage.from_user("Capital of France?")])
 
@@ -460,14 +649,14 @@ class TestGoogleGenAIChatGeneratorRun:
         assert results["replies"][0].meta["finish_reason"] == "stop"
 
     @pytest.mark.asyncio
-    async def test_run_async_with_string_input(self, monkeypatch, mock_response):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    async def test_run_async_with_string_input(self, mock_response):
         component = GoogleGenAIChatGenerator()
-        component._client.aio.models.generate_content = AsyncMock(return_value=mock_response)
+        component._async_client = MagicMock()
+        component._async_client.models.generate_content = AsyncMock(return_value=mock_response)
 
         result = await component.run_async("What's the capital of France?")
 
-        call_kwargs = component._client.aio.models.generate_content.call_args
+        call_kwargs = component._async_client.models.generate_content.call_args
         contents = call_kwargs.kwargs.get("contents") or call_kwargs[1].get("contents")
         assert len(contents) == 1
         assert contents[0].role == "user"
@@ -477,29 +666,68 @@ class TestGoogleGenAIChatGeneratorRun:
         assert isinstance(result["replies"][0], ChatMessage)
 
     @pytest.mark.asyncio
-    async def test_run_async_with_generation_kwargs(self, monkeypatch, mock_response):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    async def test_run_async_with_generation_kwargs(self, mock_response):
         component = GoogleGenAIChatGenerator(generation_kwargs={"temperature": 0.5, "max_output_tokens": 100})
-        component._client.aio.models.generate_content = AsyncMock(return_value=mock_response)
+        component._async_client = MagicMock()
+        component._async_client.models.generate_content = AsyncMock(return_value=mock_response)
 
         await component.run_async([ChatMessage.from_user("Hello")], generation_kwargs={"temperature": 0.9})
 
-        call_kwargs = component._client.aio.models.generate_content.call_args
+        call_kwargs = component._async_client.models.generate_content.call_args
         config = call_kwargs.kwargs.get("config") or call_kwargs[1].get("config")
         assert config.temperature == 0.9
         assert config.max_output_tokens == 100
 
     @pytest.mark.asyncio
-    async def test_run_async_streaming(self, monkeypatch, mock_streaming_chunk):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    async def test_run_async_with_empty_tools_override(self, mock_response, tools):
+        component = GoogleGenAIChatGenerator(tools=tools, generation_kwargs={"temperature": 0.5})
+        component._async_client = MagicMock()
+        component._async_client.models.generate_content = AsyncMock(return_value=mock_response)
+
+        await component.run_async([ChatMessage.from_user("Weather in Paris?")])
+        assert component._async_client.models.generate_content.call_args.kwargs["config"].tools is not None
+
+        await component.run_async([ChatMessage.from_user("Weather in Paris?")], tools=[])
+        assert component._async_client.models.generate_content.call_args.kwargs["config"].tools is None
+
+    def test_run_with_empty_safety_settings_override(self, mock_response):
+        # an empty runtime list must send no safety settings for this call, not fall back to the init ones;
+        # generation_kwargs keeps a config object in the request so its safety settings can be inspected
+        safety_settings = [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_LOW_AND_ABOVE"}]
+        component = GoogleGenAIChatGenerator(safety_settings=safety_settings, generation_kwargs={"temperature": 0.5})
+        component._client = MagicMock()
+        component._client.models.generate_content = Mock(return_value=mock_response)
+
+        component.run([ChatMessage.from_user("Hello")])
+        assert component._client.models.generate_content.call_args.kwargs["config"].safety_settings is not None
+
+        component.run([ChatMessage.from_user("Hello")], safety_settings=[])
+        assert component._client.models.generate_content.call_args.kwargs["config"].safety_settings is None
+
+    @pytest.mark.asyncio
+    async def test_run_async_with_empty_safety_settings_override(self, mock_response):
+        safety_settings = [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_LOW_AND_ABOVE"}]
+        component = GoogleGenAIChatGenerator(safety_settings=safety_settings, generation_kwargs={"temperature": 0.5})
+        component._async_client = MagicMock()
+        component._async_client.models.generate_content = AsyncMock(return_value=mock_response)
+
+        await component.run_async([ChatMessage.from_user("Hello")])
+        assert component._async_client.models.generate_content.call_args.kwargs["config"].safety_settings is not None
+
+        await component.run_async([ChatMessage.from_user("Hello")], safety_settings=[])
+        assert component._async_client.models.generate_content.call_args.kwargs["config"].safety_settings is None
+
+    @pytest.mark.asyncio
+    async def test_run_async_streaming(self, mock_streaming_chunk):
         component = GoogleGenAIChatGenerator()
+        component._async_client = MagicMock()
 
         chunk = mock_streaming_chunk(text="Hello async", finish_reason="STOP")
 
         async def mock_stream():
             yield chunk
 
-        component._client.aio.models.generate_content_stream = AsyncMock(return_value=mock_stream())
+        component._async_client.models.generate_content_stream = AsyncMock(return_value=mock_stream())
 
         callback_chunks = []
 
@@ -516,9 +744,9 @@ class TestGoogleGenAIChatGeneratorRun:
         assert len(callback_chunks) == 1
 
     @pytest.mark.asyncio
-    async def test_run_async_streaming_chunk_indices_start_at_zero(self, monkeypatch, mock_streaming_chunk):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    async def test_run_async_streaming_chunk_indices_start_at_zero(self, mock_streaming_chunk):
         component = GoogleGenAIChatGenerator()
+        component._async_client = MagicMock()
 
         chunks = [mock_streaming_chunk(text="Hello "), mock_streaming_chunk(text="world", finish_reason="STOP")]
 
@@ -526,7 +754,7 @@ class TestGoogleGenAIChatGeneratorRun:
             for chunk in chunks:
                 yield chunk
 
-        component._client.aio.models.generate_content_stream = AsyncMock(return_value=mock_stream())
+        component._async_client.models.generate_content_stream = AsyncMock(return_value=mock_stream())
 
         callback_chunks = []
 
@@ -540,10 +768,38 @@ class TestGoogleGenAIChatGeneratorRun:
         assert callback_chunks[0].start is True
 
     @pytest.mark.asyncio
-    async def test_run_async_extracts_system_message(self, monkeypatch, mock_response):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    async def test_run_async_streaming_parallel_tool_calls_in_separate_chunks(self):
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash")
+        component._async_client = MagicMock()
+
+        async def mock_stream():
+            for chunk in _parallel_call_stream_chunks():
+                yield chunk
+
+        component._async_client.models.generate_content_stream = AsyncMock(return_value=mock_stream())
+
+        callback_chunks = []
+
+        async def callback(c):
+            callback_chunks.append(c)
+
+        results = await component.run_async(
+            [ChatMessage.from_user("Weather in Paris and Berlin?")], streaming_callback=callback
+        )
+
+        reply = results["replies"][0]
+        assert [(tc.id, tc.tool_name, tc.arguments) for tc in reply.tool_calls] == [
+            ("c1", "weather", {"city": "Paris"}),
+            ("c2", "weather", {"city": "Berlin"}),
+        ]
+        assert reply.meta["finish_reason"] == "tool_calls"
+        assert [c.tool_calls[0].index for c in callback_chunks if c.tool_calls] == [0, 1]
+
+    @pytest.mark.asyncio
+    async def test_run_async_extracts_system_message(self, mock_response):
         component = GoogleGenAIChatGenerator()
-        component._client.aio.models.generate_content = AsyncMock(return_value=mock_response)
+        component._async_client = MagicMock()
+        component._async_client.models.generate_content = AsyncMock(return_value=mock_response)
 
         messages = [
             ChatMessage.from_system("Be helpful"),
@@ -551,17 +807,17 @@ class TestGoogleGenAIChatGeneratorRun:
         ]
         await component.run_async(messages)
 
-        call_kwargs = component._client.aio.models.generate_content.call_args
+        call_kwargs = component._async_client.models.generate_content.call_args
         config = call_kwargs.kwargs.get("config") or call_kwargs[1].get("config")
         assert config.system_instruction == "Be helpful"
         contents = call_kwargs.kwargs.get("contents") or call_kwargs[1].get("contents")
         assert len(contents) == 1
 
     @pytest.mark.asyncio
-    async def test_run_async_thinking_error_raises_helpful_message(self, monkeypatch):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
-        component = GoogleGenAIChatGenerator(model="gemini-2.0-flash", generation_kwargs={"thinking_budget": 1024})
-        component._client.aio.models.generate_content = AsyncMock(
+    async def test_run_async_thinking_error_raises_helpful_message(self):
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash", generation_kwargs={"thinking_budget": 1024})
+        component._async_client = MagicMock()
+        component._async_client.models.generate_content = AsyncMock(
             side_effect=Exception("thinking_config is not supported")
         )
 
@@ -569,25 +825,25 @@ class TestGoogleGenAIChatGeneratorRun:
             await component.run_async([ChatMessage.from_user("Hello")])
 
     @pytest.mark.asyncio
-    async def test_run_async_generic_error_raises_runtime_error(self, monkeypatch):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    async def test_run_async_generic_error_raises_runtime_error(self):
         component = GoogleGenAIChatGenerator()
-        component._client.aio.models.generate_content = AsyncMock(side_effect=Exception("Connection timeout"))
+        component._async_client = MagicMock()
+        component._async_client.models.generate_content = AsyncMock(side_effect=Exception("Connection timeout"))
 
         with pytest.raises(RuntimeError, match="Error in async Google Gen AI chat generation"):
             await component.run_async([ChatMessage.from_user("Hello")])
 
     @pytest.mark.asyncio
-    async def test_run_async_streaming_error_raises_runtime_error(self, monkeypatch):
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
+    async def test_run_async_streaming_error_raises_runtime_error(self):
         component = GoogleGenAIChatGenerator()
+        component._async_client = MagicMock()
 
         async def failing_stream():
             msg = "Async stream interrupted"
             raise Exception(msg)
             yield  # unreachable, but makes this an async generator
 
-        component._client.aio.models.generate_content_stream = AsyncMock(return_value=failing_stream())
+        component._async_client.models.generate_content_stream = AsyncMock(return_value=failing_stream())
 
         with pytest.raises(RuntimeError, match="Error in async streaming response"):
             await component.run_async(
@@ -609,7 +865,7 @@ class TestGoogleGenAIChatGeneratorInference:
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert message.text and "paris" in message.text.lower(), "Response does not contain Paris"
-        assert "gemini-2.5-flash" in message.meta["model"]
+        assert "gemini-3.8-flash" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
     def test_run_with_multiple_images_mixed_content(self, test_files_path):
@@ -708,12 +964,14 @@ class TestGoogleGenAIChatGeneratorInference:
         callback = Callback()
 
         results = component.run(
-            messages=[ChatMessage.from_user("What's the capital of France?")], streaming_callback=callback
+            messages=[ChatMessage.from_user("What's the capital of France?"), ChatMessage.from_assistant(text=None)],
+            streaming_callback=callback,
         )
 
         assert len(results["replies"]) == 1
         assert callback.counter > 0, "No streaming chunks received"
         message: ChatMessage = results["replies"][0]
+        assert message.is_from(ChatRole.ASSISTANT)
         assert message.text and "paris" in message.text.lower(), "Response does not contain Paris"
         assert message.meta["finish_reason"] == "stop"
 
@@ -759,7 +1017,7 @@ class TestGoogleGenAIChatGeneratorInference:
                 "What's the weather like in Paris and Berlin? Produce a separate tool call for each city."
             )
         ]
-        component = GoogleGenAIChatGenerator(model="gemini-3-flash-preview", tools=tools)
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash", tools=tools)
         results = component.run(messages=initial_messages)
 
         assert len(results["replies"]) == 1
@@ -803,9 +1061,7 @@ class TestGoogleGenAIChatGeneratorInference:
         """
         # We use a model that supports the thinking feature
         chat_messages = [ChatMessage.from_user("Why is the sky blue? Explain in one sentence.")]
-        component = GoogleGenAIChatGenerator(
-            model="gemini-3-flash-preview", generation_kwargs={"thinking_level": "low"}
-        )
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash", generation_kwargs={"thinking_level": "medium"})
         results = component.run(chat_messages)
 
         assert len(results["replies"]) == 1
@@ -830,7 +1086,7 @@ class TestGoogleGenAIChatGeneratorInference:
         """
         # Use a model that supports thinking with tools
         component = GoogleGenAIChatGenerator(
-            model="gemini-3-flash-preview",
+            model="gemini-3.8-flash",
             tools=tools,
             generation_kwargs={"thinking_level": "low"},  # Dynamic allocation
         )
@@ -920,28 +1176,36 @@ class TestGoogleGenAIChatGeneratorInference:
         assert "name" in parsed
         assert "country" in parsed
 
-    def test_live_run_agent_with_images_in_tool_result(self, test_files_path):
-        def retrieve_image():
+    def test_live_run_agent_with_multimodal_content_in_tool_result(self, test_files_path):
+        def retrieve_multimodal_content():
             return [
-                TextContent("Here is the retrieved image."),
-                ImageContent.from_file_path(test_files_path / "apple.jpg", size=(100, 100)),
+                TextContent("Here are the retrieved image and document."),
+                ImageContent.from_file_path(file_path=test_files_path / "apple.jpg", size=(100, 100)),
+                FileContent.from_file_path(file_path=test_files_path / "sample_pdf_3.pdf"),
             ]
 
-        image_retriever_tool = create_tool_from_function(
-            name="retrieve_image", description="Tool to retrieve an image", function=retrieve_image
+        multimodal_retriever_tool = create_tool_from_function(
+            name="retrieve_multimodal_content",
+            description="Tool to retrieve an image and a document",
+            function=retrieve_multimodal_content,
+            outputs_to_string={"raw_result": True},
         )
-        image_retriever_tool.outputs_to_string = {"raw_result": True}
 
         agent = Agent(
-            chat_generator=GoogleGenAIChatGenerator(model="gemini-3-flash-preview"),
-            system_prompt="You are an Agent that can retrieve images and describe them.",
-            tools=[image_retriever_tool],
+            chat_generator=GoogleGenAIChatGenerator(model="gemini-3.8-flash"),
+            system_prompt="You are an Agent that can retrieve and analyze images and documents.",
+            tools=[multimodal_retriever_tool],
         )
 
-        user_message = ChatMessage.from_user("Retrieve the image and describe it in max 5 words.")
+        user_message = ChatMessage.from_user(
+            "Retrieve the image and document. Describe what is shown in the image in no more than 5 words. Then "
+            "determine whether the document is a paper about Large Language Models and answer that part with exactly "
+            "'yes' or 'no'."
+        )
         result = agent.run(messages=[user_message])
 
         assert "apple" in result["last_message"].text.lower()
+        assert "no" in result["last_message"].text.lower()
 
 
 @pytest.mark.skipif(
@@ -961,7 +1225,7 @@ class TestAsyncGoogleGenAIChatGeneratorInference:
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert message.text and "paris" in message.text.lower(), "Response does not contain Paris"
-        assert "gemini-2.5-flash" in message.meta["model"]
+        assert "gemini-3.8-flash" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
     async def test_live_run_async_streaming(self):
@@ -1011,9 +1275,7 @@ class TestAsyncGoogleGenAIChatGeneratorInference:
         Async integration test for the thinking feature.
         """
         chat_messages = [ChatMessage.from_user("Why is the sky blue? Explain in one sentence.")]
-        component = GoogleGenAIChatGenerator(
-            model="gemini-3-flash-preview", generation_kwargs={"thinking_level": "low"}
-        )
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash", generation_kwargs={"thinking_level": "medium"})
         results = await component.run_async(chat_messages)
 
         assert len(results["replies"]) == 1

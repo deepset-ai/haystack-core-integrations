@@ -1,5 +1,94 @@
 # Changelog
 
+## [integrations/pgvector-v8.2.2] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Pgvector - match search_term literally in get_metadata_field_unique_values (#4316)
+
+
+## [integrations/pgvector-v8.2.1] - 2026-11-13
+
+### 🐛 Bug Fixes
+
+- *(pgvector)* Cast numeric meta filters to numeric instead of integer/real (#4149)
+
+
+## [integrations/pgvector-v8.2.0] - 2026-11-10
+
+### 🚀 Features
+
+- Pgvector - add replace_table for zero-downtime table swaps (#4162)
+
+
+## [integrations/pgvector-v8.1.2] - 2026-10-21
+
+### 🚀 Features
+
+- *(pgvector)* Ensure safe SQL handling for HNSW index creation and embedding queries (#4139)
+
+
+## [integrations/pgvector-v8.1.1] - 2026-10-21
+
+### 🐛 Bug Fixes
+
+- *(pgvector)* Pass document ids as a bound parameter in delete_docum… (#4135)
+
+
+## [integrations/pgvector-v8.1.0] - 2026-10-20
+
+### 🚀 Features
+
+- *(pgvector)* Make PgvectorDocumentStore connection overridable for PostgreSQL-backed stores (#4129)
+
+
+## [integrations/pgvector-v8.0.0] - 2026-10-16
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- Drop redundant deserialize_secrets_inplace calls in integrations requiring haystack-ai>=2.23 (#4058)
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
+## [integrations/pgvector-v7.0.0] - 2026-09-29
+
+### 🐛 Bug Fixes
+
+- [**breaking**] Pgvector - an empty filter must not delete every document (#4006)
+
+
+## [integrations/pgvector-v6.6.1] - 2026-09-25
+
+### 🐛 Bug Fixes
+
+- *(pgvector)* Raise FilterError on empty logical conditions (#3946)
+- *(pgvector)* Count every written document in write_documents_async (#3964)
+
+### ⚙️ CI
+
+- Improve changelog generation; fix existing changelogs (#3883)
+
+
+## [integrations/pgvector-v6.6.0] - 2026-08-26
+
+### 🐛 Bug Fixes
+
+- PGVector adding optional parameter `filters` to `get_metadata_field_unique_values()` (#3735)
+- Standardize license files (#3771)
+
+### 🧪 Testing
+
+- `PGVectorDocumentStore` removing duplicated tests already covered by haystack Mixin tests (#3783)
+
+### 🧹 Chores
+
+- Re-standardize READMEs (#3768)
+
+
 ## [integrations/pgvector-v6.5.0] - 2026-08-03
 
 ### 🚀 Features
@@ -147,8 +236,13 @@
 
 ### 🧹 Chores
 
-- Remove black (#1985)
 - Pgvector - update docker image in examples (#1995)
+
+## [integrations/pgvector-v5.2.0] - 2025-06-26
+
+### 🧹 Chores
+
+- Remove black (#1985)
 
 
 ## [integrations/pgvector-v3.4.1] - 2025-06-20
@@ -253,47 +347,74 @@
 
 ### 🚀 Features
 
-- Add filter_policy to pgvector integration (#820)
 - Add schema support to pgvector document store. (#1095)
 - Pgvector - recreate the connection if it is no longer valid (#1202)
-
-### 🐛 Bug Fixes
-
-- `PgVector` - Fallback to default filter policy when deserializing retrievers without the init parameter (#900)
 
 ### 📚 Documentation
 
 - Explain different connection string formats in the docstring (#1132)
 
-### 🧪 Testing
-
-- Do not retry tests in `hatch run test` command (#954)
-
 ### ⚙️ CI
 
-- Retry tests to reduce flakyness (#836)
 - Adopt uv as installer (#1142)
 
 ### 🧹 Chores
 
-- Update ruff invocation to include check parameter (#853)
-- PgVector - remove legacy filter support (#1068)
 - Update changelog after removing legacy filters (#1083)
 - Update ruff linting scripts and settings (#1105)
+
+## [integrations/pgvector-v1.0.0] - 2024-09-12
+
+### 🧪 Testing
+
+- Do not retry tests in `hatch run test` command (#954)
+
+### 🧹 Chores
+
+- PgVector - remove legacy filter support (#1068)
+
+### 🌀 Miscellaneous
+
+- Chore: Update pgvector test for the new `apply_filter_policy` usage (#970)
+- Chore: pgvector ruff update, don't ruff tests (#984)
+
+## [integrations/pgvector-v0.5.1] - 2024-07-17
+
+### 🐛 Bug Fixes
+
+- `PgVector` - Fallback to default filter policy when deserializing retrievers without the init parameter (#900)
+
+## [integrations/pgvector-v0.5.0] - 2024-07-15
+
+### 🚀 Features
+
+- Add filter_policy to pgvector integration (#820)
+
+### ⚙️ CI
+
+- Retry tests to reduce flakyness (#836)
+
+### 🧹 Chores
+
+- Update ruff invocation to include check parameter (#853)
 
 ### 🌀 Miscellaneous
 
 - Ci: install `pytest-rerunfailures` where needed; add retry config to `test-cov` script (#845)
 - Chore: Minor retriever pydoc fix (#884)
-- Chore: Update pgvector test for the new `apply_filter_policy` usage (#970)
-- Chore: pgvector ruff update, don't ruff tests (#984)
 
 ## [integrations/pgvector-v0.4.0] - 2024-06-20
 
 ### 🚀 Features
 
-- Defer the database connection to when it's needed (#773)
 - Add customizable index names for pgvector (#818)
+
+
+## [integrations/pgvector-v0.3.0] - 2024-05-30
+
+### 🚀 Features
+
+- Defer the database connection to when it's needed (#773)
 
 ### 🌀 Miscellaneous
 
@@ -328,6 +449,14 @@
 
 ## [integrations/pgvector-v0.1.0] - 2024-02-14
 
+### 🌀 Miscellaneous
+
+- Pgvector: generate API docs (#325)
+- Pgvector: add an example (#334)
+- Adopt `Secret` to pgvector (#402)
+
+## [integrations/pgvector-v0.0.1] - 2024-02-02
+
 ### 🐛 Bug Fixes
 
 - Pgvector: fix linting (#328)
@@ -338,8 +467,5 @@
 - Pgvector - filters (#257)
 - Pgvector - embedding retrieval (#298)
 - Pgvector - Embedding Retriever (#320)
-- Pgvector: generate API docs (#325)
-- Pgvector: add an example (#334)
-- Adopt `Secret` to pgvector (#402)
 
 <!-- generated by git-cliff -->

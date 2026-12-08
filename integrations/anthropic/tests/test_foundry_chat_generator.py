@@ -1,9 +1,11 @@
 import os
+from unittest.mock import AsyncMock, patch
 
 import anthropic
 import pytest
 from haystack.components.generators.utils import print_streaming_chunk
 from haystack.dataclasses import ChatMessage, ChatRole
+from haystack.utils import Secret
 
 from haystack_integrations.components.generators.anthropic import AnthropicFoundryChatGenerator
 
@@ -16,12 +18,20 @@ class TestUnit:
         # No old claude-3 models
         assert not any("claude-3" in m for m in AnthropicFoundryChatGenerator.SUPPORTED_MODELS)
 
+    def test_tools_strict_marks_every_tool_strict(self, monkeypatch, tools):
+        monkeypatch.setenv("ANTHROPIC_FOUNDRY_API_KEY", "test-key")
+        component = AnthropicFoundryChatGenerator(resource="my-resource", tools=tools, tools_strict=True)
+
+        *_, anthropic_tools = component._prepare_request_params([ChatMessage.from_user("hi")])
+
+        assert [tool["strict"] for tool in anthropic_tools] == [True] * len(tools)
+
     def test_init_with_api_key_and_resource(self, monkeypatch):
         monkeypatch.setenv("ANTHROPIC_FOUNDRY_API_KEY", "test-key")
         component = AnthropicFoundryChatGenerator(resource="my-resource")
         assert component.resource == "my-resource"
         assert component.endpoint is None
-        assert component.model == "claude-sonnet-4-5"
+        assert component.model == "claude-sonnet-5-5"
         assert component.streaming_callback is None
         assert not component.generation_kwargs
         assert component.ignore_tools_thinking_messages
@@ -63,15 +73,6 @@ class TestUnit:
         with pytest.raises(ValueError, match="Either 'resource' or 'endpoint' must be provided"):
             AnthropicFoundryChatGenerator()
 
-    def test_warm_up(self, monkeypatch):
-        monkeypatch.setenv("ANTHROPIC_FOUNDRY_API_KEY", "test-key")
-        component = AnthropicFoundryChatGenerator(resource="my-resource")
-        assert component.client is None
-        assert component.async_client is None
-        component.warm_up()
-        assert component.client is not None
-        assert component.async_client is not None
-
     def test_to_dict_default(self, monkeypatch):
         monkeypatch.setenv("ANTHROPIC_FOUNDRY_API_KEY", "test-key")
         component = AnthropicFoundryChatGenerator(resource="my-resource")
@@ -85,7 +86,7 @@ class TestUnit:
                 "api_key": {"env_vars": ["ANTHROPIC_FOUNDRY_API_KEY"], "strict": True, "type": "env_var"},
                 "resource": "my-resource",
                 "endpoint": None,
-                "model": "claude-sonnet-4-5",
+                "model": "claude-sonnet-5-5",
                 "streaming_callback": None,
                 "generation_kwargs": {},
                 "ignore_tools_thinking_messages": True,
@@ -94,6 +95,7 @@ class TestUnit:
                 "timeout": None,
                 "max_retries": None,
                 "azure_ad_token_provider": None,
+                "tools_strict": False,
             },
         }
 
@@ -128,6 +130,7 @@ class TestUnit:
                 "timeout": 10.0,
                 "max_retries": 1,
                 "azure_ad_token_provider": None,
+                "tools_strict": False,
             },
         }
 
@@ -186,9 +189,10 @@ class TestUnit:
     def test_run_triggers_warm_up(self, chat_messages, mock_chat_completion, monkeypatch):
         monkeypatch.setenv("ANTHROPIC_FOUNDRY_API_KEY", "test-key")
         component = AnthropicFoundryChatGenerator(resource="my-resource")
-        assert not component._is_warmed_up
+        assert component.client is None
         response = component.run(chat_messages)
-        assert component._is_warmed_up
+        assert component.client is not None
+        assert component.async_client is None
         assert isinstance(response, dict)
         assert "replies" in response
         assert isinstance(response["replies"], list)
@@ -214,10 +218,67 @@ class TestUnit:
     async def test_run_async_triggers_warm_up(self, mock_anthropic_completion_async, monkeypatch):
         monkeypatch.setenv("ANTHROPIC_FOUNDRY_API_KEY", "test-key")
         component = AnthropicFoundryChatGenerator(resource="my-resource")
-        assert not component._is_warmed_up
+        assert component.async_client is None
         response = await component.run_async([ChatMessage.from_user("hi")])
-        assert component._is_warmed_up
+        assert component.async_client is not None
+        assert component.client is None
         assert "replies" in response
+
+
+class TestComponentLifecycle:
+    def test_key_resolved_at_warm_up_not_init(self, monkeypatch):
+        monkeypatch.delenv("MISSING_ANTHROPIC_FOUNDRY_API_KEY", raising=False)
+        component = AnthropicFoundryChatGenerator(
+            api_key=Secret.from_env_var("MISSING_ANTHROPIC_FOUNDRY_API_KEY"), resource="my-resource"
+        )
+
+        with pytest.raises(ValueError, match="MISSING_ANTHROPIC_FOUNDRY_API_KEY"):
+            component.warm_up()
+
+    @patch("haystack_integrations.components.generators.anthropic.chat.foundry_chat_generator.AnthropicFoundry")
+    def test_sync_lifecycle(self, mock_client_cls):
+        component = AnthropicFoundryChatGenerator(api_key=Secret.from_token("test-key"), resource="my-resource")
+        client = mock_client_cls.return_value
+
+        component.warm_up()
+        assert component.client is client
+        assert component.async_client is None
+        component.close()
+        client.close.assert_called_once_with()
+        assert component.client is None
+        component.warm_up()
+        assert mock_client_cls.call_count == 2
+
+    @patch("haystack_integrations.components.generators.anthropic.chat.foundry_chat_generator.AsyncAnthropicFoundry")
+    async def test_async_lifecycle(self, mock_client_cls):
+        component = AnthropicFoundryChatGenerator(api_key=Secret.from_token("test-key"), resource="my-resource")
+        client = mock_client_cls.return_value
+        client.close = AsyncMock()
+
+        await component.warm_up_async()
+        assert component.async_client is client
+        assert component.client is None
+        await component.close_async()
+        client.close.assert_awaited_once_with()
+        assert component.async_client is None
+        await component.warm_up_async()
+        assert mock_client_cls.call_count == 2
+
+    @patch("haystack_integrations.components.generators.anthropic.chat.foundry_chat_generator.AnthropicFoundry")
+    def test_warm_up_is_idempotent(self, mock_client_cls):
+        component = AnthropicFoundryChatGenerator(
+            api_key=Secret.from_token("test-key"), resource="my-resource", timeout=10.0, max_retries=1
+        )
+        component.warm_up()
+        component.warm_up()
+        mock_client_cls.assert_called_once_with(api_key="test-key", resource="my-resource", timeout=10.0, max_retries=1)
+
+    @patch("haystack_integrations.components.generators.anthropic.chat.foundry_chat_generator.AsyncAnthropicFoundry")
+    async def test_warm_up_async_is_idempotent(self, mock_client_cls):
+        component = AnthropicFoundryChatGenerator(api_key=Secret.from_token("test-key"), resource="my-resource")
+        await component.warm_up_async()
+        await component.warm_up_async()
+        mock_client_cls.assert_called_once_with(api_key="test-key", resource="my-resource")
 
 
 @pytest.mark.integration
@@ -236,7 +297,7 @@ class TestIntegration:
 
     def test_live_run(self, chat_messages):
         client = AnthropicFoundryChatGenerator(
-            resource=os.environ.get("ANTHROPIC_FOUNDRY_RESOURCE"), model="claude-sonnet-4-5"
+            resource=os.environ.get("ANTHROPIC_FOUNDRY_RESOURCE"), model="claude-sonnet-5-5"
         )
         response = client.run(chat_messages)
 
@@ -255,7 +316,7 @@ class TestIntegration:
     async def test_live_run_async(self):
         component = AnthropicFoundryChatGenerator(
             resource=os.environ.get("ANTHROPIC_FOUNDRY_RESOURCE"),
-            model="claude-sonnet-4-5",
+            model="claude-sonnet-5-5",
         )
         results = await component.run_async(messages=[ChatMessage.from_user("What's the capital of France?")])
         assert len(results["replies"]) == 1

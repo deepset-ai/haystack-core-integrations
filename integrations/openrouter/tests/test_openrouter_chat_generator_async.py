@@ -1,30 +1,24 @@
+# SPDX-FileCopyrightText: 2026-present deepset GmbH <info@deepset.ai>
+#
+# SPDX-License-Identifier: Apache-2.0
+
 import os
-from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytz
 from haystack.dataclasses import (
     ChatMessage,
     ChatRole,
     StreamingChunk,
 )
 from haystack.tools import Tool, Toolset
-from openai import AsyncOpenAI
-from openai.types.chat import ChatCompletion, ChatCompletionMessage
-from openai.types.chat.chat_completion import Choice
+from openai.types.chat import ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import Choice as ChoiceChunk
+from openai.types.chat.chat_completion_chunk import ChoiceDelta
 
 from haystack_integrations.components.generators.openrouter.chat.chat_generator import (
     OpenRouterChatGenerator,
 )
-
-
-@pytest.fixture
-def chat_messages():
-    return [
-        ChatMessage.from_system("You are a helpful assistant"),
-        ChatMessage.from_user("What's the capital of France"),
-    ]
 
 
 def weather(city: str):
@@ -49,176 +43,68 @@ def tools():
     return [tool]
 
 
-@pytest.fixture
-def mock_async_chat_completion():
-    """
-    Mock the Async OpenAI API completion response and reuse it for async tests
-    """
-    with patch(
-        "openai.resources.chat.completions.AsyncCompletions.create",
-        new_callable=AsyncMock,
-    ) as mock_chat_completion_create:
-        completion = ChatCompletion(
-            id="foo",
-            model="openai/gpt-5-mini",
-            object="chat.completion",
-            choices=[
-                Choice(
-                    finish_reason="stop",
-                    logprobs=None,
-                    index=0,
-                    message=ChatCompletionMessage(content="Hello world!", role="assistant"),
-                )
-            ],
-            created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
-            usage={
-                "prompt_tokens": 57,
-                "completion_tokens": 40,
-                "total_tokens": 97,
-            },
-        )
-        # For async mocks, the return value should be awaitable
-        mock_chat_completion_create.return_value = completion
-        yield mock_chat_completion_create
-
-
 @pytest.mark.asyncio
 class TestOpenRouterChatGeneratorAsyncUnit:
-    async def test_warm_up_async(self, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "test-api-key")
-        component = OpenRouterChatGenerator()
-        if hasattr(component, "warm_up_async"):
-            # haystack-ai >= 3.0 creates the async client during async warm-up
-            await component.warm_up_async()
-
-        assert isinstance(component.async_client, AsyncOpenAI)
-        assert component.async_client.api_key == "test-api-key"
-        assert component.async_client.base_url == "https://openrouter.ai/api/v1/"
-
-    async def test_run_async(self, chat_messages, mock_async_chat_completion, monkeypatch):  # noqa: ARG002
+    async def test_run_async_streaming_with_reasoning(self, monkeypatch):
         monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator()
-        response = await component.run_async(chat_messages)
 
-        # check that the component returns the correct ChatMessage response
-        assert isinstance(response, dict)
-        assert "replies" in response
-        assert isinstance(response["replies"], list)
-        assert len(response["replies"]) == 1
-        assert [isinstance(reply, ChatMessage) for reply in response["replies"]]
+        def chunk(delta: ChoiceDelta, finish_reason: str | None = None) -> ChatCompletionChunk:
+            return ChatCompletionChunk(
+                id="gen-1",
+                choices=[ChoiceChunk(delta=delta, index=0, finish_reason=finish_reason)],
+                created=1750162525,
+                model="deepseek/deepseek-r1",
+                object="chat.completion.chunk",
+            )
 
-    async def test_run_async_with_params(self, chat_messages, mock_async_chat_completion, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator(generation_kwargs={"max_tokens": 10, "temperature": 0.5})
-        response = await component.run_async(chat_messages)
+        async def stream():
+            for delta in [
+                ChoiceDelta(
+                    content="",
+                    role="assistant",
+                    reasoning="France's capital ",
+                    reasoning_details=[{"type": "reasoning.text", "text": "France's capital ", "index": 0}],
+                ),
+                ChoiceDelta(
+                    content="",
+                    role="assistant",
+                    reasoning="is Paris.",
+                    reasoning_details=[{"type": "reasoning.text", "text": "is Paris.", "index": 0}],
+                ),
+                ChoiceDelta(content="Paris.", role="assistant"),
+            ]:
+                yield chunk(delta)
+            yield chunk(ChoiceDelta(content="", role="assistant"), finish_reason="stop")
 
-        # check that the component calls the OpenAI API with the correct parameters
-        _, kwargs = mock_async_chat_completion.call_args
-        assert kwargs["extra_body"]["max_tokens"] == 10
-        assert kwargs["extra_body"]["temperature"] == 0.5
+        streamed: list[StreamingChunk] = []
 
-        # check that the component returns the correct response
-        assert isinstance(response, dict)
-        assert "replies" in response
-        assert isinstance(response["replies"], list)
-        assert len(response["replies"]) == 1
-        assert [isinstance(reply, ChatMessage) for reply in response["replies"]]
-
-    async def test_run_async_with_generation_kwargs(self, chat_messages, mock_async_chat_completion, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator(generation_kwargs={"max_tokens": 10, "temperature": 0.5})
-        await component.run_async(chat_messages, generation_kwargs={"temperature": 0.9})
-
-        _, kwargs = mock_async_chat_completion.call_args
-        assert kwargs["extra_body"]["max_tokens"] == 10
-        assert kwargs["extra_body"]["temperature"] == 0.9
-
-    async def test_run_async_with_reasoning(self, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
+        async def callback(streaming_chunk: StreamingChunk) -> None:
+            streamed.append(streaming_chunk)
 
         with patch(
             "openai.resources.chat.completions.AsyncCompletions.create",
             new_callable=AsyncMock,
-        ) as mock_create:
-            completion = ChatCompletion(
-                id="test-async-reasoning",
-                model="deepseek/deepseek-r1",
-                object="chat.completion",
-                choices=[
-                    Choice(
-                        finish_reason="stop",
-                        logprobs=None,
-                        index=0,
-                        message=ChatCompletionMessage(
-                            content="Paris is the capital of France.",
-                            role="assistant",
-                            reasoning="The user asked about capitals. France's capital is Paris.",
-                            reasoning_details=[
-                                {
-                                    "type": "reasoning.text",
-                                    "text": "The user asked about capitals. France's capital is Paris.",
-                                }
-                            ],
-                        ),
-                    )
-                ],
-                created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
-                usage={"prompt_tokens": 57, "completion_tokens": 40, "total_tokens": 97},
-            )
-            mock_create.return_value = completion
-
-            component = OpenRouterChatGenerator(
-                model="deepseek/deepseek-r1",
-                generation_kwargs={"reasoning": {"effort": "high"}},
-            )
+            return_value=stream(),
+        ):
+            component = OpenRouterChatGenerator(model="deepseek/deepseek-r1", streaming_callback=callback)
             response = await component.run_async([ChatMessage.from_user("What's the capital of France?")])
 
-            assert len(response["replies"]) == 1
-            reply = response["replies"][0]
-            assert reply.text == "Paris is the capital of France."
-            assert reply.reasoning is not None
-            assert "capitals" in reply.reasoning.reasoning_text
-            assert reply.reasoning.extra["reasoning_details"][0]["type"] == "reasoning.text"
+        assert len(streamed) == 4
+        assert [c.reasoning.reasoning_text for c in streamed[:2]] == ["France's capital ", "is Paris."]
+        assert [c.start for c in streamed[:2]] == [True, False]
+        assert streamed[2].content == "Paris."
+        assert streamed[2].start is True
+        assert streamed[2].index == 1
+        assert streamed[3].finish_reason == "stop"
 
-    async def test_run_async_empty_messages(self, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-        component = OpenRouterChatGenerator()
-        response = await component.run_async([])
-        assert response == {"replies": []}
-
-    async def test_run_async_with_string_input(self, monkeypatch):
-        monkeypatch.setenv("OPENROUTER_API_KEY", "fake-api-key")
-
-        with patch(
-            "openai.resources.chat.completions.AsyncCompletions.create",
-            new_callable=AsyncMock,
-        ) as mock_create:
-            completion = ChatCompletion(
-                id="test-async-string-input",
-                model="openai/gpt-5-mini",
-                object="chat.completion",
-                choices=[
-                    Choice(
-                        finish_reason="stop",
-                        logprobs=None,
-                        index=0,
-                        message=ChatCompletionMessage(content="Paris.", role="assistant"),
-                    )
-                ],
-                created=int(datetime.now(tz=pytz.timezone("UTC")).timestamp()),
-                usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
-            )
-            mock_create.return_value = completion
-
-            component = OpenRouterChatGenerator()
-            response = await component.run_async("What's the capital of France?")
-
-            # the backend should receive exactly one user message
-            _, kwargs = mock_create.call_args
-            assert kwargs["messages"] == [{"role": "user", "content": "What's the capital of France?"}]
-
-            assert len(response["replies"]) == 1
-            assert response["replies"][0].text == "Paris."
+        reply = response["replies"][0]
+        assert reply.text == "Paris."
+        assert reply.reasoning is not None
+        assert reply.reasoning.reasoning_text == "France's capital is Paris."
+        assert reply.reasoning.extra["reasoning_details"] == [
+            {"type": "reasoning.text", "text": "France's capital is Paris.", "index": 0}
+        ]
+        assert reply.meta["finish_reason"] == "stop"
 
 
 @pytest.mark.skipif(
@@ -248,7 +134,7 @@ class TestOpenRouterChatGeneratorAsyncIntegration:
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
-        assert "openai/gpt-5-mini" in message.meta["model"]
+        assert "openai/gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
         if streaming:

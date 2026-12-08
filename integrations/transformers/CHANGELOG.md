@@ -1,5 +1,68 @@
 # Changelog
 
+## [integrations/transformers-v2.1.0] - 2026-12-03
+
+### 🚀 Features
+
+- Add TransformersPromptInjectionRouter to the transformers integration (#4372)
+
+### 🐛 Bug Fixes
+
+- Respect an empty tools override in AIMLAPI, Bedrock, LiteLLM, Transformers and watsonx chat generators (#4252)
+
+
+## [integrations/transformers-v2.0.1] - 2026-11-06
+
+### 🐛 Bug Fixes
+
+- *(transformers)* Respect zero score_threshold and overlap_threshold overrides in TransformersExtractiveReader (#4159)
+- *(transformers)* Respect zero stride override in TransformersExtractiveReader (#4177)
+
+
+## [integrations/transformers-v2.0.0] - 2026-10-16
+
+### 🧹 Chores
+
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
+## [integrations/transformers-v1.1.0] - 2026-10-07
+
+### 🚜 Refactor
+
+- [**breaking**] Transformers - Stop warming up tools in Chat Generator (#4057)
+
+
+## [integrations/transformers-v1.0.1] - 2026-09-23
+
+### 🐛 Bug Fixes
+
+- Serialize missing init params in `to_dict` (transformers, amazon_bedrock) (#3873)
+
+
+## [integrations/transformers-v1.0.0] - 2026-09-10
+
+### 🐛 Bug Fixes
+
+- Fix (transformers): fix linting errors in transformers integration (#3867)
+
+### 🚜 Refactor
+
+- [**breaking**] Transformers - lifecycle refactor (#3939)
+
+
+## [integrations/transformers-v0.3.0] - 2026-08-24
+
+### 🐛 Bug Fixes
+
+- Fix new issues raised by ruff 0.16.0 (#3670)
+- Serialize missing init params in to_dict (transformers, huggingface_api, ragas) (#3808)
+
+### 🧹 Chores
+
+- Clarify how generation_kwargs passed in run are handled (#3805)
+
+
 ## [integrations/transformers-v0.2.0] - 2026-07-06
 
 ### 📚 Documentation

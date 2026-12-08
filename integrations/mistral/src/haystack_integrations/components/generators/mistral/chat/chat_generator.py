@@ -2,24 +2,35 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
+import inspect
 import json
+from dataclasses import replace
 from typing import Any, ClassVar
 
 from haystack import component, default_to_dict, logging
 from haystack.components.generators.chat import OpenAIChatGenerator
-from haystack.components.generators.chat.openai import _check_finish_reason
-from haystack.components.generators.utils import _normalize_messages
+from haystack.components.generators.chat.openai import (
+    _check_finish_reason,
+    _convert_chat_completion_chunk_to_streaming_chunk,
+)
+from haystack.components.generators.utils import _convert_streaming_chunks_to_chat_message, _normalize_messages
 from haystack.dataclasses import (
     ChatMessage,
+    ComponentInfo,
     ReasoningContent,
     StreamingCallbackT,
+    StreamingChunk,
+    SyncStreamingCallbackT,
     ToolCall,
     select_streaming_callback,
 )
 from haystack.tools import ToolsType, serialize_tools_or_toolset
 from haystack.utils import serialize_callable
 from haystack.utils.auth import Secret
+from openai import AsyncStream, Stream
 from openai.lib._pydantic import to_strict_json_schema
+from openai.types.chat import ChatCompletionChunk
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -94,6 +105,72 @@ def _convert_mistral_response_to_chat_messages(response_data: dict[str, Any] | s
     return completions
 
 
+def _convert_mistral_chunk_to_streaming_chunks(
+    chunk: ChatCompletionChunk, previous_chunks: list[StreamingChunk], component_info: ComponentInfo
+) -> list[StreamingChunk]:
+    """
+    Convert a Mistral streaming chunk to StreamingChunks, splitting thinking from text.
+
+    Reasoning models stream `delta.content` as a list of `thinking` and `text` blocks. A delta with both becomes a
+    reasoning chunk followed by a text chunk.
+    """
+    choice = chunk.choices[0] if chunk.choices else None
+    reasoning: ReasoningContent | None = None
+    if choice is not None and isinstance(choice.delta.content, list):
+        # pass only the text on to the OpenAI converter
+        text, reasoning = _parse_mistral_content(choice.delta.content)
+        delta = choice.delta.model_copy(update={"content": text})
+        chunk = chunk.model_copy(update={"choices": [choice.model_copy(update={"delta": delta})]})
+
+    payload_chunk = _convert_chat_completion_chunk_to_streaming_chunk(
+        chunk=chunk, previous_chunks=previous_chunks, component_info=component_info
+    )
+    has_payload = bool(payload_chunk.content or payload_chunk.tool_calls)
+    # the block the stream is currently in
+    last_block = next((c for c in reversed(previous_chunks) if c.reasoning or c.content or c.tool_calls), None)
+
+    streaming_chunks: list[StreamingChunk] = []
+    if reasoning is not None:
+        # continue a reasoning block, or open a new one
+        if last_block is None:
+            index, start = 0, True
+        elif last_block.reasoning is not None:
+            index, start = last_block.index or 0, False
+        else:
+            index, start = (last_block.index or 0) + 1, True
+        reasoning_chunk = StreamingChunk(
+            content="",
+            reasoning=reasoning,
+            index=index,
+            start=start,
+            # a reasoning-only delta carries the finish reason
+            finish_reason=None if has_payload else payload_chunk.finish_reason,
+            component_info=component_info,
+            meta=payload_chunk.meta if not has_payload else {**payload_chunk.meta, "finish_reason": None},
+        )
+        if not has_payload:
+            return [reasoning_chunk]
+        streaming_chunks.append(reasoning_chunk)
+        last_block = reasoning_chunk
+
+    if payload_chunk.content and last_block is not None:
+        # text after reasoning opens a new block
+        if last_block.reasoning is not None:
+            payload_chunk = replace(payload_chunk, index=(last_block.index or 0) + 1, start=True)
+        elif last_block.content:
+            payload_chunk = replace(payload_chunk, index=last_block.index, start=False)
+    elif payload_chunk.tool_calls and last_block is not None:
+        # move tool calls past the previous block; later tool calls keep the same shift
+        previous_tool_chunk = next((c for c in reversed(previous_chunks) if c.tool_calls), None)
+        if previous_tool_chunk is not None and previous_tool_chunk.tool_calls:
+            offset = (previous_tool_chunk.index or 0) - previous_tool_chunk.tool_calls[0].index
+        else:
+            offset = (last_block.index or 0) + 1
+        payload_chunk = replace(payload_chunk, index=payload_chunk.tool_calls[0].index + offset)
+    streaming_chunks.append(payload_chunk)
+    return streaming_chunks
+
+
 @component
 class MistralChatGenerator(OpenAIChatGenerator):
     """
@@ -110,7 +187,7 @@ class MistralChatGenerator(OpenAIChatGenerator):
     - **Streaming Support**: Supports streaming responses from the Mistral API Chat Completion endpoint.
     - **Customizability**: Supports all parameters supported by the Mistral API Chat Completion endpoint.
     - **Reasoning Support**: Extracts reasoning/thinking content from models that support it
-      (e.g., mistral-small with `reasoning_effort`, magistral models) and stores it in the
+      (e.g., Mistral Small 4 with `reasoning_effort`, Mistral Medium 3.5, Mistral Large 4) and stores it in the
       `ReasoningContent` field on `ChatMessage`.
 
     This component uses the ChatMessage format for structuring both input and output,
@@ -158,49 +235,35 @@ class MistralChatGenerator(OpenAIChatGenerator):
     """
 
     SUPPORTED_MODELS: ClassVar[list[str]] = [
-        "mistral-medium-2505",
-        "mistral-medium-2508",
         "mistral-medium-latest",
         "mistral-medium",
+        "mistral-medium-2604",
+        "mistral-medium-3",
+        "mistral-medium-3-5",
+        "mistral-medium-3.5",
         "mistral-vibe-cli-with-tools",
-        "open-mistral-nemo",
-        "open-mistral-nemo-2407",
-        "mistral-tiny-2407",
-        "mistral-tiny-latest",
         "codestral-2508",
         "codestral-latest",
-        "devstral-2512",
+        "mistral-code-latest",
+        "mistral-code-fim-latest",
         "mistral-vibe-cli-latest",
-        "devstral-medium-latest",
-        "devstral-latest",
-        "mistral-small-2506",
         "mistral-small-latest",
-        "labs-mistral-small-creative",
-        "magistral-medium-2509",
+        "mistral-small-2603",
+        "mistral-vibe-cli-fast",
         "magistral-medium-latest",
-        "magistral-small-2509",
         "magistral-small-latest",
         "voxtral-small-2507",
         "voxtral-small-latest",
         "mistral-large-2512",
         "mistral-large-latest",
+        "mistral-large-4",
+        "mistral-large-4-0",
         "ministral-3b-2512",
         "ministral-3b-latest",
         "ministral-8b-2512",
         "ministral-8b-latest",
         "ministral-14b-2512",
         "ministral-14b-latest",
-        "mistral-large-2411",
-        "pixtral-large-2411",
-        "pixtral-large-latest",
-        "mistral-large-pixtral-2411",
-        "devstral-small-2507",
-        "devstral-medium-2507",
-        "labs-devstral-small-2512",
-        "devstral-small-latest",
-        "voxtral-mini-2507",
-        "voxtral-mini-latest",
-        "voxtral-mini-2602",
     ]
     """A list of models supported by Mistral AI
     see [Mistral AI docs](https://docs.mistral.ai/getting-started/models) for more information
@@ -359,6 +422,7 @@ class MistralChatGenerator(OpenAIChatGenerator):
         """
         messages = _normalize_messages(messages)
         self.warm_up()
+        assert self.client is not None
 
         if len(messages) == 0:
             return {"replies": []}
@@ -366,15 +430,6 @@ class MistralChatGenerator(OpenAIChatGenerator):
         streaming_callback = select_streaming_callback(
             init_callback=self.streaming_callback, runtime_callback=streaming_callback, requires_async=False
         )
-
-        if streaming_callback is not None:
-            merged_kwargs = {**self.generation_kwargs, **(generation_kwargs or {})}
-            if merged_kwargs.get("reasoning_effort") or merged_kwargs.get("prompt_mode"):
-                logger.warning(
-                    "Streaming with reasoning parameters is active. Reasoning content from thinking "
-                    "blocks will not be captured during streaming. Use non-streaming mode to extract "
-                    "reasoning content."
-                )
 
         api_args = self._prepare_api_call(
             messages=messages,
@@ -385,12 +440,11 @@ class MistralChatGenerator(OpenAIChatGenerator):
         )
         openai_endpoint = api_args.pop("openai_endpoint")
 
-        # with haystack-ai >= 3.0 the client is Optional and built by warm_up above
         if streaming_callback is not None:
-            chat_completion = getattr(self.client.chat.completions, openai_endpoint)(**api_args)  # type: ignore[union-attr]
+            chat_completion = getattr(self.client.chat.completions, openai_endpoint)(**api_args)
             completions = self._handle_stream_response(chat_completion, streaming_callback)
         else:
-            raw_response = getattr(self.client.chat.completions.with_raw_response, openai_endpoint)(**api_args)  # type: ignore[union-attr]
+            raw_response = getattr(self.client.chat.completions.with_raw_response, openai_endpoint)(**api_args)
             completions = _convert_mistral_response_to_chat_messages(raw_response.text)
 
         for message in completions:
@@ -430,11 +484,8 @@ class MistralChatGenerator(OpenAIChatGenerator):
             - `replies`: A list containing the generated responses as ChatMessage instances.
         """
         messages = _normalize_messages(messages)
-        if hasattr(self, "warm_up_async"):
-            # haystack-ai >= 3.0 initializes the async client on the running event loop
-            await self.warm_up_async()
-        else:
-            self.warm_up()
+        await self.warm_up_async()
+        assert self.async_client is not None
 
         if len(messages) == 0:
             return {"replies": []}
@@ -442,15 +493,6 @@ class MistralChatGenerator(OpenAIChatGenerator):
         streaming_callback = select_streaming_callback(
             init_callback=self.streaming_callback, runtime_callback=streaming_callback, requires_async=True
         )
-
-        if streaming_callback is not None:
-            merged_kwargs = {**self.generation_kwargs, **(generation_kwargs or {})}
-            if merged_kwargs.get("reasoning_effort") or merged_kwargs.get("prompt_mode"):
-                logger.warning(
-                    "Streaming with reasoning parameters is active. Reasoning content from thinking "
-                    "blocks will not be captured during streaming. Use non-streaming mode to extract "
-                    "reasoning content."
-                )
 
         api_args = self._prepare_api_call(
             messages=messages,
@@ -461,13 +503,12 @@ class MistralChatGenerator(OpenAIChatGenerator):
         )
         openai_endpoint = api_args.pop("openai_endpoint")
 
-        # with haystack-ai >= 3.0 the client is Optional and built by warm_up above
         if streaming_callback is not None:
-            chat_completion = await getattr(self.async_client.chat.completions, openai_endpoint)(**api_args)  # type: ignore[union-attr]
+            chat_completion = await getattr(self.async_client.chat.completions, openai_endpoint)(**api_args)
             completions = await self._handle_async_stream_response(chat_completion, streaming_callback)
         else:
             raw_response = await getattr(
-                self.async_client.chat.completions.with_raw_response,  # type: ignore[union-attr]
+                self.async_client.chat.completions.with_raw_response,
                 openai_endpoint,
             )(**api_args)
             completions = _convert_mistral_response_to_chat_messages(raw_response.text)
@@ -476,6 +517,44 @@ class MistralChatGenerator(OpenAIChatGenerator):
             _check_finish_reason(message.meta)
 
         return {"replies": completions}
+
+    def _handle_stream_response(
+        self, chat_completion: Stream[ChatCompletionChunk], callback: SyncStreamingCallbackT
+    ) -> list[ChatMessage]:
+        """Handle Mistral streams, splitting thinking blocks into reasoning chunks."""
+        component_info = ComponentInfo.from_component(self)
+        chunks: list[StreamingChunk] = []
+        for chunk in chat_completion:
+            assert len(chunk.choices) <= 1, "Streaming responses should have at most one choice."
+            for streaming_chunk in _convert_mistral_chunk_to_streaming_chunks(
+                chunk=chunk, previous_chunks=chunks, component_info=component_info
+            ):
+                chunks.append(streaming_chunk)
+                callback(streaming_chunk)
+        return [_convert_streaming_chunks_to_chat_message(chunks=chunks)]
+
+    async def _handle_async_stream_response(
+        self, chat_completion: AsyncStream[ChatCompletionChunk], callback: StreamingCallbackT
+    ) -> list[ChatMessage]:
+        """Handle async Mistral streams, splitting thinking blocks into reasoning chunks."""
+        component_info = ComponentInfo.from_component(self)
+        chunks: list[StreamingChunk] = []
+        try:
+            async for chunk in chat_completion:
+                assert len(chunk.choices) <= 1, "Streaming responses should have at most one choice."
+                for streaming_chunk in _convert_mistral_chunk_to_streaming_chunks(
+                    chunk=chunk, previous_chunks=chunks, component_info=component_info
+                ):
+                    chunks.append(streaming_chunk)
+                    # sync callbacks are allowed here too
+                    callback_result = callback(streaming_chunk)
+                    if inspect.isawaitable(callback_result):
+                        await callback_result
+        except asyncio.CancelledError:
+            # close the stream even though the task is cancelled
+            await asyncio.shield(chat_completion.close())
+            raise
+        return [_convert_streaming_chunks_to_chat_message(chunks=chunks)]
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -503,7 +582,7 @@ class MistralChatGenerator(OpenAIChatGenerator):
             generation_kwargs["response_format"] = json_schema
 
         # if we didn't implement the to_dict method here then the to_dict method of the superclass would be used
-        # which would serialiaze some fields that we don't want to serialize (e.g. the ones we don't have in
+        # which would serialize some fields that we don't want to serialize (e.g. the ones we don't have in
         # the __init__)
         return default_to_dict(
             self,

@@ -20,14 +20,17 @@ from haystack_integrations.components.generators.amazon_bedrock.chat.utils impor
     _convert_event_to_streaming_chunk,
     _convert_file_content_to_bedrock_format,
     _convert_streaming_chunks_to_chat_message,
+    _format_cache_point,
     _format_messages,
     _format_textual_assistant_message,
     _format_tool_result_message,
     _format_tools,
     _format_user_message,
+    _make_schema_strict,
     _parse_completion_response,
     _parse_streaming_response,
-    _validate_and_format_cache_point,
+    _parse_streaming_response_async,
+    _validate_cache_point,
     _validate_guardrail_config,
 )
 
@@ -105,12 +108,63 @@ class TestAmazonBedrockChatGeneratorUtils:
             ],
         }
 
+    def test_format_tools_strict_marks_every_tool_spec(self, tools):
+        formatted = _format_tools(tools, tools_cachepoint_config={"cachePoint": {"type": "default"}}, strict=True)
+
+        specs = [entry["toolSpec"] for entry in formatted["tools"] if "toolSpec" in entry]
+        assert [spec["strict"] for spec in specs] == [True, True]
+        assert specs[0]["inputSchema"]["json"]["additionalProperties"] is False
+        assert formatted["tools"][-1] == {"cachePoint": {"type": "default"}}
+
+    def test_make_schema_strict_closes_nested_objects_and_drops_unsupported_formats(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "raw": {"type": "object", "properties": {"data": {"type": "string", "format": "binary"}}},
+                "when": {"type": "string", "format": "date-time"},
+                "docs": {"type": "array", "items": {"$ref": "#/$defs/Doc"}},
+            },
+            "$defs": {"Doc": {"type": "object", "properties": {"content": {"type": "string"}}}},
+        }
+
+        strict = _make_schema_strict(schema)
+
+        assert strict["additionalProperties"] is False
+        assert strict["properties"]["raw"]["additionalProperties"] is False
+        assert "format" not in strict["properties"]["raw"]["properties"]["data"]
+        assert strict["properties"]["when"]["format"] == "date-time"
+        assert strict["$defs"]["Doc"]["additionalProperties"] is False
+        assert "additionalProperties" not in schema  # the input is not mutated
+
+    def test_make_schema_strict_does_not_treat_property_names_as_keywords(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "properties": {"type": "string"},
+                "type": {"type": "string", "format": "binary"},
+                "choice": {"anyOf": [{"type": "object", "properties": {"a": {"type": "string"}}}, {"type": "null"}]},
+            },
+        }
+
+        strict = _make_schema_strict(schema)
+
+        assert set(strict["properties"]) == {"properties", "type", "choice"}
+        assert strict["additionalProperties"] is False
+        assert "additionalProperties" not in strict["properties"]["properties"]
+        assert "format" not in strict["properties"]["type"]
+        assert strict["properties"]["choice"]["anyOf"][0]["additionalProperties"] is False
+
+    def test_format_tools_is_not_strict_by_default(self, tools):
+        formatted = _format_tools(tools)
+
+        assert all("strict" not in entry["toolSpec"] for entry in formatted["tools"])
+
     def test_format_tools_does_not_double_wrap_cachepoint(self, tools):
         # Regression test for https://github.com/deepset-ai/haystack-core-integrations/issues/3181
-        # __init__ pre-formats tools_cachepoint_config via _validate_and_format_cache_point,
+        # the generator formats tools_cachepoint_config via _format_cache_point before calling _format_tools,
         # so _format_tools must append it as-is without an extra cachePoint wrapper.
 
-        formatted_config = _validate_and_format_cache_point({"type": "default"})
+        formatted_config = _format_cache_point({"type": "default"})
         assert formatted_config == {"cachePoint": {"type": "default"}}
 
         result = _format_tools(tools, tools_cachepoint_config=formatted_config)
@@ -375,7 +429,7 @@ class TestAmazonBedrockChatGeneratorUtils:
 
     def test_format_messages_system_cachepoint_config_does_not_double_append_when_per_message_cache_point_set(self):
         system_cachepoint_config = {"cachePoint": {"type": "default"}}
-        # per-message cache point (raw, before _validate_and_format_cache_point wrapping)
+        # per-message cache point (raw, before _format_cache_point wrapping)
         messages = [
             ChatMessage.from_system("You are a helpful assistant.", meta={"cachePoint": {"type": "default"}}),
             ChatMessage.from_user("Hello"),
@@ -460,6 +514,56 @@ class TestAmazonBedrockChatGeneratorUtils:
             },
         ]
 
+    def test_format_tool_result_message_with_file_content(self):
+        file_content = FileContent(
+            base64_data=base64.b64encode(b"This is a test document."),
+            mime_type="application/pdf",
+            filename="test document.pdf",
+            validation=False,
+        )
+        message = ChatMessage.from_tool(
+            tool_result=[TextContent("Here's the retrieved document"), file_content],
+            origin=ToolCall(id="123", tool_name="file_retriever", arguments={"path": "test document.pdf"}),
+        )
+
+        formatted_message = _format_tool_result_message(message)
+
+        assert formatted_message == {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "123",
+                        "content": [
+                            {"text": "Here's the retrieved document"},
+                            {
+                                "document": {
+                                    "format": "pdf",
+                                    "source": {"bytes": b"This is a test document."},
+                                    "name": "test document",
+                                }
+                            },
+                        ],
+                    }
+                }
+            ],
+        }
+
+    def test_format_tool_result_message_with_unsupported_list_item_raises(self):
+        message = ChatMessage.from_tool(
+            tool_result=[TextContent("This is supported"), 256],
+            origin=ToolCall(id="123", tool_name="test_tool", arguments={}),
+        )
+
+        with pytest.raises(
+            ValueError,
+            match=(
+                r"Unsupported content type in tool call result list. "
+                "Only TextContent, ImageContent, and FileContent are supported."
+            ),
+        ):
+            _format_tool_result_message(message)
+
     def test_format_message_thinking(self):
         assistant_message = ChatMessage.from_assistant(
             "This is a test message.",
@@ -519,29 +623,35 @@ class TestAmazonBedrockChatGeneratorUtils:
             ],
         }
 
-        tool_call_message_with_redacted = ChatMessage.from_assistant(
+    @pytest.mark.parametrize(
+        "reasoning_extra",
+        [
+            {},
+            # reasoning produced by OpenAIResponsesChatGenerator
+            {"id": "rs_123", "type": "reasoning", "encrypted_content": "gAAAA...", "status": "completed"},
+        ],
+    )
+    def test_format_messages_drops_reasoning_without_signature(self, reasoning_extra):
+        reasoning = ReasoningContent(reasoning_text="Reasoning from another provider.", extra=reasoning_extra)
+        text_message = ChatMessage.from_assistant("This is a test message.", reasoning=reasoning)
+        tool_call_message = ChatMessage.from_assistant(
             "This is a test message with a tool call.",
             tool_calls=[ToolCall(id="123", tool_name="test_tool", arguments={"key": "value"})],
-            reasoning=ReasoningContent(
-                reasoning_text="[REDACTED]",
-                extra={},
-            ),
+            reasoning=reasoning,
         )
-        formatted_message = _format_messages([tool_call_message_with_redacted])[1][0]
-        assert formatted_message == {
-            "role": "assistant",
-            "content": [
-                {"reasoningContent": {"reasoningText": {"text": "[REDACTED]"}}},
-                {"text": "This is a test message with a tool call."},
-                {
-                    "toolUse": {
-                        "toolUseId": "123",
-                        "name": "test_tool",
-                        "input": {"key": "value"},
-                    }
-                },
-            ],
-        }
+
+        formatted_messages = _format_messages([text_message, tool_call_message])[1]
+
+        assert formatted_messages == [
+            {"role": "assistant", "content": [{"text": "This is a test message."}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {"text": "This is a test message with a tool call."},
+                    {"toolUse": {"toolUseId": "123", "name": "test_tool", "input": {"key": "value"}}},
+                ],
+            },
+        ]
 
     def test_format_user_message(self):
         plain_user_message = ChatMessage.from_user("This is a test message.")
@@ -702,7 +812,7 @@ class TestAmazonBedrockChatGeneratorUtils:
             },
         ]
 
-    def test_extract_replies_from_text_response(self, mock_boto3_session):
+    def test_extract_replies_from_text_response(self):
         model = "global.anthropic.claude-sonnet-4-6"
         text_response = {
             "output": {
@@ -717,8 +827,8 @@ class TestAmazonBedrockChatGeneratorUtils:
                 "outputTokens": 20,
                 "totalTokens": 30,
                 "cacheReadInputTokens": 1000,
-                "cacheWriteInputTokens": 0,
-                "cacheDetails": {},
+                "cacheWriteInputTokens": 1500,
+                "cacheDetails": [{"ttl": "5m", "inputTokens": 500}, {"ttl": "1h", "inputTokens": 1000}],
             },
         }
 
@@ -730,17 +840,17 @@ class TestAmazonBedrockChatGeneratorUtils:
             "model": model,
             "finish_reason": "stop",
             "usage": {
-                "prompt_tokens": 10,
+                "prompt_tokens": 2510,  # inputTokens + cacheRead + cacheWrite
                 "completion_tokens": 20,
-                "total_tokens": 30,
+                "total_tokens": 2530,  # prompt_tokens + completion_tokens, not Converse's `totalTokens`
                 "cache_read_input_tokens": 1000,
-                "cache_write_input_tokens": 0,
-                "cache_details": {},
+                "cache_write_input_tokens": 1500,
+                "cache_details": [{"ttl": "5m", "inputTokens": 500}, {"ttl": "1h", "inputTokens": 1000}],
             },
             "index": 0,
         }
 
-    def test_extract_replies_from_tool_response(self, mock_boto3_session):
+    def test_extract_replies_from_tool_response(self):
         model = "global.anthropic.claude-sonnet-4-6"
         tool_response = {
             "output": {
@@ -777,12 +887,12 @@ class TestAmazonBedrockChatGeneratorUtils:
                 "total_tokens": 40,
                 "cache_read_input_tokens": 0,
                 "cache_write_input_tokens": 0,
-                "cache_details": {},
+                "cache_details": [],
             },
             "index": 0,
         }
 
-    def test_extract_replies_from_text_mixed_response(self, mock_boto3_session):
+    def test_extract_replies_from_text_mixed_response(self):
         model = "global.anthropic.claude-sonnet-4-6"
         mixed_response = {
             "output": {
@@ -821,12 +931,12 @@ class TestAmazonBedrockChatGeneratorUtils:
                 "total_tokens": 60,
                 "cache_read_input_tokens": 0,
                 "cache_write_input_tokens": 0,
-                "cache_details": {},
+                "cache_details": [],
             },
             "index": 0,
         }
 
-    def test_extract_replies_from_multi_tool_response(self, mock_boto3_session):
+    def test_extract_replies_from_multi_tool_response(self):
         model = "global.anthropic.claude-sonnet-4-6"
         response_body = {
             "ResponseMetadata": {
@@ -900,13 +1010,13 @@ class TestAmazonBedrockChatGeneratorUtils:
                     "total_tokens": 500,
                     "cache_read_input_tokens": 0,
                     "cache_write_input_tokens": 0,
-                    "cache_details": {},
+                    "cache_details": [],
                 },
             },
         )
         assert replies[0] == expected_message
 
-    def test_extract_replies_from_one_tool_response_with_thinking(self, mock_boto3_session):
+    def test_extract_replies_from_one_tool_response_with_thinking(self):
         model = "arn:aws:bedrock:us-east-1::inference-profile/us.anthropic.claude-3-7-sonnet-20250219-v1:0"
         response_body = {
             "ResponseMetadata": {
@@ -955,7 +1065,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                 "totalTokens": 558,
                 "cacheReadInputTokens": 0,
                 "cacheWriteInputTokens": 0,
-                "cacheDetails": {},
+                "cacheDetails": [],
             },
             "metrics": {"latencyMs": 4811},
         }
@@ -989,13 +1099,13 @@ class TestAmazonBedrockChatGeneratorUtils:
                     "total_tokens": 558,
                     "cache_read_input_tokens": 0,
                     "cache_write_input_tokens": 0,
-                    "cache_details": {},
+                    "cache_details": [],
                 },
             },
         )
         assert replies[0] == expected_message
 
-    def test_extract_replies_with_guardrail(self, mock_boto3_session):
+    def test_extract_replies_with_guardrail(self):
         model = "global.anthropic.claude-sonnet-4-6"
 
         trace = {
@@ -1070,12 +1180,12 @@ class TestAmazonBedrockChatGeneratorUtils:
                 "total_tokens": 0,
                 "cache_read_input_tokens": 0,
                 "cache_write_input_tokens": 0,
-                "cache_details": {},
+                "cache_details": [],
             },
             "trace": trace,
         }
 
-    def test_parse_completion_response_with_citations(self, mock_boto3_session):
+    def test_parse_completion_response_with_citations(self):
         model = "anthropic.claude-4-6-sonnet"
 
         response_body = {
@@ -1166,7 +1276,7 @@ class TestAmazonBedrockChatGeneratorUtils:
             ],
         }
 
-    def test_process_streaming_response_one_tool_call(self, mock_boto3_session):
+    def test_process_streaming_response_one_tool_call(self):
         """
         Test that process_streaming_response correctly handles streaming events and accumulates responses
         """
@@ -1321,7 +1431,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                         "total_tokens": 435,
                         "cache_read_input_tokens": 0,
                         "cache_write_input_tokens": 0,
-                        "cache_details": {},
+                        "cache_details": [],
                     },
                 },
             )
@@ -1428,7 +1538,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                         "total_tokens": 435,
                         "cache_read_input_tokens": 0,
                         "cache_write_input_tokens": 0,
-                        "cache_details": {},
+                        "cache_details": [],
                     },
                 },
                 component_info=c_info,
@@ -1443,7 +1553,7 @@ class TestAmazonBedrockChatGeneratorUtils:
         assert len(replies) == 1
         assert replies == expected_messages
 
-    def test_process_streaming_response_one_tool_call_with_thinking(self, mock_boto3_session):
+    def test_process_streaming_response_one_tool_call_with_thinking(self):
         model = "arn:aws:bedrock:us-east-1::inference-profile/us.anthropic.claude-sonnet-4-20250514-v1:0"
         type_ = (
             "haystack_integrations.components.generators.amazon_bedrock.chat.chat_generator.AmazonBedrockChatGenerator"
@@ -1606,7 +1716,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                         "total_tokens": 516,
                         "cache_read_input_tokens": 0,
                         "cache_write_input_tokens": 0,
-                        "cache_details": {},
+                        "cache_details": [],
                     },
                     "completion_start_time": ANY,
                 },
@@ -1620,7 +1730,7 @@ class TestAmazonBedrockChatGeneratorUtils:
         for chunk in reasoning_chunks:
             assert "reasoning_contents" not in chunk.meta
 
-    def test_parse_streaming_response_with_two_tool_calls(self, mock_boto3_session):
+    def test_parse_streaming_response_with_two_tool_calls(self):
         model = "global.anthropic.claude-sonnet-4-6"
         type_ = (
             "haystack_integrations.components.generators.amazon_bedrock.chat.chat_generator.AmazonBedrockChatGenerator"
@@ -1790,7 +1900,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                         "total_tokens": 449,
                         "cache_read_input_tokens": 0,
                         "cache_write_input_tokens": 0,
-                        "cache_details": {},
+                        "cache_details": [],
                     },
                     "completion_start_time": ANY,
                 },
@@ -1798,7 +1908,7 @@ class TestAmazonBedrockChatGeneratorUtils:
         ]
         assert replies == expected_messages
 
-    def test_parse_streaming_response_with_guardrail(self, mock_boto3_session):
+    def test_parse_streaming_response_with_guardrail(self):
         model = "global.anthropic.claude-sonnet-4-6"
         type_ = (
             "haystack_integrations.components.generators.amazon_bedrock.chat.chat_generator.AmazonBedrockChatGenerator"
@@ -1878,13 +1988,46 @@ class TestAmazonBedrockChatGeneratorUtils:
                         "total_tokens": 0,
                         "cache_read_input_tokens": 0,
                         "cache_write_input_tokens": 0,
-                        "cache_details": {},
+                        "cache_details": [],
                     },
                     "trace": trace,
                 },
             )
         ]
         assert replies == expected_messages
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("use_async_callback", [True, False])
+    async def test_parse_streaming_response_async_with_sync_and_async_callback(self, use_async_callback):
+        model = "anthropic.claude-3-5-sonnet-20240620-v1:0"
+        events = [
+            {"contentBlockDelta": {"delta": {"text": "Hello"}, "contentBlockIndex": 0}},
+            {"contentBlockDelta": {"delta": {"text": " world"}, "contentBlockIndex": 0}},
+            {"contentBlockStop": {"contentBlockIndex": 0}},
+            {"messageStop": {"stopReason": "end_turn"}},
+        ]
+
+        async def event_stream():
+            for event in events:
+                yield event
+
+        collected = []
+
+        async def async_callback(chunk: StreamingChunk) -> None:
+            collected.append(chunk)
+
+        def sync_callback(chunk: StreamingChunk) -> None:
+            collected.append(chunk)
+
+        callback = async_callback if use_async_callback else sync_callback
+
+        replies = await _parse_streaming_response_async(event_stream(), callback, model, ComponentInfo(type="test"))
+
+        assert len(collected) == len(events)
+        assert "".join(chunk.content for chunk in collected) == "Hello world"
+        assert len(replies) == 1
+        assert replies[0].text == "Hello world"
+        assert replies[0].meta["finish_reason"] == "stop"
 
     def test_convert_streaming_chunks_to_chat_message_tool_call_with_empty_arguments(
         self,
@@ -2146,33 +2289,31 @@ class TestAmazonBedrockChatGeneratorUtils:
                 streaming=False,
             )
 
-    def test_validate_and_format_cache_point(self):
-        cache_point = _validate_and_format_cache_point(None)
-        assert cache_point is None
+    def test_format_cache_point(self):
+        assert _format_cache_point(None) is None
+        assert _format_cache_point({}) is None
+        assert _format_cache_point({"type": "default"}) == {"cachePoint": {"type": "default"}}
+        assert _format_cache_point({"type": "default", "ttl": "5m"}) == {"cachePoint": {"type": "default", "ttl": "5m"}}
 
-        cache_point = _validate_and_format_cache_point({})
-        assert cache_point is None
-
-        cache_point = _validate_and_format_cache_point({"type": "default"})
-        assert cache_point == {"cachePoint": {"type": "default"}}
-
-        cache_point = _validate_and_format_cache_point({"type": "default", "ttl": "5m"})
-        assert cache_point == {"cachePoint": {"type": "default", "ttl": "5m"}}
+    def test_validate_cache_point(self):
+        _validate_cache_point(None)
+        _validate_cache_point({})
+        _validate_cache_point({"type": "default", "ttl": "5m"})
 
         with pytest.raises(
             ValueError,
             match=r"Cache point must have a 'type' key with value 'default'.",
         ):
-            _validate_and_format_cache_point({"invalid": "config"})
+            _validate_cache_point({"invalid": "config"})
 
         with pytest.raises(
             ValueError,
             match=r"Cache point must have a 'type' key with value 'default'.",
         ):
-            _validate_and_format_cache_point({"type": "invalid"})
+            _validate_cache_point({"type": "invalid"})
 
         with pytest.raises(ValueError, match=r"Cache point can only contain 'type' and 'ttl' keys."):
-            _validate_and_format_cache_point({"type": "default", "invalid": "config"})
+            _validate_cache_point({"type": "default", "invalid": "config"})
 
     def test_convert_event_to_streaming_chunk_tool_use_input_int(self):
         model = "global.anthropic.claude-sonnet-4-6"
@@ -2212,3 +2353,57 @@ class TestAmazonBedrockChatGeneratorUtils:
         chunk = _convert_event_to_streaming_chunk(event_str, model, component_info)
         assert chunk.tool_calls is not None
         assert chunk.tool_calls[0].arguments == '{"city": "Berlin"}'
+
+    def test_convert_event_to_streaming_chunk_prompt_tokens_include_cache(self):
+        model = "global.anthropic.claude-sonnet-4-6"
+        component_info = ComponentInfo(
+            type="haystack_integrations.components.generators.amazon_bedrock.chat.chat_generator.AmazonBedrockChatGenerator"
+        )
+        event = {
+            "metadata": {
+                "usage": {
+                    "inputTokens": 28,
+                    "outputTokens": 294,
+                    "totalTokens": 322,
+                    "cacheReadInputTokens": 1898,
+                    "cacheWriteInputTokens": 0,
+                }
+            }
+        }
+        chunk = _convert_event_to_streaming_chunk(event, model, component_info)
+        # AWS: total input = inputTokens + cacheReadInputTokens + cacheWriteInputTokens
+        assert chunk.meta["usage"] == {
+            "prompt_tokens": 1926,
+            "completion_tokens": 294,
+            "total_tokens": 2220,
+            "cache_read_input_tokens": 1898,
+            "cache_write_input_tokens": 0,
+            "cache_details": [],
+        }
+
+    def test_parse_streaming_response_redacted_reasoning_is_not_replayed(self):
+        # OpenAI models on Bedrock (e.g. GPT-6) stream reasoning only as redactedContent
+        model = "us.openai.gpt-6-sol"
+        type_ = (
+            "haystack_integrations.components.generators.amazon_bedrock.chat.chat_generator.AmazonBedrockChatGenerator"
+        )
+        events = [
+            {"messageStart": {"role": "assistant"}},
+            {
+                "contentBlockDelta": {
+                    "delta": {"reasoningContent": {"redactedContent": b"rsn_abc"}},
+                    "contentBlockIndex": 0,
+                }
+            },
+            {"contentBlockStop": {"contentBlockIndex": 0}},
+            {"contentBlockDelta": {"delta": {"text": "No."}, "contentBlockIndex": 1}},
+            {"contentBlockStop": {"contentBlockIndex": 1}},
+            {"messageStop": {"stopReason": "end_turn"}},
+        ]
+
+        replies = _parse_streaming_response(events, lambda chunk: None, model, ComponentInfo(type=type_))
+
+        assert replies[0].text == "No."
+        assert replies[0].reasoning is None
+        formatted_message = _format_messages([replies[0]])[1][0]
+        assert formatted_message == {"role": "assistant", "content": [{"text": "No."}]}

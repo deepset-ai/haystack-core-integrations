@@ -5,9 +5,11 @@
 import os
 import re
 from typing import Any
+from unittest.mock import patch
 
 import pytest
-from haystack import Document
+from haystack import Document, Pipeline
+from haystack.core.serialization import component_from_dict
 from haystack.utils import Secret
 
 from haystack_integrations.components.rankers.nvidia import NvidiaRanker
@@ -16,12 +18,13 @@ from haystack_integrations.components.rankers.nvidia.truncate import RankerTrunc
 _DEFAULT_MODEL = "nvidia/nv-rerankqa-mistral-4b-v3"
 
 
-class TestNvidiaRanker:
+class TestInitialization:
     def test_init_default(self, monkeypatch):
         monkeypatch.setenv("NVIDIA_API_KEY", "fake-api-key")
         client = NvidiaRanker()
         assert client.model is None  # as default model logic is moved to backend
         assert client.api_key == Secret.from_env_var("NVIDIA_API_KEY")
+        assert client.backend is None
 
     def test_init_with_parameters(self):
         client = NvidiaRanker(
@@ -35,16 +38,137 @@ class TestNvidiaRanker:
         assert client.top_k == 3
         assert client.truncate == RankerTruncateMode.END
 
-    def test_init_fail_wo_api_key(self, monkeypatch):
-        monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-        client = NvidiaRanker()
-        with pytest.raises(ValueError):
-            client.warm_up()
-
     def test_init_pass_wo_api_key_w_api_url(self):
         url = "https://url.bogus/v1"
         client = NvidiaRanker(api_url=url)
         assert client.api_url == url
+
+
+class TestSerialization:
+    def test_to_dict(self) -> None:
+        client = NvidiaRanker()
+        assert client.to_dict() == {
+            "type": "haystack_integrations.components.rankers.nvidia.ranker.NvidiaRanker",
+            "init_parameters": {
+                "model": None,
+                "top_k": 5,
+                "truncate": None,
+                "api_url": "https://integrate.api.nvidia.com/v1",
+                "api_key": {"type": "env_var", "env_vars": ["NVIDIA_API_KEY"], "strict": True},
+                "query_prefix": "",
+                "document_prefix": "",
+                "meta_fields_to_embed": [],
+                "embedding_separator": "\n",
+                "timeout": 60.0,
+            },
+        }
+
+    def test_to_dict_with_truncate(self) -> None:
+        client = NvidiaRanker(truncate="END")
+        data = client.to_dict()
+        assert data["init_parameters"]["truncate"] == "END"
+        assert type(data["init_parameters"]["truncate"]) is str
+
+    def test_pipeline_yaml_roundtrip_with_truncate(self) -> None:
+        pipeline = Pipeline()
+        pipeline.add_component("ranker", NvidiaRanker(truncate=RankerTruncateMode.END))
+        loaded = Pipeline.loads(pipeline.dumps())
+        assert loaded.get_component("ranker").truncate == RankerTruncateMode.END
+
+    def test_from_dict(self) -> None:
+        client = component_from_dict(
+            NvidiaRanker,
+            {
+                "type": "haystack_integrations.components.rankers.nvidia.ranker.NvidiaRanker",
+                "init_parameters": {
+                    "model": "nvidia/nv-rerankqa-mistral-4b-v3",
+                    "top_k": 5,
+                    "truncate": None,
+                    "api_url": None,
+                    "api_key": {"type": "env_var", "env_vars": ["NVIDIA_API_KEY"], "strict": True},
+                    "query_prefix": "",
+                    "document_prefix": "",
+                    "meta_fields_to_embed": [],
+                    "embedding_separator": "\n",
+                    "timeout": 45.0,
+                },
+            },
+            name="client",
+        )
+        assert client.model == "nvidia/nv-rerankqa-mistral-4b-v3"
+        assert client.top_k == 5
+        assert client.truncate is None
+        assert client.api_url is None
+        assert client.api_key == Secret.from_env_var("NVIDIA_API_KEY")
+        assert client.query_prefix == ""
+        assert client.document_prefix == ""
+        assert client.meta_fields_to_embed == []
+        assert client.embedding_separator == "\n"
+        assert client.timeout == 45.0
+
+
+class TestComponentLifecycle:
+    def test_key_resolved_at_warm_up_not_init(self, monkeypatch):
+        monkeypatch.delenv("MISSING_NVIDIA_API_KEY", raising=False)
+        ranker = NvidiaRanker(api_key=Secret.from_env_var("MISSING_NVIDIA_API_KEY"))
+
+        with pytest.raises(ValueError, match="MISSING_NVIDIA_API_KEY"):
+            ranker.warm_up()
+
+    @patch("haystack_integrations.components.rankers.nvidia.ranker.NimBackend")
+    def test_sync_lifecycle(self, mock_backend):
+        ranker = NvidiaRanker(model=_DEFAULT_MODEL, api_key=Secret.from_token("test-api-key"))
+        backend = mock_backend.return_value
+
+        ranker.warm_up()
+        assert ranker.backend is backend
+
+        ranker.close()
+        backend.close.assert_called_once_with()
+        assert ranker.backend is None
+
+        ranker.warm_up()
+        assert mock_backend.call_count == 2
+
+    @patch("haystack_integrations.components.rankers.nvidia.ranker.NimBackend")
+    def test_warm_up_is_idempotent(self, mock_backend):
+        ranker = NvidiaRanker(model=_DEFAULT_MODEL, api_key=Secret.from_token("test-api-key"))
+        ranker.warm_up()
+        ranker.warm_up()
+        mock_backend.assert_called_once()
+
+    def test_close_is_safe_without_warm_up(self):
+        ranker = NvidiaRanker(model=_DEFAULT_MODEL, api_key=Secret.from_token("test-api-key"))
+        ranker.close()
+        assert ranker.backend is None
+
+
+class TestRun:
+    @pytest.mark.parametrize(
+        ("metadata", "expected_text"),
+        [
+            ({"value": 0}, "0 | document"),
+            ({"value": 0.0}, "0.0 | document"),
+            ({"value": False}, "False | document"),
+            ({"value": ""}, " | document"),
+            ({"value": "value"}, "value | document"),
+            ({"value": None}, "document"),
+            ({}, "document"),
+        ],
+    )
+    def test_metadata_in_ranking_request(self, requests_mock, metadata, expected_text):
+        requests_mock.post(re.compile(r".*ranking"), json={"rankings": [{"index": 0, "logit": 1.0}]})
+        ranker = NvidiaRanker(
+            model=_DEFAULT_MODEL,
+            api_key=Secret.from_token("fake-api-key"),
+            meta_fields_to_embed=["value"],
+            embedding_separator=" | ",
+            document_prefix="passage: ",
+        )
+
+        ranker.run(query="query", documents=[Document(content="document", meta=metadata)])
+
+        assert requests_mock.last_request.json()["passages"] == [{"text": f"passage: {expected_text}"}]
 
     @pytest.mark.parametrize(
         "truncate",
@@ -281,80 +405,6 @@ class TestNvidiaRanker:
             client.run("query", [Document(content="doc")], top_k="1")
         assert "parameter to be an integer" in str(e.value)
 
-    def test_warm_up_once(self, monkeypatch) -> None:
-        monkeypatch.setenv("NVIDIA_API_KEY", "fake-api-key")
-
-        client = NvidiaRanker()
-        client.warm_up()
-        backend = client.backend
-        client.warm_up()
-        assert backend == client.backend
-
-    def test_to_dict(self) -> None:
-        client = NvidiaRanker()
-        assert client.to_dict() == {
-            "type": "haystack_integrations.components.rankers.nvidia.ranker.NvidiaRanker",
-            "init_parameters": {
-                "model": None,
-                "top_k": 5,
-                "truncate": None,
-                "api_url": "https://integrate.api.nvidia.com/v1",
-                "api_key": {"type": "env_var", "env_vars": ["NVIDIA_API_KEY"], "strict": True},
-                "query_prefix": "",
-                "document_prefix": "",
-                "meta_fields_to_embed": [],
-                "embedding_separator": "\n",
-                "timeout": 60.0,
-            },
-        }
-
-    def test_from_dict(self) -> None:
-        client = NvidiaRanker.from_dict(
-            {
-                "type": "haystack_integrations.components.rankers.nvidia.ranker.NvidiaRanker",
-                "init_parameters": {
-                    "model": "nvidia/nv-rerankqa-mistral-4b-v3",
-                    "top_k": 5,
-                    "truncate": None,
-                    "api_url": None,
-                    "api_key": {"type": "env_var", "env_vars": ["NVIDIA_API_KEY"], "strict": True},
-                    "query_prefix": "",
-                    "document_prefix": "",
-                    "meta_fields_to_embed": [],
-                    "embedding_separator": "\n",
-                    "timeout": 45.0,
-                },
-            }
-        )
-        assert client.model == "nvidia/nv-rerankqa-mistral-4b-v3"
-        assert client.top_k == 5
-        assert client.truncate is None
-        assert client.api_url is None
-        assert client.api_key == Secret.from_env_var("NVIDIA_API_KEY")
-        assert client.query_prefix == ""
-        assert client.document_prefix == ""
-        assert client.meta_fields_to_embed == []
-        assert client.embedding_separator == "\n"
-        assert client.timeout == 45.0
-
-    def test_from_dict_defaults(self) -> None:
-        client = NvidiaRanker.from_dict(
-            {
-                "type": "haystack_integrations.components.rankers.nvidia.ranker.NvidiaRanker",
-                "init_parameters": {},
-            }
-        )
-        assert client.model is None
-        assert client.top_k == 5
-        assert client.truncate is None
-        assert client.api_url == "https://integrate.api.nvidia.com/v1"
-        assert client.api_key == Secret.from_env_var("NVIDIA_API_KEY")
-        assert client.query_prefix == ""
-        assert client.document_prefix == ""
-        assert client.meta_fields_to_embed == []
-        assert client.embedding_separator == "\n"
-        assert client.timeout == 60.0
-
     def test_setting_timeout(self, monkeypatch):
         monkeypatch.setenv("NVIDIA_API_KEY", "fake-api-key")
         client = NvidiaRanker(timeout=10.0)
@@ -379,7 +429,7 @@ class TestNvidiaRanker:
         requests_mock.post(re.compile(r".*ranking"), json={"rankings": [{"index": 0, "logit": 1.0}]})
         client = NvidiaRanker()
         result = client.run(query="q", documents=[Document(content="doc")])
-        assert client._initialized is True
+        assert client.backend is not None
         assert len(result["documents"]) == 1
 
     def test_prepare_texts_to_embed_w_metadata(self):

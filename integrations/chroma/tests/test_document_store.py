@@ -10,6 +10,8 @@ from unittest import mock
 import pytest
 from chromadb.api.shared_system_client import SharedSystemClient
 from haystack.dataclasses import ByteStream, Document, SparseEmbedding
+from haystack.document_stores.errors import DuplicateDocumentError
+from haystack.document_stores.types import DuplicatePolicy
 from haystack.testing.document_store import (
     TEST_EMBEDDING_1,
     CountDocumentsByFilterTest,
@@ -237,6 +239,11 @@ class TestDocumentStoreUnit:
         assert result == {"ok": "x", "also_ok": None}
         assert "bad" in caplog.text and "worse" in caplog.text
 
+    def test_filter_metadata_keeps_list_values(self):
+        meta = {"tags": ["a", "b"], "pages": [1, 2], "mixed": ["a", 1], "empty": []}
+        result = ChromaDocumentStore._filter_metadata(meta)
+        assert result == {"tags": ["a", "b"], "pages": [1, 2]}
+
     def test_convert_document_to_chroma_rejects_non_document(self):
         with pytest.raises(ValueError, match="must contain a list of objects of type Document"):
             ChromaDocumentStore._convert_document_to_chroma("not a document")  # type: ignore[arg-type]
@@ -313,6 +320,57 @@ class TestDocumentStore(
         ) as get_func:
             get_func.return_value = embedding_function
             return ChromaDocumentStore(embedding_function="test_function", collection_name=str(uuid.uuid1()))
+
+    @pytest.mark.parametrize(
+        ("filters", "expected_ids"),
+        [
+            ({"field": "meta.id", "operator": "==", "value": "target"}, ["document-a"]),
+            ({"field": "meta.id", "operator": "!=", "value": "target"}, ["target"]),
+            ({"field": "id", "operator": "==", "value": "target"}, ["target"]),
+        ],
+        ids=["equal", "not_equal", "document_id"],
+    )
+    def test_metadata_id_filters_preserve_document_identity(
+        self, document_store: ChromaDocumentStore, filters, expected_ids
+    ):
+        document_store.write_documents(
+            [
+                Document(id="document-a", content="matching metadata", meta={"id": "target"}),
+                Document(id="target", content="nonmatching metadata", meta={"id": "other"}),
+            ]
+        )
+
+        assert [document.id for document in document_store.filter_documents(filters=filters)] == expected_ids
+
+    def test_update_by_filter_with_list_metadata(self, document_store: ChromaDocumentStore):
+        document_store.write_documents(
+            [
+                Document(id="1", content="first", meta={"lang": "en", "tags": ["draft"]}),
+                Document(id="2", content="second", meta={"lang": "de", "tags": ["draft"]}),
+            ]
+        )
+
+        updated = document_store.update_by_filter(
+            filters={"field": "meta.lang", "operator": "==", "value": "en"},
+            meta={"tags": ["draft", "reviewed"]},
+        )
+
+        assert updated == 1
+        documents = {document.id: document for document in document_store.filter_documents()}
+        assert documents["1"].meta["tags"] == ["draft", "reviewed"]
+        assert documents["2"].meta["tags"] == ["draft"]
+
+    def test_delete_by_filter_metadata_id(self, document_store: ChromaDocumentStore):
+        document_store.write_documents(
+            [
+                Document(id="document-a", content="matching metadata", meta={"id": "target"}),
+                Document(id="target", content="nonmatching metadata", meta={"id": "other"}),
+            ]
+        )
+
+        filters = {"field": "meta.id", "operator": "==", "value": "target"}
+        assert document_store.delete_by_filter(filters=filters) == 1
+        assert [document.id for document in document_store.filter_documents()] == ["target"]
 
     def assert_documents_are_equal(self, received: list[Document], expected: list[Document]):
         """
@@ -681,6 +739,41 @@ class TestDocumentStore(
         assert len(result_empty_filters) == 1
         assert len(result_empty_filters[0]) == 2
 
+    @pytest.mark.parametrize("new_meta", [{"lang": "de"}, {}], ids=["replace-one-key", "clear-all-keys"])
+    def test_write_documents_overwrite_replaces_meta(self, document_store: ChromaDocumentStore, new_meta):
+        original = Document(id="1", content="old", meta={"lang": "en", "draft": True})
+        replacement = Document(id="1", content="new", meta=new_meta)
+        document_store.write_documents([original])
+        document_store.write_documents([replacement], policy=DuplicatePolicy.OVERWRITE)
+
+        [stored] = document_store.filter_documents()
+        assert stored.content == replacement.content
+        assert stored.meta == new_meta
+
+    def test_write_documents_skip_drops_ids_repeated_in_the_batch(self, document_store: ChromaDocumentStore):
+        docs = [Document(content="refund policy"), Document(content="shipping"), Document(content="refund policy")]
+
+        assert document_store.write_documents(docs, policy=DuplicatePolicy.SKIP) == 2
+        assert document_store.count_documents() == 2
+
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.NONE])
+    def test_write_documents_fail_raises_on_ids_repeated_in_the_batch(
+        self, document_store: ChromaDocumentStore, policy: DuplicatePolicy
+    ):
+        docs = [Document(content="refund policy"), Document(content="shipping"), Document(content="refund policy")]
+
+        with pytest.raises(DuplicateDocumentError):
+            document_store.write_documents(docs, policy=policy)
+        assert document_store.count_documents() == 0
+
+    def test_write_documents_skip_with_repeated_ids_already_stored(self, document_store: ChromaDocumentStore):
+        stored = Document(content="refund policy")
+        document_store.write_documents([stored])
+
+        docs = [stored, Document(content="shipping"), stored]
+        assert document_store.write_documents(docs, policy=DuplicatePolicy.SKIP) == 1
+        assert document_store.count_documents() == 2
+
 
 @pytest.mark.integration
 class TestMetadataOperations:
@@ -752,108 +845,6 @@ class TestMetadataOperations:
         assert min_max["min"] is None
         assert min_max["max"] is None
 
-    def test_get_metadata_field_unique_values_basic(self, populated_store):
-        """Test getting unique values for metadata field"""
-        values, total = populated_store.get_metadata_field_unique_values("category", from_=0, size=10)
-        assert sorted(values) == ["A", "B", "C"]
-        assert total == 3
-
-    def test_get_metadata_field_unique_values_pagination(self, populated_store):
-        """Test pagination of unique values"""
-        # First page
-        values_page1, total = populated_store.get_metadata_field_unique_values("category", from_=0, size=2)
-        assert len(values_page1) == 2
-        assert total == 3
-
-        # Second page
-        values_page2, total = populated_store.get_metadata_field_unique_values("category", from_=2, size=2)
-        assert len(values_page2) == 1
-        assert total == 3
-
-        # Check all values are returned across pages
-        all_values = values_page1 + values_page2
-        assert sorted(all_values) == ["A", "B", "C"]
-
-    def test_get_metadata_field_unique_values_with_search_term(self, populated_store):
-        """Test getting unique values filtered by search term.
-
-        The search term is matched against the metadata field's own value, not document
-        content. "Doc 1" is content for one document (category "A"), but it is not a
-        substring of any "category" value, so no values should match.
-        """
-        values, total = populated_store.get_metadata_field_unique_values(
-            "category", search_term="Doc 1", from_=0, size=10
-        )
-        assert values == []
-        assert total == 0
-
-    def test_get_metadata_field_unique_values_search_term_matches_field_value(self, populated_store):
-        """Search term matches when it's a case-insensitive substring of the field's value."""
-        values, total = populated_store.get_metadata_field_unique_values("status", search_term="ACT", from_=0, size=10)
-        # "ACT" is a substring of both "active" and "inactive" (case-insensitive)
-        assert sorted(values) == ["active", "inactive"]
-        assert total == 2
-
-        values, total = populated_store.get_metadata_field_unique_values("status", search_term="ina", from_=0, size=10)
-        assert values == ["inactive"]
-        assert total == 1
-
-    def test_get_metadata_field_unique_values_search_term_excludes_content_only_match(self, document_store):
-        """A search term present only in document content (not in the metadata field value)
-        must not match, proving search_term no longer filters on content."""
-        docs = [
-            Document(content="unique-marker-xyz", meta={"category": "A"}),
-            Document(content="plain content", meta={"category": "B"}),
-        ]
-        document_store.write_documents(docs)
-
-        values, total = document_store.get_metadata_field_unique_values(
-            "category", search_term="unique-marker-xyz", from_=0, size=10
-        )
-        assert values == []
-        assert total == 0
-
-    def test_get_metadata_field_unique_values_search_term_matches_field_value_not_content(self, document_store):
-        """A search term present in the metadata field's value but absent from the content
-        must match, proving search_term filters on the metadata field's value."""
-        docs = [
-            Document(content="Nothing special here", meta={"category": "special-value"}),
-            Document(content="Nothing special here either", meta={"category": "other"}),
-        ]
-        document_store.write_documents(docs)
-
-        values, total = document_store.get_metadata_field_unique_values(
-            "category", search_term="SPECIAL", from_=0, size=10
-        )
-        assert values == ["special-value"]
-        assert total == 1
-
-    def test_get_metadata_field_unique_values_field_normalization(self, populated_store):
-        """Test field name normalization in unique values"""
-        # Test with "meta." prefix
-        values_with_prefix, total_with_prefix = populated_store.get_metadata_field_unique_values(
-            "meta.category", from_=0, size=10
-        )
-        # Test without "meta." prefix
-        values_without_prefix, total_without_prefix = populated_store.get_metadata_field_unique_values(
-            "category", from_=0, size=10
-        )
-
-        assert sorted(values_with_prefix) == sorted(values_without_prefix) == ["A", "B", "C"]
-        assert total_with_prefix == total_without_prefix == 3
-
-    def test_get_metadata_field_unique_values_missing_field(self, populated_store):
-        """Test getting unique values for non-existent field"""
-        values, total = populated_store.get_metadata_field_unique_values("nonexistent_field", from_=0, size=10)
-        assert values == []
-        assert total == 0
-
-    def test_get_metadata_field_unique_values_empty_collection(self, document_store):
-        """Test getting unique values from empty collection"""
-        values, total = document_store.get_metadata_field_unique_values("category", from_=0, size=10)
-        assert values == []
-        assert total == 0
-
     def test_get_metadata_field_unique_values_sorting(self, populated_store):
         """Test that unique values are sorted consistently"""
         values, total = populated_store.get_metadata_field_unique_values("status", from_=0, size=10)
@@ -866,21 +857,3 @@ class TestMetadataOperations:
         values, total = populated_store.get_metadata_field_unique_values("category", from_=10, size=10)
         assert values == []  # No values beyond offset
         assert total == 3  # Total count is still 3
-
-    def test_get_metadata_field_unique_values_preserves_non_string_types(self, populated_store):
-        """Non-string metadata values (e.g. ints) are returned in their original type, not stringified."""
-        values, total = populated_store.get_metadata_field_unique_values("priority", from_=0, size=10)
-        assert set(values) == {1, 2, 3}
-        assert total == 3
-
-    def test_get_metadata_field_unique_values_with_filters(self, populated_store):
-        """Test that filters restrict which documents' values are considered"""
-        filters = {"field": "meta.status", "operator": "==", "value": "active"}
-        values, total = populated_store.get_metadata_field_unique_values("category", filters=filters)
-        assert set(values) == {"A", "B", "C"}
-        assert total == 3
-
-        filters = {"field": "meta.status", "operator": "==", "value": "inactive"}
-        values, total = populated_store.get_metadata_field_unique_values("category", filters=filters)
-        assert set(values) == {"A", "B"}
-        assert total == 2

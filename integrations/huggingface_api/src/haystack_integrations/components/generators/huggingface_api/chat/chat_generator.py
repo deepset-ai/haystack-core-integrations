@@ -5,8 +5,8 @@
 import inspect
 import json
 from collections.abc import AsyncIterable, Iterable
-from datetime import datetime, timezone
-from typing import Any, Union
+from datetime import UTC, datetime
+from typing import Any
 
 from haystack import component, default_from_dict, default_to_dict, logging
 from haystack.components.generators.utils import _convert_streaming_chunks_to_chat_message, _normalize_messages
@@ -18,6 +18,7 @@ from haystack.dataclasses import (
     StreamingChunk,
     SyncStreamingCallbackT,
     ToolCall,
+    ToolCallDelta,
     select_streaming_callback,
 )
 from haystack.dataclasses.streaming_chunk import FinishReason
@@ -27,7 +28,6 @@ from haystack.tools import (
     deserialize_tools_or_toolset_inplace,
     flatten_tools_or_toolsets,
     serialize_tools_or_toolset,
-    warm_up_tools,
 )
 from haystack.utils import Secret, deserialize_callable, serialize_callable
 from haystack.utils.hf import convert_message_to_hf_format
@@ -38,10 +38,8 @@ from huggingface_hub import (
     ChatCompletionInputStreamOptions,
     ChatCompletionInputTool,
     ChatCompletionOutput,
-    ChatCompletionOutputComplete,
     ChatCompletionOutputToolCall,
     ChatCompletionStreamOutput,
-    ChatCompletionStreamOutputChoice,
     InferenceClient,
 )
 
@@ -49,9 +47,19 @@ from haystack_integrations.common.huggingface_api.utils import (
     HFGenerationAPIType,
     HFModelType,
     _check_valid_model,
+    _check_valid_model_async,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _convert_message_to_hf_format_with_json_tool_arguments(message: ChatMessage) -> dict[str, Any]:
+    hf_message = convert_message_to_hf_format(message)
+    for tool_call in hf_message.get("tool_calls", []):
+        arguments = tool_call["function"]["arguments"]
+        if isinstance(arguments, dict):
+            tool_call["function"]["arguments"] = json.dumps(arguments)
+    return hf_message
 
 
 def _convert_hfapi_tool_calls(hfapi_tool_calls: list["ChatCompletionOutputToolCall"] | None) -> list[ToolCall]:
@@ -70,12 +78,12 @@ def _convert_hfapi_tool_calls(hfapi_tool_calls: list["ChatCompletionOutputToolCa
     for hfapi_tc in hfapi_tool_calls:
         hf_arguments = hfapi_tc.function.arguments
 
-        arguments = None
+        arguments: dict[str, Any] | None = None
         if isinstance(hf_arguments, dict):
             arguments = hf_arguments
         elif isinstance(hf_arguments, str):
             try:
-                arguments = json.loads(hf_arguments)
+                parsed_arguments = json.loads(hf_arguments) if hf_arguments else {}
             except json.JSONDecodeError:
                 logger.warning(
                     "HuggingFace API returned a malformed JSON string for tool call arguments. This tool call "
@@ -84,16 +92,28 @@ def _convert_hfapi_tool_calls(hfapi_tool_calls: list["ChatCompletionOutputToolCa
                     _name=hfapi_tc.function.name,
                     _arguments=hf_arguments,
                 )
+            else:
+                if isinstance(parsed_arguments, dict):
+                    arguments = parsed_arguments
+                else:
+                    logger.warning(
+                        "HuggingFace API returned tool call arguments that did not decode to a JSON object. This tool "
+                        "call will be skipped. Tool call ID: {_id}, Tool name: {_name}, Arguments: {_arguments}",
+                        _id=hfapi_tc.id,
+                        _name=hfapi_tc.function.name,
+                        _arguments=hf_arguments,
+                    )
         else:
             logger.warning(
                 "HuggingFace API returned tool call arguments of type {_type}. Valid types are dict and str. This tool "
                 "call will be skipped. Tool call ID: {_id}, Tool name: {_name}, Arguments: {_arguments}",
+                _type=type(hf_arguments).__name__,
                 _id=hfapi_tc.id,
                 _name=hfapi_tc.function.name,
                 _arguments=hf_arguments,
             )
 
-        if arguments:
+        if arguments is not None:
             tool_calls.append(ToolCall(tool_name=hfapi_tc.function.name, arguments=arguments, id=hfapi_tc.id))
 
     return tool_calls
@@ -165,12 +185,11 @@ def _convert_tools_to_hfapi_tools(tools: ToolsType | None) -> list["ChatCompleti
 
 
 def _map_hf_finish_reason_to_haystack(
-    choice: Union["ChatCompletionStreamOutputChoice", "ChatCompletionOutputComplete"],
+    finish_reason: str | None,
+    has_tool_calls: bool = False,
 ) -> FinishReason | None:
     """
     Map HuggingFace finish reasons to Haystack FinishReason literals.
-
-    Uses the full choice object to detect tool calls and provide accurate mapping.
 
     HuggingFace finish reasons (can be found here https://huggingface.github.io/text-generation-inference/ under
     FinishReason):
@@ -178,50 +197,77 @@ def _map_hf_finish_reason_to_haystack(
     - "eos_token": the model generated its end of sequence token
     - "stop_sequence": the model generated a text included in `stop_sequences`
 
-    Additionally, detects tool calls from delta.tool_calls or delta.tool_call_id.
-
-    :param choice: The HuggingFace ChatCompletionStreamOutputChoice object.
+    :param finish_reason: The provider's finish reason, or `None` for an unfinished response.
+    :param has_tool_calls: Whether the response contains tool calls, including earlier streaming chunks.
     :returns: The corresponding Haystack FinishReason or None.
     """
-    if choice.finish_reason is None:
+    if finish_reason is None:
         return None
 
-    # Check if this choice contains tool call information
-    if isinstance(choice, ChatCompletionStreamOutputChoice):
-        has_tool_calls = choice.delta.tool_calls is not None or choice.delta.tool_call_id is not None
-    else:
-        has_tool_calls = choice.message.tool_calls is not None or choice.message.tool_call_id is not None
+    # A partial tool call does not turn truncation or filtering into a successful tool completion.
+    if finish_reason == "length":
+        return "length"
+    if finish_reason == "content_filter":
+        return "content_filter"
 
-    # If we detect tool calls, override the finish reason
-    if has_tool_calls:
+    if has_tool_calls or finish_reason == "tool_calls":
         return "tool_calls"
 
-    # Map HuggingFace finish reasons to Haystack standard ones
-    mapping: dict[str, FinishReason] = {
-        "length": "length",  # Direct match
-        "eos_token": "stop",  # EOS token means natural stop
-        "stop_sequence": "stop",  # Stop sequence means natural stop
-    }
+    # "stop", "eos_token" and "stop_sequence" all indicate a natural stop.
+    return "stop"
 
-    return mapping.get(choice.finish_reason, "stop")  # Default to "stop" for unknown reasons
+
+def _get_streaming_block_info(
+    content: str,
+    reasoning: ReasoningContent | None,
+    tool_calls: list[ToolCallDelta],
+    last_content_chunk: StreamingChunk | None,
+) -> tuple[int | None, bool]:
+    """Return the display block index and whether a new block starts."""
+    if tool_calls:
+        # The function name marks the start of a tool call.
+        start = last_content_chunk is None or not last_content_chunk.tool_calls or bool(tool_calls[0].tool_name)
+    elif reasoning:
+        start = last_content_chunk is None or not last_content_chunk.reasoning
+    elif not content:
+        return None, False
+    elif not content.strip():
+        # Whitespace continues existing text but does not open a block.
+        if last_content_chunk is not None and last_content_chunk.content:
+            return last_content_chunk.index, False
+        return None, False
+    else:
+        start = last_content_chunk is None or not last_content_chunk.content
+
+    index = last_content_chunk.index if last_content_chunk is not None else None
+    if start:
+        index = index + 1 if index is not None else 0
+
+    return index, start
 
 
 def _convert_chat_completion_stream_output_to_streaming_chunk(
     chunk: "ChatCompletionStreamOutput",
-    previous_chunks: list[StreamingChunk],
+    last_content_chunk: StreamingChunk | None = None,
     component_info: ComponentInfo | None = None,
+    tool_calls_seen: bool = False,
+    last_finish_reason: FinishReason | None = None,
 ) -> StreamingChunk:
     """
     Converts the Hugging Face API ChatCompletionStreamOutput to a StreamingChunk.
     """
+    meta: dict[str, Any] = {"model": chunk.model, "received_at": datetime.now(UTC).isoformat()}
+    usage = None
+    if chunk.usage:
+        usage = {"prompt_tokens": chunk.usage.prompt_tokens, "completion_tokens": chunk.usage.completion_tokens}
+        meta["usage"] = usage
+
     # Choices is empty if include_usage is set to True where the usage information is returned.
     if len(chunk.choices) == 0:
-        usage = None
-        if chunk.usage:
-            usage = {"prompt_tokens": chunk.usage.prompt_tokens, "completion_tokens": chunk.usage.completion_tokens}
+        meta["usage"] = usage
         return StreamingChunk(
             content="",
-            meta={"model": chunk.model, "received_at": datetime.now(timezone.utc).isoformat(), "usage": usage},
+            meta=meta,
             component_info=component_info,
         )
 
@@ -229,23 +275,41 @@ def _convert_chat_completion_stream_output_to_streaming_chunk(
     # the argument is probably allowed for compatibility with OpenAI
     # see https://huggingface.co/docs/huggingface_hub/package_reference/inference_client#huggingface_hub.InferenceClient.chat_completion.n
     choice = chunk.choices[0]
-    mapped_finish_reason = _map_hf_finish_reason_to_haystack(choice) if choice.finish_reason else None
+    meta["finish_reason"] = choice.finish_reason
+    tool_calls = []
+    for tool_call in choice.delta.tool_calls or []:
+        if tool_call.index is None:
+            msg = "Hugging Face returned a streaming tool call without an index."
+            raise ValueError(msg)
+        function = tool_call.function
+        tool_calls.append(
+            ToolCallDelta(
+                index=tool_call.index,
+                id=tool_call.id,
+                tool_name=function.name if function else None,
+                arguments=function.arguments if function else None,
+            )
+        )
 
-    # Extract reasoning content if present
+    content = choice.delta.content or ""
     reasoning = _extract_reasoning_content(choice.delta)
+    index, start = _get_streaming_block_info(content, reasoning, tool_calls, last_content_chunk)
+
+    mapped_finish_reason = _map_hf_finish_reason_to_haystack(
+        choice.finish_reason,
+        has_tool_calls=tool_calls_seen or bool(tool_calls) or choice.delta.tool_call_id is not None,
+    )
+    if mapped_finish_reason == last_finish_reason:
+        # Some providers repeat the terminal reason in a later event.
+        mapped_finish_reason = None
 
     return StreamingChunk(
-        content=choice.delta.content or "",
-        meta={
-            "model": chunk.model,
-            "received_at": datetime.now(timezone.utc).isoformat(),
-            "finish_reason": choice.finish_reason,
-        },
+        content=content,
+        meta=meta,
         component_info=component_info,
-        # Index must always be 0 since we don't allow tool calls in streaming mode.
-        index=0 if choice.finish_reason is None else None,
-        # start is True at the very beginning since first chunk contains role information + first part of the answer.
-        start=len(previous_chunks) == 0,
+        index=index,
+        start=start,
+        tool_calls=tool_calls or None,
         finish_reason=mapped_finish_reason,
         reasoning=reasoning,
     )
@@ -280,7 +344,7 @@ class HuggingFaceAPIChatGenerator:
     api_type = "serverless_inference_api" # this is equivalent to the above
 
     generator = HuggingFaceAPIChatGenerator(api_type=api_type,
-                                            api_params={"model": "Qwen/Qwen2.5-7B-Instruct",
+                                            api_params={"model": "Qwen/Qwen3.5-9B",
                                                         "provider": "together"},
                                             token=Secret.from_token("<your-api-key>"))
 
@@ -305,8 +369,8 @@ class HuggingFaceAPIChatGenerator:
     generator = HuggingFaceAPIChatGenerator(
         api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
         api_params={
-            "model": "Qwen/Qwen2.5-VL-7B-Instruct",  # Vision Language Model
-            "provider": "hyperbolic"
+            "model": "Qwen/Qwen3.5-9B",  # Vision Language Model
+            "provider": "together"
         },
         token=Secret.from_token("<your-api-key>")
     )
@@ -389,12 +453,11 @@ class HuggingFaceAPIChatGenerator:
             An optional callable for handling streaming responses.
         :param tools:
             A list of Tool and/or Toolset objects, or a single Toolset for which the model can prepare calls.
-            The chosen model should support tool/function calling, according to the model card.
-            Support for tools in the Hugging Face API and TGI is not yet fully refined and you may experience
-            unexpected behavior.
+            The chosen model and provider must support tool/function calling, including streaming when a callback
+            is supplied. See [Hugging Face tool calling](https://huggingface.co/docs/inference-providers/guides/function-calling).
         :raises ValueError:
             If the required `model` or `url` is missing from `api_params`, the `url` is invalid, the `api_type`
-            is unknown, `tools` and `streaming_callback` are used together, or duplicate tool names are provided.
+            is unknown, or duplicate tool names are provided.
         """
         if isinstance(api_type, str):
             api_type = HFGenerationAPIType.from_str(api_type)
@@ -404,7 +467,6 @@ class HuggingFaceAPIChatGenerator:
             if model is None:
                 msg = "To use the Serverless Inference API, you need to specify the `model` parameter in `api_params`."
                 raise ValueError(msg)
-            _check_valid_model(model, HFModelType.GENERATION, token)
             model_or_url = model
         elif api_type in [HFGenerationAPIType.INFERENCE_ENDPOINTS, HFGenerationAPIType.TEXT_GENERATION_INFERENCE]:
             url = api_params.get("url")
@@ -422,9 +484,6 @@ class HuggingFaceAPIChatGenerator:
             msg = f"Unknown api_type {api_type}"
             raise ValueError(msg)
 
-        if tools and streaming_callback is not None:
-            msg = "Using tools and streaming at the same time is not supported. Please choose one."
-            raise ValueError(msg)
         _check_duplicate_tool_names(flatten_tools_or_toolsets(tools))
 
         # handle generation kwargs setup
@@ -438,27 +497,44 @@ class HuggingFaceAPIChatGenerator:
         self.token = token
         self.generation_kwargs = generation_kwargs
         self.streaming_callback = streaming_callback
-
-        resolved_api_params: dict[str, Any] = {k: v for k, v in api_params.items() if k not in ("model", "url")}
-        self._client = InferenceClient(
-            model_or_url, token=token.resolve_value() if token else None, **resolved_api_params
-        )
-        self._async_client = AsyncInferenceClient(
-            model_or_url, token=token.resolve_value() if token else None, **resolved_api_params
-        )
         self.tools = tools
-        self._is_warmed_up = False
+        self._model_or_url = model_or_url
+        self._client: InferenceClient | None = None
+        self._async_client: AsyncInferenceClient | None = None
+
+    def _client_kwargs(self) -> dict[str, Any]:
+        """Build the keyword arguments used to create Hugging Face clients."""
+        return {
+            "model": self._model_or_url,
+            "token": self.token.resolve_value() if self.token else None,
+            **{k: v for k, v in self.api_params.items() if k not in ("model", "url")},
+        }
 
     def warm_up(self) -> None:
-        """
-        Warm up the Hugging Face API chat generator.
+        """Create the synchronous Hugging Face client."""
+        if self._client is None:
+            if self.api_type == HFGenerationAPIType.SERVERLESS_INFERENCE_API:
+                _check_valid_model(self._model_or_url, HFModelType.GENERATION, self.token)
+            self._client = InferenceClient(**self._client_kwargs())
 
-        This will warm up the tools registered in the chat generator.
-        This method is idempotent and will only warm up the tools once.
-        """
-        if not self._is_warmed_up:
-            warm_up_tools(self.tools)
-            self._is_warmed_up = True
+    async def warm_up_async(self) -> None:
+        """Create the asynchronous Hugging Face client."""
+        if self._async_client is None:
+            if self.api_type == HFGenerationAPIType.SERVERLESS_INFERENCE_API:
+                await _check_valid_model_async(self._model_or_url, HFModelType.GENERATION, self.token)
+            self._async_client = AsyncInferenceClient(**self._client_kwargs())
+
+    def close(self) -> None:
+        """Close the synchronous Hugging Face client."""
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    async def close_async(self) -> None:
+        """Close the asynchronous Hugging Face client."""
+        if self._async_client is not None:
+            await self._async_client.close()
+            self._async_client = None
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -516,24 +592,21 @@ class HuggingFaceAPIChatGenerator:
             An optional callable for handling streaming responses. If set, it will override the `streaming_callback`
             parameter set during component initialization.
         :raises ValueError:
-            If `tools` and a streaming callback are used together, or if duplicate tool names are provided.
+            If duplicate tool names are provided.
         :returns: A dictionary with the following keys:
             - `replies`: A list containing the generated responses as ChatMessage objects.
         """
-        if not self._is_warmed_up:
-            self.warm_up()
+        self.warm_up()
+        assert self._client is not None  # noqa: S101
 
         messages = _normalize_messages(messages)
 
         # update generation kwargs by merging with the default ones
         generation_kwargs = {**self.generation_kwargs, **(generation_kwargs or {})}
 
-        formatted_messages = [convert_message_to_hf_format(message) for message in messages]
+        formatted_messages = [_convert_message_to_hf_format_with_json_tool_arguments(message) for message in messages]
 
-        tools = tools or self.tools
-        if tools and self.streaming_callback:
-            msg = "Using tools and streaming at the same time is not supported. Please choose one."
-            raise ValueError(msg)
+        tools = tools if tools is not None else self.tools
         flat_tools = flatten_tools_or_toolsets(tools)
         _check_duplicate_tool_names(flat_tools)
 
@@ -542,10 +615,10 @@ class HuggingFaceAPIChatGenerator:
             self.streaming_callback, streaming_callback, requires_async=False
         )
 
-        if streaming_callback:
-            return self._run_streaming(formatted_messages, generation_kwargs, streaming_callback)
-
         hf_tools = _convert_tools_to_hfapi_tools(tools)
+
+        if streaming_callback:
+            return self._run_streaming(formatted_messages, generation_kwargs, streaming_callback, hf_tools)
 
         return self._run_non_streaming(formatted_messages, generation_kwargs, hf_tools)
 
@@ -578,34 +651,31 @@ class HuggingFaceAPIChatGenerator:
             An optional callable for handling streaming responses. If set, it will override the `streaming_callback`
             parameter set during component initialization.
         :raises ValueError:
-            If `tools` and a streaming callback are used together, or if duplicate tool names are provided.
+            If duplicate tool names are provided.
         :returns: A dictionary with the following keys:
             - `replies`: A list containing the generated responses as ChatMessage objects.
         """
-        if not self._is_warmed_up:
-            self.warm_up()
+        await self.warm_up_async()
+        assert self._async_client is not None  # noqa: S101
 
         messages = _normalize_messages(messages)
 
         # update generation kwargs by merging with the default ones
         generation_kwargs = {**self.generation_kwargs, **(generation_kwargs or {})}
 
-        formatted_messages = [convert_message_to_hf_format(message) for message in messages]
+        formatted_messages = [_convert_message_to_hf_format_with_json_tool_arguments(message) for message in messages]
 
-        tools = tools or self.tools
-        if tools and self.streaming_callback:
-            msg = "Using tools and streaming at the same time is not supported. Please choose one."
-            raise ValueError(msg)
+        tools = tools if tools is not None else self.tools
         flat_tools = flatten_tools_or_toolsets(tools)
         _check_duplicate_tool_names(flat_tools)
 
         # validate and select the streaming callback
         streaming_callback = select_streaming_callback(self.streaming_callback, streaming_callback, requires_async=True)
 
-        if streaming_callback:
-            return await self._run_streaming_async(formatted_messages, generation_kwargs, streaming_callback)
-
         hf_tools = _convert_tools_to_hfapi_tools(tools)
+
+        if streaming_callback:
+            return await self._run_streaming_async(formatted_messages, generation_kwargs, streaming_callback, hf_tools)
 
         return await self._run_non_streaming_async(formatted_messages, generation_kwargs, hf_tools)
 
@@ -614,9 +684,12 @@ class HuggingFaceAPIChatGenerator:
         messages: list[dict[str, str]],
         generation_kwargs: dict[str, Any],
         streaming_callback: SyncStreamingCallbackT,
+        tools: list["ChatCompletionInputTool"] | None = None,
     ) -> dict[str, list[ChatMessage]]:
+        assert self._client is not None  # noqa: S101
         api_output: Iterable[ChatCompletionStreamOutput] = self._client.chat_completion(
             messages,
+            tools=tools,
             stream=True,
             stream_options=ChatCompletionInputStreamOptions(include_usage=True),
             **generation_kwargs,
@@ -624,10 +697,21 @@ class HuggingFaceAPIChatGenerator:
 
         component_info = ComponentInfo.from_component(self)
         streaming_chunks: list[StreamingChunk] = []
+        last_content_chunk = None
+        tool_calls_seen = False
+        last_finish_reason = None
         for chunk in api_output:
             streaming_chunk = _convert_chat_completion_stream_output_to_streaming_chunk(
-                chunk=chunk, previous_chunks=streaming_chunks, component_info=component_info
+                chunk=chunk,
+                last_content_chunk=last_content_chunk,
+                component_info=component_info,
+                tool_calls_seen=tool_calls_seen,
+                last_finish_reason=last_finish_reason,
             )
+            if streaming_chunk.index is not None:
+                last_content_chunk = streaming_chunk
+            tool_calls_seen = tool_calls_seen or bool(streaming_chunk.tool_calls)
+            last_finish_reason = streaming_chunk.finish_reason or last_finish_reason
             streaming_chunks.append(streaming_chunk)
             streaming_callback(streaming_chunk)
 
@@ -643,6 +727,7 @@ class HuggingFaceAPIChatGenerator:
         generation_kwargs: dict[str, Any],
         tools: list["ChatCompletionInputTool"] | None = None,
     ) -> dict[str, list[ChatMessage]]:
+        assert self._client is not None  # noqa: S101
         api_chat_output: ChatCompletionOutput = self._client.chat_completion(
             messages=messages, tools=tools, **generation_kwargs
         )
@@ -662,7 +747,10 @@ class HuggingFaceAPIChatGenerator:
         # Extract reasoning content if present
         reasoning = _extract_reasoning_content(choice.message)
 
-        mapped_finish_reason = _map_hf_finish_reason_to_haystack(choice) if choice.finish_reason else None
+        mapped_finish_reason = _map_hf_finish_reason_to_haystack(
+            choice.finish_reason or None,
+            has_tool_calls=bool(choice.message.tool_calls) or choice.message.tool_call_id is not None,
+        )
         meta: dict[str, Any] = {
             "model": self._client.model,
             "finish_reason": mapped_finish_reason,
@@ -685,9 +773,12 @@ class HuggingFaceAPIChatGenerator:
         messages: list[dict[str, str]],
         generation_kwargs: dict[str, Any],
         streaming_callback: StreamingCallbackT,
+        tools: list["ChatCompletionInputTool"] | None = None,
     ) -> dict[str, list[ChatMessage]]:
+        assert self._async_client is not None  # noqa: S101
         api_output: AsyncIterable[ChatCompletionStreamOutput] = await self._async_client.chat_completion(
             messages,
+            tools=tools,
             stream=True,
             stream_options=ChatCompletionInputStreamOptions(include_usage=True),
             **generation_kwargs,
@@ -695,10 +786,21 @@ class HuggingFaceAPIChatGenerator:
 
         component_info = ComponentInfo.from_component(self)
         streaming_chunks: list[StreamingChunk] = []
+        last_content_chunk = None
+        tool_calls_seen = False
+        last_finish_reason = None
         async for chunk in api_output:
             stream_chunk = _convert_chat_completion_stream_output_to_streaming_chunk(
-                chunk=chunk, previous_chunks=streaming_chunks, component_info=component_info
+                chunk=chunk,
+                last_content_chunk=last_content_chunk,
+                component_info=component_info,
+                tool_calls_seen=tool_calls_seen,
+                last_finish_reason=last_finish_reason,
             )
+            if stream_chunk.index is not None:
+                last_content_chunk = stream_chunk
+            tool_calls_seen = tool_calls_seen or bool(stream_chunk.tool_calls)
+            last_finish_reason = stream_chunk.finish_reason or last_finish_reason
             streaming_chunks.append(stream_chunk)
             # sync callbacks are allowed in async contexts with Haystack >= 3.0, so only await async ones
             callback_result = streaming_callback(stream_chunk)
@@ -717,6 +819,7 @@ class HuggingFaceAPIChatGenerator:
         generation_kwargs: dict[str, Any],
         tools: list["ChatCompletionInputTool"] | None = None,
     ) -> dict[str, list[ChatMessage]]:
+        assert self._async_client is not None  # noqa: S101
         api_chat_output: ChatCompletionOutput = await self._async_client.chat_completion(
             messages=messages, tools=tools, **generation_kwargs
         )
@@ -733,7 +836,10 @@ class HuggingFaceAPIChatGenerator:
         # Extract reasoning content if present
         reasoning = _extract_reasoning_content(choice.message)
 
-        mapped_finish_reason = _map_hf_finish_reason_to_haystack(choice) if choice.finish_reason else None
+        mapped_finish_reason = _map_hf_finish_reason_to_haystack(
+            choice.finish_reason or None,
+            has_tool_calls=bool(choice.message.tool_calls) or choice.message.tool_call_id is not None,
+        )
         meta: dict[str, Any] = {
             "model": self._async_client.model,
             "finish_reason": mapped_finish_reason,

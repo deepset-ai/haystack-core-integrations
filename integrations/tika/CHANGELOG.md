@@ -1,5 +1,28 @@
 # Changelog
 
+## [integrations/tika-v2.0.0] - 2026-10-16
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
+## [integrations/tika-v1.1.0] - 2026-09-01
+
+### 🐛 Bug Fixes
+
+- Fix new issues raised by ruff 0.16.0 (#3670)
+- *(tika)* Update tests to use Tika 3 server and pin sdk to v3 (#3848)
+
+### 🧹 Chores
+
+- Re-standardize READMEs (#3768)
+
+
 ## [integrations/tika-v1.0.0] - 2026-06-18
 
 ### 🚀 Features

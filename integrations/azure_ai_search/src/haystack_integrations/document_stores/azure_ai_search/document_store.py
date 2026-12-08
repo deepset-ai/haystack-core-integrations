@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import logging as python_logging
+import logging as stdlib_logging
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from datetime import datetime
@@ -39,11 +39,11 @@ from azure.search.documents.indexes.models import (
     VectorSearchAlgorithmMetric,
     VectorSearchProfile,
 )
-from azure.search.documents.models import LookupDocument, VectorizedQuery
+from azure.search.documents.models import IndexingResult, LookupDocument, VectorizedQuery
 from haystack import default_from_dict, default_to_dict, logging
 from haystack.dataclasses import Document
 from haystack.document_stores.types import DuplicatePolicy
-from haystack.utils import Secret, deserialize_secrets_inplace
+from haystack.utils import Secret
 from haystack.utils.misc import _normalize_metadata_field_name
 
 from .errors import AzureAISearchDocumentStoreConfigError, AzureAISearchDocumentStoreError
@@ -51,6 +51,8 @@ from .filters import _normalize_filters
 
 USER_AGENT = "haystack-integrations/azure-ai-search"
 BIG_TOP_K = 100000
+# Azure AI Search rejects $skip values above this, so paging cannot reach results beyond it.
+MAX_SKIP = 100000
 
 type_mapping = {
     str: "Edm.String",
@@ -105,8 +107,9 @@ DEFAULT_VECTOR_SEARCH = VectorSearch(
 )
 
 logger = logging.getLogger(__name__)
-python_logging.getLogger("azure").setLevel(python_logging.ERROR)
-python_logging.getLogger("azure.identity").setLevel(python_logging.DEBUG)
+# Suppress noisy logs from Azure SDK internals using Python's stdlib logging levels
+stdlib_logging.getLogger("azure").setLevel(stdlib_logging.ERROR)
+stdlib_logging.getLogger("azure.identity").setLevel(stdlib_logging.DEBUG)
 
 SPECIAL_FIELDS = {"id", "embedding"}
 FIELD_TYPE_MAPPING = {
@@ -356,6 +359,7 @@ class AzureAISearchDocumentStore:
             embedding_dimension=self._embedding_dimension,
             metadata_fields={key: value.as_dict() for key, value in self._metadata_fields.items()},
             vector_search_configuration=self._vector_search_configuration.as_dict(),
+            include_search_metadata=self._include_search_metadata,
             **self._serialize_index_creation_kwargs(self._index_creation_kwargs),
         )
 
@@ -383,7 +387,6 @@ class AzureAISearchDocumentStore:
                 else:
                     data["init_parameters"][key] = _instantiate_azure_model(model_class, value)
 
-        deserialize_secrets_inplace(data["init_parameters"], keys=["api_key", "azure_endpoint"])
         if (vector_search_configuration := data["init_parameters"].get("vector_search_configuration")) is not None:
             data["init_parameters"]["vector_search_configuration"] = VectorSearch(vector_search_configuration)
         return default_from_dict(cls, data)
@@ -421,14 +424,20 @@ class AzureAISearchDocumentStore:
         index_fields = self._index_client.get_index(self._index_name).fields
         return {field.name: field for field in index_fields}
 
-    def _validate_index_fields(self, field_names: list[str]) -> None:
+    def _is_index_field(self, field_name: str) -> bool:
         """
-        Validates that all provided field names exist in the index schema.
+        Returns whether the given field name is defined in the index schema.
         """
         if not self._index_fields:
             self._index_fields = list(self._get_index_schema_fields().keys())
 
-        missing_fields = [field for field in field_names if field not in self._index_fields]
+        return field_name in self._index_fields
+
+    def _validate_index_fields(self, field_names: list[str]) -> None:
+        """
+        Validates that all provided field names exist in the index schema.
+        """
+        missing_fields = [field for field in field_names if not self._is_index_field(field)]
         if missing_fields:
             msg = f"Fields {missing_fields} are not defined in index schema. Available fields: {self._index_fields}"
             raise ValueError(msg)
@@ -576,9 +585,15 @@ class AzureAISearchDocumentStore:
         :param size: Number of values to return.
         :param filters: Optional filters to restrict the documents considered.
         :returns: Tuple of (list of unique values in their original type, total count of matching values).
+            A field that is not defined in the index schema has no values, so it returns `([], 0)`.
         """
         field_name = _normalize_metadata_field_name(metadata_field)
-        self._validate_index_fields([field_name])
+        # Azure AI Search fixes the index schema at creation time, so a metadata field that is not part
+        # of it can never hold values, and selecting it would be rejected by the service. Return an
+        # empty result rather than raising, which is how the other document stores answer for a field
+        # no document has.
+        if not self._is_index_field(field_name):
+            return [], 0
 
         documents = self._fetch_raw_documents(filters=filters, select=[field_name])
         unique_values = sorted(self._collect_unique_values(documents, field_name))
@@ -607,6 +622,8 @@ class AzureAISearchDocumentStore:
         :param policy: Policy to determine how duplicates are handled.
         :raises ValueError: If the documents are not of type Document.
         :raises TypeError: If the document ids are not strings.
+        :raises AzureAISearchDocumentStoreError: If Azure AI Search reports that any document was not indexed.
+            The documents it did index stay in the index.
         :return: the number of documents added to index.
         """
 
@@ -617,15 +634,35 @@ class AzureAISearchDocumentStore:
 
         if policy not in [DuplicatePolicy.NONE, DuplicatePolicy.OVERWRITE]:
             logger.warning(
-                f"AzureAISearchDocumentStore only supports `DuplicatePolicy.OVERWRITE`"
-                f"but got {policy}. Overwriting duplicates is enabled by default."
+                "AzureAISearchDocumentStore only supports `DuplicatePolicy.OVERWRITE` but got {policy}. "
+                "Overwriting duplicates is enabled by default.",
+                policy=policy,
             )
         client = self.client
         documents_to_write = [self._convert_haystack_document_to_azure(doc) for doc in documents]
 
         if documents_to_write != []:
-            client.upload_documents(documents_to_write)
+            results = client.upload_documents(documents_to_write)
+            self._raise_on_failed_results(results, "written to")
         return len(documents_to_write)
+
+    def _raise_on_failed_results(self, results: list[IndexingResult], action: str) -> None:
+        """
+        Raise if Azure AI Search reported any document in a batch as not indexed.
+
+        The SDK does not raise for item-level failures: the service answers 207 Multi-Status and each
+        document gets an IndexingResult with `succeeded=False` (e.g. 409, 422 or 503).
+        """
+        failed = [result for result in results if not result.succeeded]
+        if failed:
+            shown = 10
+            errors = "\n".join(
+                f"Document '{result.key}': {result.status_code} {result.error_message}" for result in failed[:shown]
+            )
+            if len(failed) > shown:
+                errors += f"\n... and {len(failed) - shown} more"
+            msg = f"{len(failed)} of {len(results)} documents were not {action} index '{self._index_name}':\n{errors}"
+            raise AzureAISearchDocumentStoreError(msg)
 
     def delete_documents(self, document_ids: list[str]) -> None:
         """
@@ -715,6 +752,8 @@ class AzureAISearchDocumentStore:
         :param filters: The filters to apply to select documents for updating.
             For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
         :param meta: The fields to update. These fields must exist in the index schema.
+        :raises AzureAISearchDocumentStoreError: If the search or the update fails, including when Azure AI Search
+            reports that any matching document was not updated.
         :returns: The number of documents updated.
         """
         try:
@@ -737,7 +776,8 @@ class AzureAISearchDocumentStore:
                 update_doc.update(meta)
                 documents_to_update.append(update_doc)
 
-            self.client.merge_documents(documents=documents_to_update)
+            indexing_results = self.client.merge_documents(documents=documents_to_update)
+            self._raise_on_failed_results(indexing_results, "updated in")
 
             logger.info(
                 "Updated {n_docs} documents in index '{idx_name}' using filters.",
@@ -750,7 +790,7 @@ class AzureAISearchDocumentStore:
             # Re-raise ValueError for invalid fields without wrapping
             raise
         except Exception as e:
-            msg = f"Failed to delete documents by filter from Azure AI Search: {e!s}"
+            msg = f"Failed to update documents by filter in Azure AI Search: {e!s}"
             raise AzureAISearchDocumentStoreError(msg) from e
 
     def get_documents_by_id(self, document_ids: list[str]) -> list[Document]:
@@ -781,15 +821,23 @@ class AzureAISearchDocumentStore:
         Filters should be given as a dictionary supporting filtering by metadata. For details on
         filters, see the [metadata filtering documentation](https://docs.haystack.deepset.ai/docs/metadata-filtering).
 
+        Azure AI Search pages through results with `$skip`, which is capped at 100,000. If that many documents
+        match, a warning is logged and the result may be incomplete; use a narrower filter to retrieve the rest.
+
         :param filters: the filters to apply to the document list.
         :returns: A list of Documents that match the given filters.
         """
-        if filters:
-            normalized_filters = _normalize_filters(filters)
-            result = self.client.search(filter=normalized_filters)
-            return self._convert_search_result_to_documents(list(result))
-        else:
-            return self.search_documents()
+        normalized_filters = _normalize_filters(filters) if filters else None
+        # No `top`: the SDK pager follows the service's continuation tokens until all matches are returned.
+        results = list(self.client.search(search_text="*", filter=normalized_filters))
+        if len(results) >= MAX_SKIP:
+            logger.warning(
+                "filter_documents returned {count} documents, which reaches the Azure AI Search $skip limit of "
+                "{limit}. The result may be incomplete; use a narrower filter to retrieve the remaining documents.",
+                count=len(results),
+                limit=MAX_SKIP,
+            )
+        return self._convert_search_result_to_documents(results)
 
     def _convert_search_result_to_documents(self, azure_docs: Sequence[Mapping[str, Any]]) -> list[Document]:
         """
@@ -853,7 +901,7 @@ class AzureAISearchDocumentStore:
                 document = self.client.get_document(doc_id)
                 azure_documents.append(document)
             except ResourceNotFoundError:
-                logger.warning(f"Document with ID {doc_id} not found.")
+                logger.warning("Document with ID {doc_id} not found.", doc_id=doc_id)
         return azure_documents
 
     def _convert_haystack_document_to_azure(self, document: Document) -> dict[str, Any]:

@@ -33,7 +33,7 @@ class OllamaDocumentEmbedder:
         model: str = "nomic-embed-text",
         url: str = "http://localhost:11434",
         generation_kwargs: dict[str, Any] | None = None,
-        timeout: int = 120,
+        timeout: float = 120,
         keep_alive: float | str | None = None,
         prefix: str = "",
         suffix: str = "",
@@ -96,8 +96,30 @@ class OllamaDocumentEmbedder:
         self.prefix = prefix
         self.dimensions = dimensions
 
-        self._client = Client(host=self.url, timeout=self.timeout)
-        self._async_client = AsyncClient(host=self.url, timeout=self.timeout)
+        self._client: Client | None = None
+        self._async_client: AsyncClient | None = None
+
+    def warm_up(self) -> None:
+        """Create the synchronous Ollama client."""
+        if self._client is None:
+            self._client = Client(host=self.url, timeout=self.timeout)
+
+    async def warm_up_async(self) -> None:
+        """Create the asynchronous Ollama client."""
+        if self._async_client is None:
+            self._async_client = AsyncClient(host=self.url, timeout=self.timeout)
+
+    def close(self) -> None:
+        """Close the synchronous Ollama client."""
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    async def close_async(self) -> None:
+        """Close the asynchronous Ollama client."""
+        if self._async_client is not None:
+            await self._async_client.close()
+            self._async_client = None
 
     def _prepare_input(self, documents: list[Document]) -> list[Document]:
         """
@@ -141,6 +163,7 @@ class OllamaDocumentEmbedder:
         Internal method to embed a batch of texts.
         """
 
+        assert self._client is not None  # noqa: S101
         all_embeddings = []
 
         for i in tqdm(
@@ -164,6 +187,7 @@ class OllamaDocumentEmbedder:
         """
         Internal method to embed a batch of texts asynchronously.
         """
+        assert self._async_client is not None  # noqa: S101
         all_embeddings = []
 
         batches = [texts_to_embed[i : i + batch_size] for i in range(0, len(texts_to_embed), batch_size)]
@@ -183,8 +207,8 @@ class OllamaDocumentEmbedder:
 
         for idx, res in enumerate(results):
             if isinstance(res, BaseException):
-                err_msg = f"Embedding batch {idx} raised an exception."
-                raise RuntimeError(err_msg)
+                err_msg = f"Embedding batch {idx} raised an exception: {res}"
+                raise RuntimeError(err_msg) from res
             all_embeddings.extend(res["embeddings"])
 
         return all_embeddings
@@ -199,20 +223,23 @@ class OllamaDocumentEmbedder:
         :param documents:
             Documents to be converted to an embedding.
         :param generation_kwargs:
-            Optional arguments to pass to the Ollama generation endpoint, such as temperature,
-            top_p, etc. See the
+            Per-call overrides for Ollama inference options, merged on top of the `generation_kwargs` passed at
+            initialization. See the
             [Ollama docs](https://github.com/jmorganca/ollama/blob/main/docs/modelfile.md#valid-parameters-and-values).
         :returns: A dictionary with the following keys:
             - `documents`: Documents with embedding information attached
             - `meta`: The metadata collected during the embedding process
         """
+        self.warm_up()
+        assert self._client is not None  # noqa: S101
+
         documents = self._prepare_input(documents=documents)
 
         if not documents:
             # return early if we were passed an empty list
             return {"documents": [], "meta": {}}
 
-        generation_kwargs = generation_kwargs or self.generation_kwargs
+        generation_kwargs = {**self.generation_kwargs, **(generation_kwargs or {})}
 
         texts_to_embed = self._prepare_texts_to_embed(documents=documents)
         embeddings = self._embed_batch(
@@ -233,13 +260,16 @@ class OllamaDocumentEmbedder:
         :param documents:
             Documents to be converted to an embedding.
         :param generation_kwargs:
-            Optional arguments to pass to the Ollama generation endpoint, such as temperature,
-            top_p, etc. See the
+            Per-call overrides for Ollama inference options, merged on top of the `generation_kwargs` passed at
+            initialization. See the
             [Ollama docs](https://github.com/jmorganca/ollama/blob/main/docs/modelfile.md#valid-parameters-and-values).
         :returns: A dictionary with the following keys:
             - `documents`: Documents with embedding information attached
             - `meta`: The metadata collected during the embedding process
         """
+
+        await self.warm_up_async()
+        assert self._async_client is not None  # noqa: S101
 
         documents = self._prepare_input(documents=documents)
 
@@ -247,7 +277,7 @@ class OllamaDocumentEmbedder:
             # return early if we were passed an empty list
             return {"documents": [], "meta": {}}
 
-        generation_kwargs = generation_kwargs or self.generation_kwargs
+        generation_kwargs = {**self.generation_kwargs, **(generation_kwargs or {})}
 
         texts_to_embed = self._prepare_texts_to_embed(documents=documents)
         embeddings = await self._embed_batch_async(

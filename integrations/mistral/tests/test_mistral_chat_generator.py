@@ -1,16 +1,10 @@
 import json
-import logging
 import os
 from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 from haystack import Pipeline
 from haystack.components.generators.utils import print_streaming_chunk
-
-try:
-    from haystack.components.tools import ToolInvoker
-except ImportError:  # ToolInvoker was removed in Haystack 3.0
-    ToolInvoker = None
 from haystack.dataclasses import (
     ChatMessage,
     ChatRole,
@@ -146,13 +140,13 @@ class TestMistralChatGenerator:
     def test_warm_up(self, monkeypatch):
         monkeypatch.setenv("MISTRAL_API_KEY", "test-api-key")
         component = MistralChatGenerator()
-        component.warm_up()  # with haystack-ai >= 3.0 the client is created during warm-up
+        component.warm_up()
         assert component.client.api_key == "test-api-key"
+        assert component.client is not None
 
-    def test_init_fail_wo_api_key(self, monkeypatch):
+    def test_warm_up_fail_wo_api_key(self, monkeypatch):
         monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
         with pytest.raises(ValueError, match=r"None of the .* environment variables are set"):
-            # haystack-ai 2.x raises at init; haystack-ai >= 3.0 raises when the client is created in warm_up
             component = MistralChatGenerator()
             component.warm_up()
 
@@ -290,6 +284,8 @@ class TestMistralChatGenerator:
         assert component.tools == [weather_tool, toolset]
 
     def test_handle_stream_response(self):
+        streamed_usage = CompletionUsage(completion_tokens=35, prompt_tokens=77, total_tokens=112)
+
         mistral_chunks = [
             ChatCompletionChunk(
                 id="76535283139540de943bc2036121d4c5",
@@ -325,11 +321,7 @@ class TestMistralChatGenerator:
                 created=1750076261,
                 model="mistral-small-latest",
                 object="chat.completion.chunk",
-                usage=CompletionUsage(
-                    completion_tokens=35,
-                    prompt_tokens=77,
-                    total_tokens=112,
-                ),
+                usage=streamed_usage,
             ),
         ]
 
@@ -374,13 +366,7 @@ class TestMistralChatGenerator:
                 ],
                 "finish_reason": "tool_calls",
                 "received_at": ANY,
-                "usage": {
-                    "completion_tokens": 35,
-                    "prompt_tokens": 77,
-                    "total_tokens": 112,
-                    "completion_tokens_details": None,
-                    "prompt_tokens_details": None,
-                },
+                "usage": streamed_usage.model_dump(),
             },
             component_info=ComponentInfo(
                 type="haystack_integrations.components.generators.mistral.chat.chat_generator.MistralChatGenerator",
@@ -412,13 +398,7 @@ class TestMistralChatGenerator:
         assert result.meta["finish_reason"] == "tool_calls"
         assert result.meta["index"] == 0
         assert result.meta["completion_start_time"] is not None
-        assert result.meta["usage"] == {
-            "completion_tokens": 35,
-            "prompt_tokens": 77,
-            "total_tokens": 112,
-            "completion_tokens_details": None,
-            "prompt_tokens_details": None,
-        }
+        assert result.meta["usage"] == streamed_usage.model_dump()
 
     def test_run(self, chat_messages, mock_chat_completion, monkeypatch):  # noqa: ARG002
         monkeypatch.setenv("MISTRAL_API_KEY", "fake-api-key")
@@ -733,36 +713,6 @@ class TestMistralChatGenerator:
         assert sorted(arguments, key=lambda x: x["city"]) == [{"city": "Berlin"}, {"city": "Paris"}]
         assert tool_message.meta["finish_reason"] == "tool_calls"
 
-    @pytest.mark.skipif(
-        not os.environ.get("MISTRAL_API_KEY", None),
-        reason="Export an env var called MISTRAL_API_KEY containing the OpenAI API key to run this test.",
-    )
-    @pytest.mark.integration
-    @pytest.mark.skipif(ToolInvoker is None, reason="ToolInvoker is not available in the installed haystack-ai version")
-    def test_pipeline_with_mistral_chat_generator(self, tools):
-        """
-        Test that the MistralChatGenerator component can be used in a pipeline
-        """
-        pipeline = Pipeline()
-        pipeline.add_component("generator", MistralChatGenerator(tools=tools))
-        pipeline.add_component("tool_invoker", ToolInvoker(tools=tools))
-
-        pipeline.connect("generator", "tool_invoker")
-
-        results = pipeline.run(
-            data={
-                "generator": {
-                    "messages": [ChatMessage.from_user("What's the weather like in Paris?")],
-                    "generation_kwargs": {"tool_choice": "any"},
-                }
-            }
-        )
-
-        assert (
-            "The weather in Paris is sunny and 32°C"
-            == results["tool_invoker"]["tool_messages"][0].tool_call_result.result
-        )
-
     def test_serde_in_pipeline(self, monkeypatch):
         """
         Test serialization/deserialization of MistralChatGenerator in a Pipeline,
@@ -819,9 +769,6 @@ class TestMistralChatGenerator:
             },
             "connections": [],
         }
-
-        if not hasattr(pipeline, "_connection_type_validation"):
-            expected_dict.pop("connection_type_validation")
 
         assert pipeline_dict == expected_dict
 
@@ -1185,19 +1132,73 @@ class TestReasoningSupport:
         assert "prompt_mode" not in api_args
         assert api_args["extra_body"]["prompt_mode"] == "reasoning"
 
-    def test_streaming_with_reasoning_logs_warning(self, monkeypatch, caplog):
-        monkeypatch.setenv("MISTRAL_API_KEY", "fake-api-key")
-        component = MistralChatGenerator(
-            generation_kwargs={"reasoning_effort": "high"},
-            streaming_callback=print_streaming_chunk,
-        )
+    def test_handle_stream_response_with_thinking_blocks(self, make_chunk):
+        mistral_chunks = [
+            make_chunk("", role="assistant"),
+            make_chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "The user "}], "closed": True}]),
+            # thinking and text in one delta
+            make_chunk(
+                [
+                    {"type": "thinking", "thinking": [{"type": "text", "text": "says hello."}], "closed": True},
+                    {"type": "text", "text": "Hello"},
+                ]
+            ),
+            make_chunk("! How can I help?"),
+            make_chunk("", finish_reason="stop"),
+        ]
 
-        with (
-            caplog.at_level(logging.WARNING),
-            patch.object(component, "_prepare_api_call", side_effect=RuntimeError),
-            pytest.raises(RuntimeError),
-        ):
-            component.run([ChatMessage.from_user("test")])
+        collector_callback = CollectorCallback()
+        llm = MistralChatGenerator(api_key=Secret.from_token("test-api-key"))
+        result = llm._handle_stream_response(mistral_chunks, callback=collector_callback)[0]  # type: ignore
+
+        assert [(c.content, c.reasoning, c.index, c.start, c.finish_reason) for c in collector_callback.chunks] == [
+            ("", None, None, False, None),
+            ("", ReasoningContent(reasoning_text="The user "), 0, True, None),
+            ("", ReasoningContent(reasoning_text="says hello."), 0, False, None),
+            ("Hello", None, 1, True, None),
+            ("! How can I help?", None, 1, False, None),
+            ("", None, 0, False, "stop"),
+        ]
+        assert result.text == "Hello! How can I help?"
+        assert result.reasoning == ReasoningContent(reasoning_text="The user says hello.")
+        assert result.meta["finish_reason"] == "stop"
+
+    @pytest.mark.parametrize(
+        "text_deltas, expected_tool_index",
+        [
+            # reasoning followed directly by tool calls
+            ([], 1),
+            # reasoning, then text announcing the call, then tool calls
+            ([[{"type": "text", "text": "Let me check."}], " One moment."], 2),
+        ],
+    )
+    def test_handle_stream_response_shifts_tool_call_index_after_thinking(
+        self, text_deltas, expected_tool_index, make_chunk
+    ):
+        tool_calls = [
+            ChoiceDeltaToolCall(
+                index=i, id=f"call_{i}", function=ChoiceDeltaToolCallFunction(name="weather", arguments=arguments)
+            )
+            for i, arguments in enumerate(['{"city": "Paris"}', '{"city": "Berlin"}'])
+        ]
+        mistral_chunks = [
+            make_chunk("", role="assistant"),
+            make_chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "Use the tool."}], "closed": True}]),
+            *[make_chunk(text) for text in text_deltas],
+            make_chunk("", tool_calls=tool_calls, finish_reason="tool_calls"),
+        ]
+
+        collector_callback = CollectorCallback()
+        llm = MistralChatGenerator(api_key=Secret.from_token("test-api-key"))
+        result = llm._handle_stream_response(mistral_chunks, callback=collector_callback)[0]  # type: ignore
+
+        tool_chunk = collector_callback.chunks[-1]
+        assert tool_chunk.index == expected_tool_index
+        assert tool_chunk.start
+        assert [delta.index for delta in tool_chunk.tool_calls] == [0, 1]
+        assert collector_callback.chunks[1].index == 0
+        assert [tc.arguments for tc in result.tool_calls] == [{"city": "Paris"}, {"city": "Berlin"}]
+        assert result.reasoning == ReasoningContent(reasoning_text="Use the tool.")
 
     def test_prepare_api_call_preserves_reasoning(self, monkeypatch):
         monkeypatch.setenv("MISTRAL_API_KEY", "fake-api-key")

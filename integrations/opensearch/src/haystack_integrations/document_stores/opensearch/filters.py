@@ -136,6 +136,13 @@ def _parse_logical_condition(condition: dict[str, Any], nested_fields: set[str] 
         raise FilterError(msg)
 
 
+def _match_phrase(field: str, value: Any) -> dict[str, Any]:
+    # `content` is an analyzed `text` field, so a `term` query never matches a value of more than one word.
+    # Match the value as a phrase instead: its words, in the same order and next to each other.
+    # This isn't equality: the phrase can appear inside a longer text, and case and punctuation are ignored.
+    return {"match_phrase": {field: value}}
+
+
 def _equal(field: str, value: Any) -> dict[str, Any]:
     if value is None:
         return {"bool": {"must_not": {"exists": {"field": field}}}}
@@ -145,13 +152,15 @@ def _equal(field: str, value: Any) -> dict[str, Any]:
             "terms_set": {
                 field: {
                     "terms": value,
-                    "minimum_should_match_script": {"source": f"Math.max(params.num_terms, doc['{field}'].size())"},
+                    "minimum_should_match_script": {
+                        "source": "Math.max(params.num_terms, doc[params.field].size())",
+                        "params": {"field": field},
+                    },
                 }
             }
         }
-    if field == "text":
-        # We want to fully match the text field.
-        return {"match": {field: {"query": value, "minimum_should_match": "100%"}}}
+    if field == "content":
+        return _match_phrase(field, value)
     return {"term": {field: value}}
 
 
@@ -161,9 +170,8 @@ def _not_equal(field: str, value: Any) -> dict[str, Any]:
 
     if isinstance(value, list):
         return {"bool": {"must_not": {"terms": {field: value}}}}
-    if field == "text":
-        # We want to fully match the text field.
-        return {"bool": {"must_not": {"match": {field: {"query": value, "minimum_should_match": "100%"}}}}}
+    if field == "content":
+        return {"bool": {"must_not": _match_phrase(field, value)}}
 
     return {"bool": {"must_not": {"term": {field: value}}}}
 
@@ -260,6 +268,9 @@ def _in(field: str, value: Any) -> dict[str, Any]:
     if not isinstance(value, list):
         msg = f"{field}'s value must be a list when using 'in' or 'not in' comparators"
         raise FilterError(msg)
+    # An empty `should` would match every document; an empty `terms` matches none, like the other Document Stores
+    if field == "content" and value:
+        return {"bool": {"should": [_match_phrase(field, item) for item in value]}}
     return {"terms": {field: value}}
 
 
@@ -267,6 +278,8 @@ def _not_in(field: str, value: Any) -> dict[str, Any]:
     if not isinstance(value, list):
         msg = f"{field}'s value must be a list when using 'in' or 'not in' comparators"
         raise FilterError(msg)
+    if field == "content" and value:
+        return {"bool": {"must_not": [_match_phrase(field, item) for item in value]}}
     return {"bool": {"must_not": {"terms": {field: value}}}}
 
 
@@ -305,7 +318,19 @@ def _parse_comparison_condition(condition: dict[str, Any], nested_fields: set[st
     operator: str = condition["operator"]
     value: Any = condition["value"]
 
+    if operator not in COMPARISON_OPERATORS:
+        msg = f"Unknown comparison operator '{operator}'. Valid operators are: {', '.join(COMPARISON_OPERATORS)}"
+        raise FilterError(msg)
+
     return COMPARISON_OPERATORS[operator](field, value)
+
+
+_BOUND_SIDES = {"gt": "lower", "gte": "lower", "lt": "upper", "lte": "upper"}
+
+
+def _bound_sides(comparison: dict[str, Any]) -> set[str]:
+    """Returns which sides of a range a comparison constrains, `gt`/`gte` being the same side."""
+    return {_BOUND_SIDES.get(key, key) for key in comparison}
 
 
 def _normalize_ranges(conditions: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -328,12 +353,20 @@ def _normalize_ranges(conditions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     range_conditions = [next(iter(c["range"].items())) for c in conditions if "range" in c]
     if range_conditions:
         conditions = [c for c in conditions if "range" not in c]
-        range_conditions_dict: dict[str, Any] = {}
+        # A field can carry several range clauses. Two bounds share a clause only when they
+        # constrain opposite sides: `price > 1 AND price < 10` merges, but a second lower (or
+        # upper) bound starts a new clause. Elasticsearch keeps just one bound per side within
+        # a clause, so merging `price > 5 AND price > 1` would silently drop one of them.
+        range_conditions_dict: dict[str, list[dict[str, Any]]] = {}
         for field_name, comparison in range_conditions:
-            if field_name not in range_conditions_dict:
-                range_conditions_dict[field_name] = {}
-            range_conditions_dict[field_name].update(comparison)
+            clauses = range_conditions_dict.setdefault(field_name, [])
+            for clause in clauses:
+                if not _bound_sides(clause) & _bound_sides(comparison):
+                    clause.update(comparison)
+                    break
+            else:
+                clauses.append(dict(comparison))
 
-        for field_name, comparisons in range_conditions_dict.items():
-            conditions.append({"range": {field_name: comparisons}})
+        for field_name, clauses in range_conditions_dict.items():
+            conditions.extend({"range": {field_name: clause}} for clause in clauses)
     return conditions

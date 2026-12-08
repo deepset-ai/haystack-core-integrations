@@ -7,6 +7,7 @@ on:
       - "Test / aimlapi"
       - "Test / alloydb"
       - "Test / amazon-bedrock"
+      - "Test / amazon-s3-vectors"
       - "Test / amazon-sagemaker"
       - "Test / amazon-textract"
       - "Test / anthropic"
@@ -16,6 +17,7 @@ on:
       - "Test / brave"
       - "Test / azure_ai_search"
       - "Test / azure_doc_intelligence"
+      - "Test / azure_documentdb"
       - "Test / azure_form_recognizer"
       - "Test / chonkie"
       - "Test / chroma"
@@ -28,6 +30,7 @@ on:
       - "Test / docling"
       - "Test / docling_serve"
       - "Test / dspy"
+      - "Test / dynamodb"
       - "Test / e2b"
       - "Test / edenai"
       - "Test / elasticsearch"
@@ -39,7 +42,9 @@ on:
       - "Test / github"
       - "Test / google-genai"
       - "Test / google_drive"
+      - "Test / gotenberg"
       - "Test / hanlp"
+      - "Test / hetzner"
       - "Test / huggingface_api"
       - "Test / ibm_db"
       - "Test / jina"
@@ -56,9 +61,11 @@ on:
       - "Test / mcp"
       - "Test / mem0"
       - "Test / microsoft_sharepoint"
+      - "Test / minicpm_ocr"
       - "Test / mirage"
       - "Test / mistral"
       - "Test / mongodb_atlas"
+      - "Test / monty"
       - "Test / nvidia"
       - "Test / oauth"
       - "Test / ollama"
@@ -70,7 +77,9 @@ on:
       - "Test / optimum"
       - "Test / oracle"
       - "Test / orcarouter"
+      - "Test / otari"
       - "Test / paddleocr"
+      - "Test / parallel"
       - "Test / perplexity"
       - "Test / pgvector"
       - "Test / pinecone"
@@ -78,10 +87,12 @@ on:
       - "Test / pyversity"
       - "Test / qdrant"
       - "Test / ragas"
+      - "Test / rhesis"
       - "Test / searchapi"
       - "Test / sentence_transformers"
       - "Test / serperdev"
       - "Test / snowflake"
+      - "Test / solr"
       - "Test / spacy"
       - "Test / sqlalchemy"
       - "Test / stackit"
@@ -91,6 +102,7 @@ on:
       - "Test / togetherai"
       - "Test / transformers"
       - "Test / twelvelabs"
+      - "Test / typesafe"
       - "Test / unstructured"
       - "Test / valkey"
       - "Test / vespa"
@@ -98,6 +110,7 @@ on:
       - "Test / watsonx"
       - "Test / weave"
       - "Test / weaviate"
+      - "Test / webrouter"
       - "Test / whisper"
       - "Test / youcom"
     types: [completed]
@@ -115,7 +128,7 @@ jobs:
           # Workflow names follow "Test / <name>" convention; normalize hyphens to underscores to match directory names
           echo "name=$(echo '${{ github.event.workflow_run.name }}' | sed 's/Test \/ //' | tr '-' '_')" >> "$GITHUB_OUTPUT"
 
-      - uses: py-cov-action/python-coverage-comment-action@a05be3d2e8a6272d3ef5fb2840ab20368bb2eb71 # v4.3
+      - uses: py-cov-action/python-coverage-comment-action@281cb0dcb5b15d4773037d51873558fddc5a7df8 # v4.7
         with:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_PR_RUN_ID: ${{ github.event.workflow_run.id }}
