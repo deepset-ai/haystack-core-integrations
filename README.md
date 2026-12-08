@@ -4,11 +4,11 @@
 
 | Name                                                         |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/tools/mcp/compatibility\_layer.py |       42 |        3 |       18 |        3 |     90% |22, 34, 53 |
+| src/haystack\_integrations/tools/mcp/compatibility\_layer.py |       38 |        3 |       14 |        3 |     88% |22, 34, 53 |
 | src/haystack\_integrations/tools/mcp/mcp\_tool.py            |      540 |       27 |      138 |       20 |     93% |137-138, 210-215, 305, 331, 370-\>322, 387-388, 397, 479, 608, 638, 780-781, 792-793, 1100-\>1098, 1113-\>1121, 1114-\>1121, 1123, 1189-1191, 1218, 1224, 1268-\>1266, 1358-\>1363, 1419-\>exit, 1423, 1444-\>1447, 1450-\>1452, 1458-1459 |
 | src/haystack\_integrations/tools/mcp/mcp\_toolset.py         |      157 |        1 |       48 |        1 |     99% |       427 |
-| src/haystack\_integrations/tools/mcp/oauth.py                |       73 |        0 |        8 |        1 |     99% | 206-\>208 |
-| **TOTAL**                                                    |  **812** |   **31** |  **212** |   **25** | **95%** |           |
+| src/haystack\_integrations/tools/mcp/oauth.py                |       80 |        0 |       12 |        1 |     99% | 227-\>229 |
+| **TOTAL**                                                    |  **815** |   **31** |  **212** |   **25** | **95%** |           |
 
 
 ## Setup coverage badge
