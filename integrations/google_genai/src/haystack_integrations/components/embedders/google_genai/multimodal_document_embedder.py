@@ -140,7 +140,8 @@ class GoogleGenAIMultimodalDocumentEmbedder:
     from haystack_integrations.components.embedders.google_genai import GoogleGenAIMultimodalDocumentEmbedder
 
     # export the environment variable (GOOGLE_API_KEY or GEMINI_API_KEY)
-    document_embedder = GoogleGenAIMultimodalDocumentEmbedder(model="gemini-embedding-2-preview")
+    document_embedder = GoogleGenAIMultimodalDocumentEmbedder(model="gemini-embedding-2")
+    ```
 
     **2. Vertex AI (Application Default Credentials)**
     ```python
@@ -151,7 +152,7 @@ class GoogleGenAIMultimodalDocumentEmbedder:
         api="vertex",
         vertex_ai_project="my-project",
         vertex_ai_location="us-central1",
-        model="gemini-embedding-2-preview"
+        model="gemini-embedding-2"
     )
     ```
 
@@ -162,7 +163,7 @@ class GoogleGenAIMultimodalDocumentEmbedder:
     # export the environment variable (GOOGLE_API_KEY or GEMINI_API_KEY)
     document_embedder = GoogleGenAIMultimodalDocumentEmbedder(
         api="vertex",
-        model="gemini-embedding-2-preview"
+        model="gemini-embedding-2"
     )
     ```
 
