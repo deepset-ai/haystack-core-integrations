@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/deepeval-v2.2.0] - 2026-12-08
+
+### 🚀 Features
+
+- *(deepeval)* Add run_async method to DeepEvalEvaluator (#3695)
+
+
 ## [integrations/deepeval-v2.1.0] - 2026-11-25
 
 ### 🐛 Bug Fixes
