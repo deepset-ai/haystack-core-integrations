@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/llama_cpp-v3.0.3] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Llama.cpp - respect an empty runtime tools list (#4234)
+
+### 🧪 Testing
+
+- Llamacpp - pin sentencepiece test dependency (#4202)
+
+
 ## [integrations/llama_cpp-v3.0.2] - 2026-10-16
 
 ### 🐛 Bug Fixes
