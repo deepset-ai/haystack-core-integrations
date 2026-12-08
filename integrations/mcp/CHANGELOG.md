@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/mcp-v3.0.0] - 2026-12-08
+
+### 🚀 Features
+
+- Feat!MCP - require issuer in OAuthConfig to pin the authorization server (#4407)
+
+### 🧪 Testing
+
+- *(mcp)* Improve HTTP connection error diagnostic coverage (#4333)
+
+
 ## [integrations/mcp-v2.2.0] - 2026-11-25
 
 ### 🚀 Features
