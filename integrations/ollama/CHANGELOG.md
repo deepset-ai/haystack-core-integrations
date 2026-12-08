@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/ollama-v7.2.3] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Ollama - keep every tool call when one streamed chunk carries several (#4355)
+
+### 📚 Documentation
+
+- Fix import paths in docstring usage examples (#4394)
+
+
 ## [integrations/ollama-v7.2.2] - 2026-12-02
 
 ### 🐛 Bug Fixes
