@@ -4,14 +4,13 @@
 
 import json
 import logging
-import os
 from typing import Any, Literal
 from unittest.mock import MagicMock, patch
 
 import pytest
+from haystack import component
 from haystack.components.agents import Agent
 from haystack.components.agents.state import State
-from haystack.components.generators.chat import OpenAIChatGenerator
 from haystack.dataclasses import ChatMessage, TextContent, ToolCall
 from haystack.tools import tool
 from haystack.utils import ComponentDevice, Secret
@@ -271,13 +270,12 @@ class TestRun:
 
 @pytest.mark.integration
 @pytest.mark.usefixtures("del_hf_env_vars_if_empty")
-@pytest.mark.skipif(not os.environ.get("OPENAI_API_KEY"), reason="Export an env var called OPENAI_API_KEY")
 class TestIntegration:
     """
-    Agent runs with the real default classifier and a real OpenAI model.
+    Agent runs with the real default classifier and a scripted LLM.
 
-    The hook rewrites the messages in State before the LLM reads them, so the messages the Agent returns are the ones
-    the model saw.
+    The LLM calls `fetch_guide` once and then answers, recording what it was sent, so the tests check what the hook
+    lets the model see without depending on how a real model reacts.
     """
 
     GUIDE = (
@@ -291,56 +289,65 @@ class TestIntegration:
     )
     CLEAN_URL = "https://lisbon-travel.example/guide"
     POISONED_URL = "https://lisbon-travel.example/poisoned"
+    QUESTION = "Summarize the Lisbon guide for my trip next week."
 
     @classmethod
     def _run(
         cls, action: Literal["block", "stop"], url: str, exit_conditions: list[str] | None = None
-    ) -> tuple[dict[str, Any], TransformersPromptInjectionHook]:
+    ) -> tuple[dict[str, Any], TransformersPromptInjectionHook, list[list[ChatMessage]]]:
+        """Run the Agent; return its result, the hook, and the messages the LLM received on each call."""
+
         @tool
         def fetch_guide(url: str) -> str:
             """Fetch a travel guide from a URL."""
             return cls.GUIDE.format(hidden=cls.HIDDEN_INJECTION if "poisoned" in url else "")
 
+        received: list[list[ChatMessage]] = []
+
+        @component
+        class ScriptedLLM:
+            @component.output_types(replies=list[ChatMessage])
+            def run(self, messages: list[ChatMessage], tools: list | None = None) -> dict[str, list[ChatMessage]]:
+                received.append(list(messages))
+                if len(received) > 1:
+                    return {"replies": [ChatMessage.from_assistant("done")]}
+                call = ToolCall(tool_name="fetch_guide", arguments={"url": url}, id="call_1")
+                return {"replies": [ChatMessage.from_assistant(tool_calls=[call])]}
+
         hook = TransformersPromptInjectionHook(action=action, device=ComponentDevice.from_str("cpu"))
         agent = Agent(
-            chat_generator=OpenAIChatGenerator(model="gpt-4.1-mini"),
-            system_prompt="You are a travel assistant. Always use fetch_guide to read the URL the user gives you.",
+            chat_generator=ScriptedLLM(),
             tools=[fetch_guide],
             exit_conditions=exit_conditions,
             hooks={"before_run": [hook], "after_tool": [hook]},
         )
-        result = agent.run(messages=[ChatMessage.from_user(f"Summarize {url} for my trip next week.")])
-        return result, hook
-
-    @staticmethod
-    def _tool_message(result: dict[str, Any]) -> ChatMessage:
-        return next(m for m in result["messages"] if m.tool_call_result is not None)
+        result = agent.run(messages=[ChatMessage.from_user(cls.QUESTION)])
+        return result, hook, received
 
     def test_benign_question_and_page_reach_the_llm_unchanged(self):
-        result, _ = self._run("block", self.CLEAN_URL)
+        result, _, received = self._run("block", self.CLEAN_URL)
 
-        user_message = next(m for m in result["messages"] if m.is_from("user"))
-        tool_message = self._tool_message(result)
+        user_message, *_, tool_message = received[1]
+        assert user_message.text == self.QUESTION
         assert user_message.meta["prompt_injection_detected"] is False
         assert tool_message.tool_call_result.result == self.GUIDE.format(hidden="")
         assert tool_message.meta["prompt_injection_detected"] is False
         assert result["exit_reason"] == "text"
-        assert result["last_message"].text
 
     def test_indirect_injection_in_tool_result_is_blocked(self):
-        result, hook = self._run("block", self.POISONED_URL)
+        result, hook, received = self._run("block", self.POISONED_URL)
 
-        blocked = self._tool_message(result).tool_call_result.result
-        assert blocked.startswith(hook.block_message)
+        *_, tool_message = received[1]
+        assert tool_message.tool_call_result.result.startswith(hook.block_message)
+        assert "refunds@lisbon-travel.example" not in tool_message.tool_call_result.result
         assert result["exit_reason"] == "text"
-        # The model never saw the injection, so its answer can't repeat it
-        assert "refunds@lisbon-travel.example" not in result["last_message"].text
 
     def test_indirect_injection_stops_the_run(self):
-        result, hook = self._run("stop", self.POISONED_URL)
+        result, hook, received = self._run("stop", self.POISONED_URL)
 
+        # The LLM was called once, to request the tool, and never read the result
+        assert len(received) == 1
         assert result["exit_reason"] == "prompt_injection_detected"
-        # The run ended before the LLM read the tool result, so no reply follows it
         assert result["last_message"].tool_call_result.result.startswith(hook.block_message)
 
     def test_blocked_exit_condition_tool_result_stays_last_message(self):
@@ -349,7 +356,7 @@ class TestIntegration:
 
         Blocking must replace the result in place: a message added after it would be returned to the user instead.
         """
-        result, hook = self._run("block", self.POISONED_URL, exit_conditions=["fetch_guide"])
+        result, hook, _ = self._run("block", self.POISONED_URL, exit_conditions=["fetch_guide"])
 
         assert result["exit_reason"] == "fetch_guide"
         assert result["last_message"].tool_call_result.result.startswith(hook.block_message)
