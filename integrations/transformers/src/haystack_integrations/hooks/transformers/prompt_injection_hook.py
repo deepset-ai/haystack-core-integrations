@@ -14,6 +14,7 @@ from haystack.utils import ComponentDevice, Secret
 from haystack.utils.hf import deserialize_hf_model_kwargs
 
 from haystack_integrations.components.routers.transformers import TransformersPromptInjectionRouter
+from haystack_integrations.components.routers.transformers.prompt_injection_router import _message_texts
 
 logger = logging.getLogger(__name__)
 
@@ -57,18 +58,6 @@ def _map_texts(message: ChatMessage, fn: Callable[[str], str]) -> list[Any]:
         else:
             content.append(part)
     return content
-
-
-def _checked_texts(message: ChatMessage) -> list[str]:
-    """Return the texts `_map_texts` would rewrite in `message`, in the same order."""
-    texts: list[str] = []
-
-    def collect(text: str) -> str:
-        texts.append(text)
-        return text
-
-    _map_texts(message=message, fn=collect)
-    return texts
 
 
 def _select(messages: list[ChatMessage]) -> list[int]:
@@ -261,7 +250,7 @@ class TransformersPromptInjectionHook:
             self._trace(checked=0, action="none", score=None, errored=False, inputs=[], outputs=[])
             return
 
-        inputs = [text for index in indices for text in _checked_texts(message=messages[index])]
+        inputs = [text for index in indices for text in _message_texts(messages[index])]
         rewritten = list(messages)
         score: float | None = None
         errored = False
@@ -301,7 +290,7 @@ class TransformersPromptInjectionHook:
             score=score,
             errored=errored,
             inputs=inputs,
-            outputs=[text for index in indices for text in _checked_texts(message=rewritten[index])],
+            outputs=[text for index in indices for text in _message_texts(rewritten[index])],
         )
 
     def to_dict(self) -> dict[str, Any]:
