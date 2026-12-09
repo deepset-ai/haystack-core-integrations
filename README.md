@@ -9,10 +9,11 @@
 | src/haystack\_integrations/components/extractors/transformers/named\_entity\_extractor.py          |       73 |        7 |        8 |        0 |     89% |169-174, 232, 245 |
 | src/haystack\_integrations/components/generators/transformers/chat/chat\_generator.py              |      204 |       18 |       50 |        6 |     90% |62-64, 234-236, 308, 311-\>314, 397, 426-431, 514-517, 550, 556-562 |
 | src/haystack\_integrations/components/readers/transformers/extractive\_reader.py                   |      235 |        7 |       66 |        6 |     96% |131, 192, 221-226, 348-\>353, 477, 499-\>466, 637-638 |
-| src/haystack\_integrations/components/routers/transformers/prompt\_injection\_router.py            |      134 |        5 |       48 |        3 |     95% |183-185, 199, 275-\>277, 363 |
+| src/haystack\_integrations/components/routers/transformers/prompt\_injection\_router.py            |      134 |        4 |       48 |        2 |     96% |183-185, 275-\>277, 363 |
 | src/haystack\_integrations/components/routers/transformers/text\_router.py                         |       55 |        5 |       14 |        2 |     87% |113-115, 129-\>137, 132-136 |
 | src/haystack\_integrations/components/routers/transformers/zero\_shot\_text\_router.py             |       48 |        3 |        8 |        0 |     91% |   138-140 |
-| **TOTAL**                                                                                          |  **897** |   **55** |  **232** |   **21** | **92%** |           |
+| src/haystack\_integrations/hooks/transformers/prompt\_injection\_hook.py                           |      109 |        2 |       36 |        3 |     97% |44, 292-\>294, 322 |
+| **TOTAL**                                                                                          | **1006** |   **56** |  **268** |   **23** | **93%** |           |
 
 
 ## Setup coverage badge
