@@ -14,7 +14,7 @@ from haystack_integrations.components.generators.aimlapi import AIMLAPIChatGener
 def main() -> None:
     """Generate a response without using any tools."""
 
-    generator = AIMLAPIChatGenerator(model="openai/gpt-5-chat-latest")
+    generator = AIMLAPIChatGenerator(model="openai/gpt-5.6-sol")
 
     messages = [
         ChatMessage.from_system("You are a concise assistant."),
