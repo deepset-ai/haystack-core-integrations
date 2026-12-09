@@ -1,0 +1,15 @@
+loaders:
+  - modules:
+      - haystack_integrations.tools.a2a.a2a_tool
+      - haystack_integrations.tools.a2a.a2a_toolset
+      - haystack_integrations.tools.a2a.errors
+    search_path: [../src]
+processors:
+  - type: filter
+    documented_only: true
+    skip_empty_modules: true
+renderer:
+  description: A2A integration for Haystack
+  id: integrations-a2a
+  filename: a2a.md
+  title: A2A
