@@ -55,6 +55,9 @@ GOOGLE_GENAI_SUPPORTED_MIME_TYPES = {
     "image/heif": "heif",
 }
 
+# Thought signature placeholder to support tool calls without Gemini signatures (e.g. from other providers)
+DUMMY_THOUGHT_SIGNATURE = b"skip_thought_signature_validator"
+
 
 def _encode_thought_signature(signature: bytes | str) -> str:
     """
@@ -320,6 +323,7 @@ def _convert_message_to_google_genai_format(message: ChatMessage) -> types.Conte
             return types.Content(role=role, parts=parts)
 
     # Standard processing for messages without thought signatures
+    first_call_signature: bytes | None = DUMMY_THOUGHT_SIGNATURE
     for content_part in message._content:
         if isinstance(content_part, TextContent):
             # Only add text parts that are not empty to avoid unnecessary empty text parts
@@ -364,13 +368,17 @@ def _convert_message_to_google_genai_format(message: ChatMessage) -> types.Conte
                 raise RuntimeError(msg) from e
 
         elif isinstance(content_part, ToolCall):
+            # This is the path without thought signatures. In the first tool call, we put the dummy thought signature
+            # to also support tool calls from other providers that Google would reject otherwise.
             parts.append(
                 types.Part(
                     function_call=types.FunctionCall(
                         id=content_part.id, name=content_part.tool_name, args=content_part.arguments
-                    )
+                    ),
+                    thought_signature=first_call_signature,
                 )
             )
+            first_call_signature = None
 
         elif isinstance(content_part, ToolCallResult):
             if isinstance(content_part.result, str):

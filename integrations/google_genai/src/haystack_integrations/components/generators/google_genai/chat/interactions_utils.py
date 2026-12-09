@@ -40,7 +40,11 @@ from haystack.dataclasses.chat_message import ChatMessage, ChatRole, ReasoningCo
 from haystack.tools import ToolsType, flatten_tools_or_toolsets
 from pydantic import BaseModel
 
-from haystack_integrations.components.generators.google_genai.chat.utils import _sanitize_tool_schema
+from haystack_integrations.components.generators.google_genai.chat.utils import (
+    DUMMY_THOUGHT_SIGNATURE,
+    _encode_thought_signature,
+    _sanitize_tool_schema,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -192,13 +196,21 @@ def _convert_assistant_message_to_steps(message: ChatMessage) -> list[dict[str, 
     if message.texts:
         steps.append({"type": "model_output", "content": [{"type": "text", "text": text} for text in message.texts]})
 
-    for tool_call in message.tool_calls:
+    for index, tool_call in enumerate(message.tool_calls):
         if tool_call.id is None:
             msg = "The Interactions API requires an ID on every ToolCall in assistant messages."
             raise ValueError(msg)
-        steps.append(
-            {"type": "function_call", "id": tool_call.id, "name": tool_call.tool_name, "arguments": tool_call.arguments}
-        )
+        step = {
+            "type": "function_call",
+            "id": tool_call.id,
+            "name": tool_call.tool_name,
+            "arguments": tool_call.arguments,
+        }
+        # Google accepts tool calls if the message already contains a signed thought step.
+        # For tool calls from other providers, we put the dummy signature on the first call.
+        if index == 0 and not any(s.get("signature") for s in steps if s["type"] == "thought"):
+            step["signature"] = _encode_thought_signature(DUMMY_THOUGHT_SIGNATURE)
+        steps.append(step)
     return steps
 
 

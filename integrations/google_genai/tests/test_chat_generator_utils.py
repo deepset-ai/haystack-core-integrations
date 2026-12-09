@@ -871,6 +871,8 @@ class TestConvertMessageToGoogleGenAI:
         assert len(google_content.parts) == 2
         assert google_content.parts[0].function_call.name == "weather"
         assert google_content.parts[0].function_call.args == {"city": "Paris"}
+        assert google_content.parts[0].thought_signature == b"skip_thought_signature_validator"
+        assert google_content.parts[1].thought_signature is None
         assert google_content.parts[1].function_call.name == "math"
         assert google_content.parts[1].function_call.args == {"expression": "2+2"}
 

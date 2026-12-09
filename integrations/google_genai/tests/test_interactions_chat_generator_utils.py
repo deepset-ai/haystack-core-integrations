@@ -180,6 +180,12 @@ class TestMessageConversion:
             {"type": "model_output", "content": [{"type": "text", "text": "Hi"}]}
         ]
 
+    def test_unsigned_parallel_tool_calls(self):
+        calls = [ToolCall(tool_name="weather", arguments={"city": city}, id=city) for city in ("Paris", "Rome")]
+        first, second = _convert_message_to_steps(ChatMessage.from_assistant(tool_calls=calls))
+        assert base64.b64decode(first["signature"]) == b"skip_thought_signature_validator"
+        assert "signature" not in second
+
     def test_assistant_tool_call_without_id_raises(self):
         message = ChatMessage.from_assistant(tool_calls=[ToolCall(tool_name="weather", arguments={})])
         with pytest.raises(ValueError, match="requires an ID on every ToolCall"):
