@@ -4,7 +4,7 @@
 
 | Name                                                                                                 |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |----------------------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/common/google\_genai/utils.py                                             |       38 |        0 |       20 |        2 |     97% |16-\>exit, 29-\>exit |
+| src/haystack\_integrations/common/google\_genai/utils.py                                             |       39 |        2 |       14 |        2 |     92% |19-20, 25-\>exit, 38-\>exit |
 | src/haystack\_integrations/components/embedders/google\_genai/document\_embedder.py                  |      118 |        5 |       38 |        4 |     94% |261, 284, 294, 352-356 |
 | src/haystack\_integrations/components/embedders/google\_genai/multimodal\_document\_embedder.py      |      176 |        8 |       64 |        7 |     94% |393-394, 416, 437-\>410, 460, 470-471, 474-479, 481-\>454 |
 | src/haystack\_integrations/components/embedders/google\_genai/text\_embedder.py                      |       64 |        0 |       12 |        0 |    100% |           |
@@ -13,7 +13,7 @@
 | src/haystack\_integrations/components/generators/google\_genai/chat/interactions\_utils.py           |      255 |        6 |      134 |        6 |     97% |217-221, 230-231, 236-\>234, 246-247, 554-\>557, 566-\>568 |
 | src/haystack\_integrations/components/generators/google\_genai/chat/utils.py                         |      315 |       14 |      184 |       13 |     94% |235-236, 280-282, 290-\>299, 318-\>323, 362-364, 433-\>323, 496, 506-508, 595-\>569, 720-\>691, 785-\>791, 791-\>777, 801, 807 |
 | src/haystack\_integrations/token\_counters/google\_genai/token\_counter.py                           |       58 |        2 |       18 |        2 |     95% |146-147, 156-\>exit |
-| **TOTAL**                                                                                            | **1336** |   **35** |  **544** |   **38** | **96%** |           |
+| **TOTAL**                                                                                            | **1337** |   **37** |  **538** |   **38** | **96%** |           |
 
 
 ## Setup coverage badge
