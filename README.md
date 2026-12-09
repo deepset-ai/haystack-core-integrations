@@ -12,7 +12,8 @@
 | src/haystack\_integrations/components/routers/transformers/prompt\_injection\_router.py            |      134 |        4 |       48 |        2 |     96% |183-185, 275-\>277, 363 |
 | src/haystack\_integrations/components/routers/transformers/text\_router.py                         |       55 |        3 |       14 |        1 |     91% |113-115, 129-\>137 |
 | src/haystack\_integrations/components/routers/transformers/zero\_shot\_text\_router.py             |       48 |        3 |        8 |        0 |     91% |   138-140 |
-| **TOTAL**                                                                                          |  **897** |   **44** |  **232** |   **17** | **94%** |           |
+| src/haystack\_integrations/hooks/transformers/prompt\_injection\_hook.py                           |      109 |        2 |       36 |        3 |     97% |44, 292-\>294, 322 |
+| **TOTAL**                                                                                          | **1006** |   **46** |  **268** |   **20** | **94%** |           |
 
 
 ## Setup coverage badge
