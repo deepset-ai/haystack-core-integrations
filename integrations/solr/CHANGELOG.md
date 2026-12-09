@@ -1,5 +1,17 @@
 # Changelog
 
+## [integrations/solr-v2.0.2] - 2026-12-09
+
+### 🐛 Bug Fixes
+
+- *(solr)* Handle IDs repeated within a batch under FAIL and SKIP (#4376)
+
+### 📚 Documentation
+
+- Document content filter semantics in full-text document stores (#4301)
+- Fix import paths in docstring usage examples (#4394)
+
+
 ## [integrations/solr-v2.0.1] - 2026-11-11
 
 ### 🐛 Bug Fixes
