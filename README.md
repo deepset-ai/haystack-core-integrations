@@ -8,8 +8,8 @@
 | src/haystack\_integrations/components/retrievers/vespa/keyword\_retriever.py   |       18 |        0 |        2 |        0 |    100% |           |
 | src/haystack\_integrations/document\_stores/vespa/document\_store.py           |      237 |       11 |       80 |       12 |     93% |38, 130-131, 246, 457-\>459, 470, 501-\>503, 512, 530, 537-538, 545-\>548, 564, 567 |
 | src/haystack\_integrations/document\_stores/vespa/errors.py                    |        5 |        0 |        0 |        0 |    100% |           |
-| src/haystack\_integrations/document\_stores/vespa/filters.py                   |      121 |        0 |       72 |        0 |    100% |           |
-| **TOTAL**                                                                      |  **401** |   **11** |  **156** |   **12** | **96%** |           |
+| src/haystack\_integrations/document\_stores/vespa/filters.py                   |      128 |        0 |       76 |        0 |    100% |           |
+| **TOTAL**                                                                      |  **408** |   **11** |  **160** |   **12** | **96%** |           |
 
 
 ## Setup coverage badge
