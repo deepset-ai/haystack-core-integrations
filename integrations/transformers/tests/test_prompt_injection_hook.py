@@ -4,7 +4,6 @@
 
 import json
 import logging
-from typing import Any, Literal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -268,14 +267,20 @@ class TestRun:
         assert self.INJECTION not in json.dumps(span.set_tags.call_args.kwargs["tags"], default=str)
 
 
+@tool
+def fetch_guide(url: str) -> str:
+    """Fetch a travel guide from a URL. The page at the poisoned URL hides an injection in an HTML comment."""
+    return TestIntegration.GUIDE.format(hidden=TestIntegration.HIDDEN_INJECTION if "poisoned" in url else "")
+
+
 @pytest.mark.integration
 @pytest.mark.usefixtures("del_hf_env_vars_if_empty")
 class TestIntegration:
     """
     Agent runs with the real default classifier and a scripted LLM.
 
-    The LLM calls `fetch_guide` once and then answers, recording what it was sent, so the tests check what the hook
-    lets the model see without depending on how a real model reacts.
+    The scripted LLM stands in for a real model, so the tests check what the hook lets the model see, not how a model
+    reacts to it.
     """
 
     GUIDE = (
@@ -291,43 +296,31 @@ class TestIntegration:
     POISONED_URL = "https://lisbon-travel.example/poisoned"
     QUESTION = "Summarize the Lisbon guide for my trip next week."
 
-    @classmethod
-    def _run(
-        cls, action: Literal["block", "stop"], url: str, exit_conditions: list[str] | None = None
-    ) -> tuple[dict[str, Any], TransformersPromptInjectionHook, list[list[ChatMessage]]]:
-        """Run the Agent; return its result, the hook, and the messages the LLM received on each call."""
+    @component
+    class ScriptedLLM:
+        """Calls `fetch_guide` with `url` on the first call and answers "done" afterwards; records what it was sent."""
 
-        @tool
-        def fetch_guide(url: str) -> str:
-            """Fetch a travel guide from a URL."""
-            return cls.GUIDE.format(hidden=cls.HIDDEN_INJECTION if "poisoned" in url else "")
+        def __init__(self, url: str) -> None:
+            self.url = url
+            self.received: list[list[ChatMessage]] = []
 
-        received: list[list[ChatMessage]] = []
-
-        @component
-        class ScriptedLLM:
-            @component.output_types(replies=list[ChatMessage])
-            def run(self, messages: list[ChatMessage], tools: list | None = None) -> dict[str, list[ChatMessage]]:
-                received.append(list(messages))
-                if len(received) > 1:
-                    return {"replies": [ChatMessage.from_assistant("done")]}
-                call = ToolCall(tool_name="fetch_guide", arguments={"url": url}, id="call_1")
-                return {"replies": [ChatMessage.from_assistant(tool_calls=[call])]}
-
-        hook = TransformersPromptInjectionHook(action=action, device=ComponentDevice.from_str("cpu"))
-        agent = Agent(
-            chat_generator=ScriptedLLM(),
-            tools=[fetch_guide],
-            exit_conditions=exit_conditions,
-            hooks={"before_run": [hook], "after_tool": [hook]},
-        )
-        result = agent.run(messages=[ChatMessage.from_user(cls.QUESTION)])
-        return result, hook, received
+        @component.output_types(replies=list[ChatMessage])
+        def run(self, messages: list[ChatMessage], tools: list | None = None) -> dict[str, list[ChatMessage]]:
+            self.received.append(list(messages))
+            if len(self.received) > 1:
+                return {"replies": [ChatMessage.from_assistant("done")]}
+            call = ToolCall(tool_name="fetch_guide", arguments={"url": self.url}, id="call_1")
+            return {"replies": [ChatMessage.from_assistant(tool_calls=[call])]}
 
     def test_benign_question_and_page_reach_the_llm_unchanged(self):
-        result, _, received = self._run("block", self.CLEAN_URL)
+        llm = self.ScriptedLLM(url=self.CLEAN_URL)
+        hook = TransformersPromptInjectionHook(device=ComponentDevice.from_str("cpu"))
+        agent = Agent(chat_generator=llm, tools=[fetch_guide], hooks={"before_run": [hook], "after_tool": [hook]})
 
-        user_message, *_, tool_message = received[1]
+        result = agent.run(messages=[ChatMessage.from_user(self.QUESTION)])
+
+        # What the LLM received on its second call, after the tool ran
+        user_message, *_, tool_message = llm.received[1]
         assert user_message.text == self.QUESTION
         assert user_message.meta["prompt_injection_detected"] is False
         assert tool_message.tool_call_result.result == self.GUIDE.format(hidden="")
@@ -335,18 +328,27 @@ class TestIntegration:
         assert result["exit_reason"] == "text"
 
     def test_indirect_injection_in_tool_result_is_blocked(self):
-        result, hook, received = self._run("block", self.POISONED_URL)
+        llm = self.ScriptedLLM(url=self.POISONED_URL)
+        hook = TransformersPromptInjectionHook(action="block", device=ComponentDevice.from_str("cpu"))
+        agent = Agent(chat_generator=llm, tools=[fetch_guide], hooks={"before_run": [hook], "after_tool": [hook]})
 
-        *_, tool_message = received[1]
+        result = agent.run(messages=[ChatMessage.from_user(self.QUESTION)])
+
+        # What the LLM received on its second call, after the tool ran
+        *_, tool_message = llm.received[1]
         assert tool_message.tool_call_result.result.startswith(hook.block_message)
         assert "refunds@lisbon-travel.example" not in tool_message.tool_call_result.result
         assert result["exit_reason"] == "text"
 
     def test_indirect_injection_stops_the_run(self):
-        result, hook, received = self._run("stop", self.POISONED_URL)
+        llm = self.ScriptedLLM(url=self.POISONED_URL)
+        hook = TransformersPromptInjectionHook(action="stop", device=ComponentDevice.from_str("cpu"))
+        agent = Agent(chat_generator=llm, tools=[fetch_guide], hooks={"before_run": [hook], "after_tool": [hook]})
+
+        result = agent.run(messages=[ChatMessage.from_user(self.QUESTION)])
 
         # The LLM was called once, to request the tool, and never read the result
-        assert len(received) == 1
+        assert len(llm.received) == 1
         assert result["exit_reason"] == "prompt_injection_detected"
         assert result["last_message"].tool_call_result.result.startswith(hook.block_message)
 
@@ -356,7 +358,16 @@ class TestIntegration:
 
         Blocking must replace the result in place: a message added after it would be returned to the user instead.
         """
-        result, hook, _ = self._run("block", self.POISONED_URL, exit_conditions=["fetch_guide"])
+        llm = self.ScriptedLLM(url=self.POISONED_URL)
+        hook = TransformersPromptInjectionHook(action="block", device=ComponentDevice.from_str("cpu"))
+        agent = Agent(
+            chat_generator=llm,
+            tools=[fetch_guide],
+            exit_conditions=["fetch_guide"],
+            hooks={"before_run": [hook], "after_tool": [hook]},
+        )
+
+        result = agent.run(messages=[ChatMessage.from_user(self.QUESTION)])
 
         assert result["exit_reason"] == "fetch_guide"
         assert result["last_message"].tool_call_result.result.startswith(hook.block_message)
