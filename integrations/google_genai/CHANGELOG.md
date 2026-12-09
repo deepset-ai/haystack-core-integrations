@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/google_genai-v8.0.2] - 2026-12-09
+
+### 🚀 Features
+
+- *(google_genai)* Set user-agent header on Google GenAI clients (#4421)
+
+### 📚 Documentation
+
+- Google GenAI - use gemini-embedding-2 in multimodal embedder examples (#4403)
+
+
 ## [integrations/google_genai-v8.0.1] - 2026-12-02
 
 ### 🐛 Bug Fixes
