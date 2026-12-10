@@ -5,8 +5,8 @@
 | Name                                                                           |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/retrievers/faiss/embedding\_retriever.py |       35 |        1 |        6 |        0 |     98% |       159 |
-| src/haystack\_integrations/document\_stores/faiss/document\_store.py           |      315 |       15 |      158 |       13 |     94% |115, 117, 123, 146, 166, 221-222, 247, 266, 270, 370-\>376, 372-374, 391, 454, 539-\>537 |
-| **TOTAL**                                                                      |  **350** |   **16** |  **164** |   **13** | **94%** |           |
+| src/haystack\_integrations/document\_stores/faiss/document\_store.py           |      331 |       16 |      168 |       14 |     94% |129, 131, 137, 149, 177, 197, 252-253, 278, 297, 301, 401-\>407, 403-405, 422, 485, 566-\>564 |
+| **TOTAL**                                                                      |  **366** |   **17** |  **174** |   **14** | **94%** |           |
 
 
 ## Setup coverage badge
