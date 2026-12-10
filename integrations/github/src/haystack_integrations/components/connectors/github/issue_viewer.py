@@ -48,7 +48,8 @@ class GitHubIssueViewer:
 
         :param github_token: GitHub personal access token for API authentication as a Secret
         :param raise_on_failure: If True, raises exceptions on API errors
-        :param retry_attempts: Number of retry attempts for failed requests
+        :param retry_attempts: Total number of attempts for each GitHub API request, including the first one.
+            The default of 2 retries a failed request once. Values below 1 make a single attempt.
         """
         self.github_token = github_token
         self.raise_on_failure = raise_on_failure
@@ -100,13 +101,14 @@ class GitHubIssueViewer:
         :return: Parsed JSON response
         :raises requests.exceptions.RequestException: If all retry attempts fail
         """
-        for attempt in range(self.retry_attempts):
+        attempts = max(1, self.retry_attempts)
+        for attempt in range(attempts):
             try:
                 response = requests.get(url, headers=self._get_request_headers(), timeout=10)
                 response.raise_for_status()
                 return response.json()
             except requests.exceptions.RequestException as e:
-                if attempt == self.retry_attempts - 1:
+                if attempt == attempts - 1:
                     raise
                 logger.warning(f"Attempt {attempt + 1} failed: {e!s}. Retrying...")
 
