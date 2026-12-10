@@ -109,6 +109,67 @@ class TestFAISSDocumentStoreUnit:
 
         assert [doc.id for doc in results] == ["de"]
 
+    @pytest.fixture
+    def nested_meta_store(self):
+        ds = FAISSDocumentStore(embedding_dim=3)
+        ds.write_documents(
+            [
+                Document(
+                    id="ana", content="ana", meta={"author": {"team": "search", "level": 3, "info": {"city": "Berlin"}}}
+                ),
+                Document(id="bo", content="bo", meta={"author": {"team": "infra", "level": 1}}),
+                Document(id="empty", content="empty", meta={"author": {}}),
+                Document(id="none", content="none", meta={"author": None}),
+                Document(id="string", content="string", meta={"author": "carla"}),
+                Document(id="list", content="list", meta={"author": [{"team": "search"}]}),
+                Document(id="missing", content="missing", meta={"other": 1}),
+            ]
+        )
+        return ds
+
+    @pytest.mark.parametrize(
+        ("filters", "expected_ids"),
+        [
+            ({"field": "meta.author.team", "operator": "==", "value": "search"}, {"ana"}),
+            (
+                {"field": "meta.author.team", "operator": "!=", "value": "search"},
+                {"bo", "empty", "none", "string", "list", "missing"},
+            ),
+            ({"field": "meta.author.team", "operator": "in", "value": ["search", "infra"]}, {"ana", "bo"}),
+            (
+                {"field": "meta.author.team", "operator": "not in", "value": ["search", "infra"]},
+                {"empty", "none", "string", "list", "missing"},
+            ),
+            ({"field": "meta.author.level", "operator": ">", "value": 2}, {"ana"}),
+            ({"field": "meta.author.info.city", "operator": "==", "value": "Berlin"}, {"ana"}),
+            (
+                {"field": "meta.author.team", "operator": "==", "value": None},
+                {"empty", "none", "string", "list", "missing"},
+            ),
+            (
+                {
+                    "operator": "AND",
+                    "conditions": [
+                        {"field": "meta.author.team", "operator": "==", "value": "infra"},
+                        {"field": "meta.author.level", "operator": "<", "value": 2},
+                    ],
+                },
+                {"bo"},
+            ),
+        ],
+    )
+    def test_filter_documents_resolves_nested_meta_fields(self, nested_meta_store, filters, expected_ids):
+        results = nested_meta_store.filter_documents(filters=filters)
+        assert {doc.id for doc in results} == expected_ids
+
+    def test_delete_by_filter_on_nested_meta_field_deletes_only_matches(self, nested_meta_store):
+        deleted = nested_meta_store.delete_by_filter(
+            filters={"field": "meta.author.team", "operator": "!=", "value": "search"}
+        )
+
+        assert deleted == 6
+        assert [doc.id for doc in nested_meta_store.filter_documents()] == ["ana"]
+
 
 @pytest.mark.integration
 class TestFAISSDocumentStore(
