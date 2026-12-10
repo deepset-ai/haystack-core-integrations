@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/transformers-v2.2.0] - 2026-12-09
+
+### 🚀 Features
+
+- Add TransformersPromptInjectionHook to the transformers integration (#4418)
+
+
 ## [integrations/transformers-v2.1.0] - 2026-12-03
 
 ### 🚀 Features

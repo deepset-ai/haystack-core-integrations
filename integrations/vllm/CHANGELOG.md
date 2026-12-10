@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/vllm-v3.3.0] - 2026-12-10
+
+### 🚀 Features
+
+- VLLM - add sparse text and document embedders (#4163)
+
+
 ## [integrations/vllm-v3.2.1] - 2026-12-03
 
 ### 🐛 Bug Fixes
