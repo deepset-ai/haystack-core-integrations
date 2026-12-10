@@ -4,10 +4,12 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import replace
 from typing import Any, Literal
 
+import httpx
 from haystack import component, default_from_dict, default_to_dict
 from haystack.components.generators.utils import _normalize_messages
 from haystack.dataclasses import (
     ChatMessage,
+    ChatRole,
     StreamingCallbackT,
     SyncStreamingCallbackT,
     ToolCall,
@@ -30,6 +32,7 @@ from ollama import AsyncClient, ChatResponse, Client, ResponseError
 
 FINISH_REASON_MAPPING: dict[str, FinishReason] = {
     "stop": "stop",
+    "length": "length",
     "tool_calls": "tool_calls",
     # we skip load and unload reasons
 }
@@ -60,7 +63,7 @@ def _is_retryable_exception(exc: BaseException) -> bool:
         return exc.status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (
             HTTP_STATUS_SERVER_ERROR_MIN <= exc.status_code < HTTP_STATUS_SERVER_ERROR_MAX_EXCLUSIVE
         )
-    return isinstance(exc, (ConnectionError, TimeoutError))
+    return isinstance(exc, (ConnectionError, TimeoutError, httpx.TimeoutException))
 
 
 def _convert_chatmessage_to_ollama_format(message: ChatMessage) -> dict[str, Any]:
@@ -72,9 +75,12 @@ def _convert_chatmessage_to_ollama_format(message: ChatMessage) -> dict[str, Any
     tool_call_results = message.tool_call_results
     images = message.images
 
-    if not text_contents and not tool_calls and not tool_call_results and not images:
+    has_content = bool(text_contents or tool_calls or tool_call_results or images)
+    # An assistant message with no content parts is sent with empty content, which the API accepts
+    if not has_content and not message.is_from(ChatRole.ASSISTANT):
         msg = (
-            "A `ChatMessage` must contain at least one `TextContent`, `ToolCall`, `ToolCallResult`, or `ImageContent`."
+            f"A `ChatMessage` from `{message.role.value}` must contain at least one `TextContent`, `ToolCall`, "
+            "`ToolCallResult`, or `ImageContent`. Only assistant messages can be empty."
         )
         raise ValueError(msg)
     elif len(text_contents) + len(tool_call_results) > 1:
@@ -86,10 +92,14 @@ def _convert_chatmessage_to_ollama_format(message: ChatMessage) -> dict[str, Any
     if tool_call_results:
         # Ollama does not provide a way to communicate errors in tool invocations, so we ignore the error field
         ollama_msg["content"] = tool_call_results[0].result
+        # `tool_name` tells the model which tool produced the result
+        ollama_msg["tool_name"] = tool_call_results[0].origin.tool_name
         return ollama_msg
 
     if text_contents:
         ollama_msg["content"] = text_contents[0]
+    elif not has_content:
+        ollama_msg["content"] = ""
     if images:
         ollama_msg["images"] = [image.base64_image for image in images]
     if tool_calls:
@@ -101,6 +111,20 @@ def _convert_chatmessage_to_ollama_format(message: ChatMessage) -> dict[str, Any
     if message.reasoning:
         ollama_msg["thinking"] = message.reasoning.reasoning_text
     return ollama_msg
+
+
+def _convert_chatmessages_to_ollama_format(messages: list[ChatMessage]) -> list[dict[str, Any]]:
+    """
+    Convert a list of ChatMessages to the format expected by the Ollama Chat API.
+
+    A trailing assistant message with no text and no tool calls is left out. Ollama continues a trailing assistant
+    message as a prefill, so an empty one makes the model reply with empty content or a stray `<think></think>` block.
+    """
+    ollama_messages = [_convert_chatmessage_to_ollama_format(m) for m in messages]
+    last = ollama_messages[-1] if ollama_messages else None
+    if last and last["role"] == ChatRole.ASSISTANT.value and not last.get("content") and not last.get("tool_calls"):
+        ollama_messages.pop()
+    return ollama_messages
 
 
 def _convert_ollama_meta_to_openai_format(input_response_dict: dict) -> dict[str, Any]:
@@ -206,15 +230,15 @@ def _build_chunk(
     reasoning = ReasoningContent(reasoning_text=thinking) if thinking else None
 
     if tool_calls := chunk_response_dict["message"].get("tool_calls"):
-        for tool_call in tool_calls:
+        # one chunk can carry several tool calls, each needs its own index
+        for offset, tool_call in enumerate(tool_calls):
             tool_calls_list.append(
                 ToolCallDelta(
-                    index=tool_call_index,
+                    index=tool_call_index + offset,
                     id=tool_call.get("id"),
                     tool_name=tool_call["function"]["name"],
-                    arguments=json.dumps(tool_call["function"]["arguments"])
-                    if tool_call["function"]["arguments"]
-                    else "",
+                    # a tool without parameters is called with `{}`, which must stay valid JSON
+                    arguments=json.dumps(tool_call["function"]["arguments"]),
                 )
             )
 
@@ -238,7 +262,7 @@ class OllamaChatGenerator:
 
     Usage example:
     ```python
-    from haystack_integrations.components.generators.ollama.chat import OllamaChatGenerator
+    from haystack_integrations.components.generators.ollama import OllamaChatGenerator
     from haystack.dataclasses import ChatMessage
 
     llm = OllamaChatGenerator(model="qwen3:0.6b")
@@ -252,7 +276,7 @@ class OllamaChatGenerator:
         model: str = "qwen3:0.6b",
         url: str = "http://localhost:11434",
         generation_kwargs: dict[str, Any] | None = None,
-        timeout: int = 120,
+        timeout: float = 120,
         max_retries: int = 0,
         keep_alive: float | str | None = None,
         streaming_callback: Callable[[StreamingChunk], None] | None = None,
@@ -409,11 +433,10 @@ class OllamaChatGenerator:
 
         # Stream
         for index, raw in enumerate(response_iter):
-            if raw.message.tool_calls:
-                tool_call_index += 1
             chunk = _build_chunk(
-                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index
+                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index + 1
             )
+            tool_call_index += len(raw.message.tool_calls or [])
 
             if chunk.reasoning:
                 start = not reasoning_started or bool(chunk.tool_calls)
@@ -491,11 +514,10 @@ class OllamaChatGenerator:
         # Stream
         index = 0
         async for raw in response_iter:
-            if raw.message.tool_calls:
-                tool_call_index += 1
             chunk = _build_chunk(
-                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index
+                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index + 1
             )
+            tool_call_index += len(raw.message.tool_calls or [])
 
             if chunk.reasoning:
                 start = not reasoning_started or bool(chunk.tool_calls)
@@ -655,7 +677,7 @@ class OllamaChatGenerator:
 
         is_stream = callback is not None
 
-        ollama_messages = [_convert_chatmessage_to_ollama_format(m) for m in messages]
+        ollama_messages = _convert_chatmessages_to_ollama_format(messages=messages)
 
         response = self._chat(
             messages=ollama_messages, tools=ollama_tools, is_stream=is_stream, generation_kwargs=generation_kwargs
@@ -715,7 +737,7 @@ class OllamaChatGenerator:
 
         is_stream = callback is not None
 
-        ollama_messages = [_convert_chatmessage_to_ollama_format(m) for m in messages]
+        ollama_messages = _convert_chatmessages_to_ollama_format(messages=messages)
 
         response = await self._chat_async(
             messages=ollama_messages, tools=ollama_tools, is_stream=is_stream, generation_kwargs=generation_kwargs

@@ -1,5 +1,36 @@
 # Changelog
 
+## [integrations/watsonx-v3.2.0] - 2026-11-25
+
+### 🐛 Bug Fixes
+
+- Watsonx - preserve falsy metadata in the document embedder (#4259)
+
+
+## [integrations/watsonx-v3.1.0] - 2026-11-24
+
+### 🐛 Bug Fixes
+
+- Respect an empty tools override in AIMLAPI, Bedrock, LiteLLM, Transformers and watsonx chat generators (#4252)
+- WatsonX - honor timeout (#4324)
+
+### 🧪 Testing
+
+- *(watsonx)* Relax text-too-long error assertion (#4193)
+
+
+## [integrations/watsonx-v3.0.0] - 2026-10-16
+
+### 🚜 Refactor
+
+- [**breaking**] Remove from_dict overrides that only call default_from_dict from 14 components (#4059)
+
+### 🧹 Chores
+
+- Drop redundant deserialize_secrets_inplace calls in integrations requiring haystack-ai>=2.23 (#4058)
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
 ## [integrations/watsonx-v2.0.0] - 2026-09-11
 
 ### 🐛 Bug Fixes

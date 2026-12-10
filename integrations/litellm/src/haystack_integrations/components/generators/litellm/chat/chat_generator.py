@@ -33,7 +33,8 @@ logger = logging.getLogger(__name__)
 
 @component
 class LiteLLMChatGenerator:
-    """Completes chats using any of 100+ LLM providers via LiteLLM.
+    """
+    Completes chats using any of 100+ LLM providers via LiteLLM.
 
     LiteLLM routes to OpenAI, Anthropic, Google, AWS Bedrock, Azure, Cohere,
     Mistral, Groq, and many more through a single unified interface.
@@ -71,10 +72,12 @@ class LiteLLMChatGenerator:
         model: str = "openai/gpt-4o",
         streaming_callback: StreamingCallbackT | None = None,
         api_base_url: str | None = None,
+        timeout: float | None = None,
         generation_kwargs: dict[str, Any] | None = None,
         tools: ToolsType | None = None,
     ) -> None:
-        """Create a LiteLLMChatGenerator instance.
+        """
+        Create a LiteLLMChatGenerator instance.
 
         :param api_key:
             The API key for the provider. Optional: when not set, LiteLLM resolves
@@ -87,6 +90,8 @@ class LiteLLMChatGenerator:
             A callback function invoked with each new StreamingChunk.
         :param api_base_url:
             Custom API base URL (e.g. for a self-hosted LiteLLM proxy).
+        :param timeout:
+            Timeout in seconds for API requests. When omitted, LiteLLM uses its default timeout.
         :param generation_kwargs:
             Additional parameters passed to litellm.completion().
             See https://docs.litellm.ai/docs/completion/input for details.
@@ -97,6 +102,7 @@ class LiteLLMChatGenerator:
         self.api_key = api_key
         self.streaming_callback = streaming_callback
         self.api_base_url = api_base_url
+        self.timeout = timeout
         self.generation_kwargs = generation_kwargs or {}
         self.tools = tools
 
@@ -115,8 +121,10 @@ class LiteLLMChatGenerator:
             extra["api_key"] = self.api_key.resolve_value()
         if self.api_base_url:
             extra["api_base"] = self.api_base_url
+        if self.timeout is not None:
+            extra["timeout"] = self.timeout
 
-        flattened_tools = flatten_tools_or_toolsets(tools or self.tools)
+        flattened_tools = flatten_tools_or_toolsets(tools if tools is not None else self.tools)
         _check_duplicate_tool_names(flattened_tools)
         tool_defs = None
         if flattened_tools:
@@ -144,7 +152,8 @@ class LiteLLMChatGenerator:
         *,
         tools: ToolsType | None = None,
     ) -> dict[str, list[ChatMessage]]:
-        """Invoke chat completion via LiteLLM.
+        """
+        Invoke chat completion via LiteLLM.
 
         :param messages: Input messages as ChatMessage instances.
             If a string is provided, it is converted to a list containing a ChatMessage with user role.
@@ -183,7 +192,8 @@ class LiteLLMChatGenerator:
         *,
         tools: ToolsType | None = None,
     ) -> dict[str, list[ChatMessage]]:
-        """Async version of run(). Invoke chat completion via LiteLLM.
+        """
+        Async version of run(). Invoke chat completion via LiteLLM.
 
         :param messages: Input messages as ChatMessage instances.
             If a string is provided, it is converted to a list containing a ChatMessage with user role.
@@ -243,6 +253,7 @@ class LiteLLMChatGenerator:
             api_key=self.api_key.to_dict() if self.api_key else None,
             streaming_callback=callback_name,
             api_base_url=self.api_base_url,
+            timeout=self.timeout,
             generation_kwargs=self.generation_kwargs,
             tools=serialize_tools_or_toolset(self.tools),
         )
@@ -316,7 +327,8 @@ def _build_chat_message(response: Any, choice: Any) -> ChatMessage:
 def _convert_litellm_chunk_to_streaming_chunk(
     chunk: Any, previous_chunks: list[StreamingChunk], component_info: ComponentInfo
 ) -> StreamingChunk:
-    """Convert a single litellm streaming chunk into a Haystack ``StreamingChunk``.
+    """
+    Convert a single litellm streaming chunk into a Haystack ``StreamingChunk``.
 
     The structured fields (``tool_calls``, ``finish_reason``, ``index``) are populated so that
     ``_convert_streaming_chunks_to_chat_message`` can reconstruct tool calls and metadata; it reads

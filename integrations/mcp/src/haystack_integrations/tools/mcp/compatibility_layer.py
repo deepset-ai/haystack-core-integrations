@@ -4,13 +4,15 @@
 
 """Compatibility helpers for the mcp SDK v1 and v2"""
 
+import inspect
 from importlib.metadata import version
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 from pydantic import BaseModel
 
 from mcp import types
+from mcp.client.auth.extensions.client_credentials import ClientCredentialsOAuthProvider
 
 MCP_V2 = int(version("mcp").split(".")[0]) >= 2  # noqa: PLR2004
 
@@ -72,3 +74,44 @@ def mcp_field_value(model: BaseModel, name: str) -> Any:
         field_name = first + "".join(word.title() for word in rest)
 
     return getattr(model, field_name, None)
+
+
+def client_credentials_supports_issuer() -> bool:
+    """
+    Whether the installed SDK's Client Credentials provider can pin the authorization server's issuer.
+
+    `issuer` is accepted from mcp 1.30.0 (v1) and 2.2.0 (v2). Older versions send the client credentials to whichever
+    authorization server the MCP server advertises (GHSA-qx49-fqc8-xw99).
+
+    :returns: True if `ClientCredentialsOAuthProvider` accepts `issuer`.
+    """
+    return "issuer" in inspect.signature(ClientCredentialsOAuthProvider.__init__).parameters
+
+
+def create_client_credentials_provider(
+    *,
+    server_url: str,
+    storage: Any,
+    client_id: str,
+    client_secret: str,
+    token_endpoint_auth_method: Literal["client_secret_basic", "client_secret_post"],
+    scope: str | None,
+    issuer: str,
+) -> Any:
+    """
+    Create the SDK's OAuth Client Credentials provider irrespective of the installed SDK.
+
+    The scope argument is named `scopes` in v1 and `scope` in v2, so it is passed positionally.
+
+    :param server_url: URL of the MCP server.
+    :param storage: Implementation of the `mcp.client.auth.TokenStorage` protocol.
+    :param client_id: OAuth client identifier.
+    :param client_secret: OAuth client secret.
+    :param token_endpoint_auth_method: `"client_secret_basic"` or `"client_secret_post"`.
+    :param scope: Space-separated scopes to request.
+    :param issuer: Expected issuer of the authorization server.
+    :returns: A `ClientCredentialsOAuthProvider`, usable as `auth` of the SDK's HTTP client.
+    """
+    return ClientCredentialsOAuthProvider(
+        server_url, storage, client_id, client_secret, token_endpoint_auth_method, scope, issuer=issuer
+    )

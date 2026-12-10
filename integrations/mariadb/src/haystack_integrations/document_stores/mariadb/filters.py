@@ -102,7 +102,7 @@ def _build_field_expr(field: str, value: Any) -> str:
     """Return a safe SQL expression for a document field or meta JSON path."""
     if field.startswith("meta."):
         field_name = field.split(".", 1)[1]
-        if not _SAFE_FIELD_RE.match(field_name):
+        if not _SAFE_FIELD_RE.fullmatch(field_name):
             msg = f"Invalid meta field name: '{field_name}'"
             raise FilterError(msg)
         # JSON_UNQUOTE(JSON_EXTRACT(meta, '$.field')) returns the value as a string.
@@ -119,7 +119,10 @@ def _build_field_expr(field: str, value: Any) -> str:
             if isinstance(first, float):
                 return f"CAST({base} AS DECIMAL(65,30))"
         return base
-    # Top-level document field (id, content, etc.) — backtick-quoted
+    # Backtick quoting alone does not protect against embedded backticks.
+    if not _SAFE_FIELD_RE.fullmatch(field):
+        msg = f"Invalid document field name: '{field}'"
+        raise FilterError(msg)
     return f"`{field}`"
 
 
@@ -159,6 +162,9 @@ def _in(field: str, value: Any) -> tuple[str, list]:
     if not isinstance(value, list):
         msg = f"'in' operator requires a list value, got {type(value)}"
         raise FilterError(msg)
+    # MariaDB rejects an empty "IN ()" list: nothing matches it
+    if not value:
+        return "FALSE", []
     placeholders = ", ".join(["?"] * len(value))
     return f"{field} IN ({placeholders})", value
 
@@ -167,6 +173,9 @@ def _not_in(field: str, value: Any) -> tuple[str, list]:
     if not isinstance(value, list):
         msg = f"'not in' operator requires a list value, got {type(value)}"
         raise FilterError(msg)
+    # MariaDB rejects an empty "NOT IN ()" list: everything matches it
+    if not value:
+        return "TRUE", []
     placeholders = ", ".join(["?"] * len(value))
     return f"({field} IS NULL OR {field} NOT IN ({placeholders}))", value
 

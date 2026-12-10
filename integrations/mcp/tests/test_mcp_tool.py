@@ -6,8 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from exceptiongroup import ExceptionGroup
 from haystack.components.agents import Agent
+from haystack.components.agents.state import replace_values
 from haystack.components.generators.chat import OpenAIChatGenerator
 from haystack.core.pipeline import Pipeline
 from haystack.dataclasses import ChatMessage
@@ -300,7 +300,7 @@ class TestMCPTool:
         assert "b" in tool.parameters["required"]
 
     def test_mcp_tool_serde_with_state_mapping(self, mcp_tool_cleanup):
-        """Test serialization and deserialization of MCPTool with state-mapping parameters."""
+        """Test serialization and deserialization of MCPTool with state-mapping parameters and output handlers."""
         server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
 
         # Create tool with state-mapping parameters
@@ -309,28 +309,34 @@ class TestMCPTool:
             name="add",
             server_info=server_info,
             eager_connect=False,
-            outputs_to_string={"source": "result"},
+            outputs_to_string={"source": "result", "handler": str},
             inputs_from_state={"state_a": "a"},
-            outputs_to_state={"result": {"source": "output"}},
+            outputs_to_state={"result": {"source": "output", "handler": replace_values}},
         )
         mcp_tool_cleanup(tool)
 
-        # Test serialization (to_dict)
+        # Test serialization (to_dict); handlers are serialized by their qualified name
         tool_dict = tool.to_dict()
 
         # Verify state-mapping parameters are serialized
-        assert tool_dict["data"]["outputs_to_string"] == {"source": "result"}
+        assert tool_dict["data"]["outputs_to_string"] == {"source": "result", "handler": "builtins.str"}
         assert tool_dict["data"]["inputs_from_state"] == {"state_a": "a"}
-        assert tool_dict["data"]["outputs_to_state"] == {"result": {"source": "output"}}
+        assert tool_dict["data"]["outputs_to_state"] == {
+            "result": {"source": "output", "handler": "haystack.components.agents.state.state_utils.replace_values"}
+        }
 
         # Test deserialization (from_dict)
         new_tool = MCPTool.from_dict(tool_dict)
         mcp_tool_cleanup(new_tool)
 
         # Verify state-mapping parameters are restored
-        assert new_tool._outputs_to_string == {"source": "result"}
+        assert new_tool._outputs_to_string == {"source": "result", "handler": str}
         assert new_tool._inputs_from_state == {"state_a": "a"}
-        assert new_tool._outputs_to_state == {"result": {"source": "output"}}
+        assert new_tool._outputs_to_state == {"result": {"source": "output", "handler": replace_values}}
+
+        # Serialization does not replace the handlers of the original tool
+        assert tool._outputs_to_string["handler"] is str
+        assert tool._outputs_to_state["result"]["handler"] is replace_values
 
     def test_mcp_tool_lazy_invalid_parameter_raises_on_warm_up(self, mcp_tool_cleanup):
         """Test that lazy MCPTool defers invalid inputs_from_state validation until warm_up()."""
@@ -507,8 +513,20 @@ class TestMCPTool:
         tool = MCPTool(name="add", server_info=server_info, eager_connect=True)
         mcp_tool_cleanup(tool)
 
-        with patch.object(tool._worker, "stop", side_effect=RuntimeError("stop failed")):
-            tool.close()
+        # Preserve the real worker for cleanup after the simulated failure.
+        worker = tool._worker
+        assert worker is not None
+
+        try:
+            with patch.object(worker, "stop", side_effect=RuntimeError("stop failed")) as mocked_stop:
+                tool.close()
+                mocked_stop.assert_called_once_with()
+
+            assert tool._worker is None
+        finally:
+            # Stop the original worker after the simulated failure.
+            worker.stop()
+        assert worker._worker_future.done(), "Background worker was not terminated"
 
     def test_session_manager_propagates_connect_failures(self):
         class BrokenClient(MCPClient):

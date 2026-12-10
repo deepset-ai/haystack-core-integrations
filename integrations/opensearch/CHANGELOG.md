@@ -1,5 +1,42 @@
 # Changelog
 
+## [integrations/opensearch-v10.0.1] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- OpenSearch - apply scale_score to BM25 retrieval results (#4337)
+- OpenSearch - raise FilterError for unknown comparison operators (#4391)
+
+### 📚 Documentation
+
+- Document content filter semantics in full-text document stores (#4301)
+
+
+## [integrations/opensearch-v10.0.0] - 2026-11-19
+
+### 🐛 Bug Fixes
+
+- [**breaking**] Opensearch - use match_phrase for content filters (#4286)
+
+
+## [integrations/opensearch-v9.1.0] - 2026-11-19
+
+### 🚀 Features
+
+- OpenSearch - add multivector support (#4291)
+
+
+## [integrations/opensearch-v9.0.0] - 2026-10-16
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
 ## [integrations/opensearch-v8.3.0] - 2026-10-08
 
 ### 🚀 Features

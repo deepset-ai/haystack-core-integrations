@@ -1,3 +1,4 @@
+import base64
 import json
 from copy import deepcopy
 from typing import Any, Literal, TypeAlias, cast, get_args
@@ -26,6 +27,7 @@ from anthropic.types import (
     DocumentBlockParam,
     ImageBlockParam,
     MessageParam,
+    PlainTextSourceParam,
     RedactedThinkingBlockParam,
     TextBlockParam,
     ThinkingBlockParam,
@@ -44,6 +46,7 @@ FINISH_REASON_MAPPING: dict[str, FinishReason] = {
     "end_turn": "stop",
     "stop_sequence": "stop",
     "max_tokens": "length",
+    "model_context_window_exceeded": "length",
     "refusal": "content_filter",
     "pause_turn": "stop",
     "tool_use": "tool_calls",
@@ -150,15 +153,30 @@ def _convert_file_content_to_anthropic_format(file_content: FileContent) -> Docu
     """
     Convert a FileContent to the format expected by Anthropic Chat API.
     """
-    if file_content.mime_type != "application/pdf":
-        msg = f"Unsupported file format: {file_content.mime_type}. Anthropic supports only PDF files."
-        raise ValueError(msg)
+    mime_type = file_content.mime_type or ""
+    source: Base64PDFSourceParam | PlainTextSourceParam
 
-    source = Base64PDFSourceParam(
-        type="base64",
-        media_type="application/pdf",
-        data=file_content.base64_data,
-    )
+    # PDFs are sent as base64
+    if mime_type == "application/pdf":
+        source = Base64PDFSourceParam(
+            type="base64",
+            media_type="application/pdf",
+            data=file_content.base64_data,
+        )
+    # Text files (plain text, Markdown, CSV, ...) are decoded and sent as a plain text document
+    elif mime_type.startswith("text/"):
+        try:
+            text = base64.b64decode(file_content.base64_data).decode("utf-8")
+        except UnicodeDecodeError as e:
+            msg = f"Could not decode file with MIME type {mime_type} as UTF-8 text."
+            raise ValueError(msg) from e
+        source = PlainTextSourceParam(type="text", media_type="text/plain", data=text)
+    else:
+        msg = (
+            f"Unsupported file format: {file_content.mime_type}. "
+            "Anthropic supports only PDF and text files (MIME types starting with 'text/')."
+        )
+        raise ValueError(msg)
 
     return DocumentBlockParam(
         type="document",
@@ -272,7 +290,7 @@ def _convert_messages_to_anthropic_format(
                         # ignore: blk is an untyped block dict, not a TypedDict declaring cache_control
                         blk["cache_control"] = cache_control  # type: ignore[typeddict-unknown-key]
                         break
-            anthropic_non_system_messages.append(MessageParam(role="assistant", content=content))
+            anthropic_non_system_messages.append({"role": "assistant", "content": content})
             i += 1
             continue
 
@@ -351,11 +369,12 @@ def _convert_messages_to_anthropic_format(
 
         # Anthropic only supports assistant and user roles in messages. User role is also used for tool messages.
         # System messages are passed separately.
-        role: Literal["assistant"] | Literal["user"] = "user"
+        anthropic_message: MessageParam
         if message._role == ChatRole.ASSISTANT:
-            role = "assistant"
+            anthropic_message = {"role": "assistant", "content": content}
+        else:
+            anthropic_message = {"role": "user", "content": content}
 
-        anthropic_message = MessageParam(role=role, content=content)
         anthropic_non_system_messages.append(anthropic_message)
         i += 1
 
@@ -385,6 +404,22 @@ def _get_openai_compatible_usage(response_dict: dict) -> dict:
             usage["completion_tokens"] = usage.pop("output_tokens")
 
     return usage
+
+
+def _merge_streaming_usage(start_usage: dict[str, Any], delta_usage: dict[str, Any] | None) -> dict[str, Any]:
+    """
+    Combines the usage of a streamed response into the format a non-streamed response reports.
+
+    The `message_start` event carries the full `Usage`, including the `cache_creation` split by TTL and the
+    `service_tier`. The `message_delta` event carries the final cumulative counts, but only a subset of the fields.
+
+    :param start_usage: The usage of the `message_start` event.
+    :param delta_usage: The usage of the last `message_delta` event, or `None` if the stream had none.
+    :returns: The `message_start` usage with every non-null `message_delta` count written over it, converted with
+        `_get_openai_compatible_usage`.
+    """
+    usage = {**start_usage, **{key: value for key, value in (delta_usage or {}).items() if value is not None}}
+    return _get_openai_compatible_usage({"usage": usage})
 
 
 def _convert_chat_completion_to_chat_message(

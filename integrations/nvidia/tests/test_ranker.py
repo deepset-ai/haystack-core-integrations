@@ -8,7 +8,8 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from haystack import Document
+from haystack import Document, Pipeline
+from haystack.core.serialization import component_from_dict
 from haystack.utils import Secret
 
 from haystack_integrations.components.rankers.nvidia import NvidiaRanker
@@ -62,8 +63,21 @@ class TestSerialization:
             },
         }
 
+    def test_to_dict_with_truncate(self) -> None:
+        client = NvidiaRanker(truncate="END")
+        data = client.to_dict()
+        assert data["init_parameters"]["truncate"] == "END"
+        assert type(data["init_parameters"]["truncate"]) is str
+
+    def test_pipeline_yaml_roundtrip_with_truncate(self) -> None:
+        pipeline = Pipeline()
+        pipeline.add_component("ranker", NvidiaRanker(truncate=RankerTruncateMode.END))
+        loaded = Pipeline.loads(pipeline.dumps())
+        assert loaded.get_component("ranker").truncate == RankerTruncateMode.END
+
     def test_from_dict(self) -> None:
-        client = NvidiaRanker.from_dict(
+        client = component_from_dict(
+            NvidiaRanker,
             {
                 "type": "haystack_integrations.components.rankers.nvidia.ranker.NvidiaRanker",
                 "init_parameters": {
@@ -78,7 +92,8 @@ class TestSerialization:
                     "embedding_separator": "\n",
                     "timeout": 45.0,
                 },
-            }
+            },
+            name="client",
         )
         assert client.model == "nvidia/nv-rerankqa-mistral-4b-v3"
         assert client.top_k == 5
@@ -90,24 +105,6 @@ class TestSerialization:
         assert client.meta_fields_to_embed == []
         assert client.embedding_separator == "\n"
         assert client.timeout == 45.0
-
-    def test_from_dict_defaults(self) -> None:
-        client = NvidiaRanker.from_dict(
-            {
-                "type": "haystack_integrations.components.rankers.nvidia.ranker.NvidiaRanker",
-                "init_parameters": {},
-            }
-        )
-        assert client.model is None
-        assert client.top_k == 5
-        assert client.truncate is None
-        assert client.api_url == "https://integrate.api.nvidia.com/v1"
-        assert client.api_key == Secret.from_env_var("NVIDIA_API_KEY")
-        assert client.query_prefix == ""
-        assert client.document_prefix == ""
-        assert client.meta_fields_to_embed == []
-        assert client.embedding_separator == "\n"
-        assert client.timeout == 60.0
 
 
 class TestComponentLifecycle:
@@ -147,6 +144,32 @@ class TestComponentLifecycle:
 
 
 class TestRun:
+    @pytest.mark.parametrize(
+        ("metadata", "expected_text"),
+        [
+            ({"value": 0}, "0 | document"),
+            ({"value": 0.0}, "0.0 | document"),
+            ({"value": False}, "False | document"),
+            ({"value": ""}, " | document"),
+            ({"value": "value"}, "value | document"),
+            ({"value": None}, "document"),
+            ({}, "document"),
+        ],
+    )
+    def test_metadata_in_ranking_request(self, requests_mock, metadata, expected_text):
+        requests_mock.post(re.compile(r".*ranking"), json={"rankings": [{"index": 0, "logit": 1.0}]})
+        ranker = NvidiaRanker(
+            model=_DEFAULT_MODEL,
+            api_key=Secret.from_token("fake-api-key"),
+            meta_fields_to_embed=["value"],
+            embedding_separator=" | ",
+            document_prefix="passage: ",
+        )
+
+        ranker.run(query="query", documents=[Document(content="document", meta=metadata)])
+
+        assert requests_mock.last_request.json()["passages"] == [{"text": f"passage: {expected_text}"}]
+
     @pytest.mark.parametrize(
         "truncate",
         [

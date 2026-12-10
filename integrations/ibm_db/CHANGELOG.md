@@ -1,5 +1,24 @@
 # Changelog
 
+## [integrations/ibm_db-v1.0.1] - 2026-11-13
+
+### 🐛 Bug Fixes
+
+- Validate filter field names in MariaDB and IBM Db2 document stores (#4217)
+
+
+## [integrations/ibm_db-v1.0.0] - 2026-10-16
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- Drop redundant deserialize_secrets_inplace calls in integrations requiring haystack-ai>=2.23 (#4058)
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
 ## [integrations/ibm_db-v0.4.0] - 2026-10-07
 
 ### 🚀 Features

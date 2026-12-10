@@ -10,6 +10,8 @@ from unittest import mock
 import pytest
 from chromadb.api.shared_system_client import SharedSystemClient
 from haystack.dataclasses import ByteStream, Document, SparseEmbedding
+from haystack.document_stores.errors import DuplicateDocumentError
+from haystack.document_stores.types import DuplicatePolicy
 from haystack.testing.document_store import (
     TEST_EMBEDDING_1,
     CountDocumentsByFilterTest,
@@ -237,6 +239,11 @@ class TestDocumentStoreUnit:
         assert result == {"ok": "x", "also_ok": None}
         assert "bad" in caplog.text and "worse" in caplog.text
 
+    def test_filter_metadata_keeps_list_values(self):
+        meta = {"tags": ["a", "b"], "pages": [1, 2], "mixed": ["a", 1], "empty": []}
+        result = ChromaDocumentStore._filter_metadata(meta)
+        assert result == {"tags": ["a", "b"], "pages": [1, 2]}
+
     def test_convert_document_to_chroma_rejects_non_document(self):
         with pytest.raises(ValueError, match="must contain a list of objects of type Document"):
             ChromaDocumentStore._convert_document_to_chroma("not a document")  # type: ignore[arg-type]
@@ -313,6 +320,57 @@ class TestDocumentStore(
         ) as get_func:
             get_func.return_value = embedding_function
             return ChromaDocumentStore(embedding_function="test_function", collection_name=str(uuid.uuid1()))
+
+    @pytest.mark.parametrize(
+        ("filters", "expected_ids"),
+        [
+            ({"field": "meta.id", "operator": "==", "value": "target"}, ["document-a"]),
+            ({"field": "meta.id", "operator": "!=", "value": "target"}, ["target"]),
+            ({"field": "id", "operator": "==", "value": "target"}, ["target"]),
+        ],
+        ids=["equal", "not_equal", "document_id"],
+    )
+    def test_metadata_id_filters_preserve_document_identity(
+        self, document_store: ChromaDocumentStore, filters, expected_ids
+    ):
+        document_store.write_documents(
+            [
+                Document(id="document-a", content="matching metadata", meta={"id": "target"}),
+                Document(id="target", content="nonmatching metadata", meta={"id": "other"}),
+            ]
+        )
+
+        assert [document.id for document in document_store.filter_documents(filters=filters)] == expected_ids
+
+    def test_update_by_filter_with_list_metadata(self, document_store: ChromaDocumentStore):
+        document_store.write_documents(
+            [
+                Document(id="1", content="first", meta={"lang": "en", "tags": ["draft"]}),
+                Document(id="2", content="second", meta={"lang": "de", "tags": ["draft"]}),
+            ]
+        )
+
+        updated = document_store.update_by_filter(
+            filters={"field": "meta.lang", "operator": "==", "value": "en"},
+            meta={"tags": ["draft", "reviewed"]},
+        )
+
+        assert updated == 1
+        documents = {document.id: document for document in document_store.filter_documents()}
+        assert documents["1"].meta["tags"] == ["draft", "reviewed"]
+        assert documents["2"].meta["tags"] == ["draft"]
+
+    def test_delete_by_filter_metadata_id(self, document_store: ChromaDocumentStore):
+        document_store.write_documents(
+            [
+                Document(id="document-a", content="matching metadata", meta={"id": "target"}),
+                Document(id="target", content="nonmatching metadata", meta={"id": "other"}),
+            ]
+        )
+
+        filters = {"field": "meta.id", "operator": "==", "value": "target"}
+        assert document_store.delete_by_filter(filters=filters) == 1
+        assert [document.id for document in document_store.filter_documents()] == ["target"]
 
     def assert_documents_are_equal(self, received: list[Document], expected: list[Document]):
         """
@@ -680,6 +738,41 @@ class TestDocumentStore(
         result_empty_filters = document_store.search_embeddings([query_embedding], filters={}, top_k=2)
         assert len(result_empty_filters) == 1
         assert len(result_empty_filters[0]) == 2
+
+    @pytest.mark.parametrize("new_meta", [{"lang": "de"}, {}], ids=["replace-one-key", "clear-all-keys"])
+    def test_write_documents_overwrite_replaces_meta(self, document_store: ChromaDocumentStore, new_meta):
+        original = Document(id="1", content="old", meta={"lang": "en", "draft": True})
+        replacement = Document(id="1", content="new", meta=new_meta)
+        document_store.write_documents([original])
+        document_store.write_documents([replacement], policy=DuplicatePolicy.OVERWRITE)
+
+        [stored] = document_store.filter_documents()
+        assert stored.content == replacement.content
+        assert stored.meta == new_meta
+
+    def test_write_documents_skip_drops_ids_repeated_in_the_batch(self, document_store: ChromaDocumentStore):
+        docs = [Document(content="refund policy"), Document(content="shipping"), Document(content="refund policy")]
+
+        assert document_store.write_documents(docs, policy=DuplicatePolicy.SKIP) == 2
+        assert document_store.count_documents() == 2
+
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.NONE])
+    def test_write_documents_fail_raises_on_ids_repeated_in_the_batch(
+        self, document_store: ChromaDocumentStore, policy: DuplicatePolicy
+    ):
+        docs = [Document(content="refund policy"), Document(content="shipping"), Document(content="refund policy")]
+
+        with pytest.raises(DuplicateDocumentError):
+            document_store.write_documents(docs, policy=policy)
+        assert document_store.count_documents() == 0
+
+    def test_write_documents_skip_with_repeated_ids_already_stored(self, document_store: ChromaDocumentStore):
+        stored = Document(content="refund policy")
+        document_store.write_documents([stored])
+
+        docs = [stored, Document(content="shipping"), stored]
+        assert document_store.write_documents(docs, policy=DuplicatePolicy.SKIP) == 1
+        assert document_store.count_documents() == 2
 
 
 @pytest.mark.integration

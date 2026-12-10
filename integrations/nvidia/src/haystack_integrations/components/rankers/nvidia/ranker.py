@@ -6,8 +6,8 @@ import os
 from dataclasses import replace
 from typing import Any
 
-from haystack import Document, component, default_from_dict, default_to_dict
-from haystack.utils import Secret, deserialize_secrets_inplace
+from haystack import Document, component, default_to_dict
+from haystack.utils import Secret
 
 from haystack_integrations.components.rankers.nvidia.truncate import RankerTruncateMode
 from haystack_integrations.utils.nvidia import DEFAULT_API_URL, Client, NimBackend, is_hosted, url_validation
@@ -75,7 +75,7 @@ class NvidiaRanker:
             A string to add at the beginning of each document before ranking. You can use it to prepend the document
             with an instruction, as required by embedding models like `bge`.
         :param meta_fields_to_embed:
-            List of metadata fields to embed with the document.
+            List of metadata fields to embed with the document. Missing fields and `None` values are skipped.
         :param embedding_separator:
             Separator to concatenate metadata fields to the document.
         :param timeout:
@@ -134,7 +134,7 @@ class NvidiaRanker:
             self,
             model=self.model,
             top_k=self.top_k,
-            truncate=self.truncate,
+            truncate=str(self.truncate) if self.truncate is not None else None,
             api_url=self.api_url,
             api_key=self.api_key.to_dict() if self.api_key else None,
             query_prefix=self.query_prefix,
@@ -143,19 +143,6 @@ class NvidiaRanker:
             embedding_separator=self.embedding_separator,
             timeout=self.timeout,
         )
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "NvidiaRanker":
-        """
-        Deserialize the ranker from a dictionary.
-
-        :param data: A dictionary containing the ranker's attributes.
-        :returns: The deserialized ranker.
-        """
-        init_parameters = data.get("init_parameters", {})
-        if init_parameters:
-            deserialize_secrets_inplace(data["init_parameters"], keys=["api_key"])
-        return default_from_dict(cls, data)
 
     def warm_up(self) -> None:
         """
@@ -191,9 +178,7 @@ class NvidiaRanker:
         document_texts = []
         for doc in documents:
             meta_values_to_embed = [
-                str(doc.meta[key])
-                for key in self.meta_fields_to_embed
-                if key in doc.meta and doc.meta[key]  # noqa: RUF019
+                str(doc.meta[key]) for key in self.meta_fields_to_embed if key in doc.meta and doc.meta[key] is not None
             ]
             text_to_embed = self.embedding_separator.join([*meta_values_to_embed, doc.content or ""])
             document_texts.append(self.document_prefix + text_to_embed)

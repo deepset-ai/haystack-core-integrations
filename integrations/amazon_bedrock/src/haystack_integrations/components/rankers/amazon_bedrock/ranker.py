@@ -187,7 +187,7 @@ class AmazonBedrockRanker:
         concatenated_input_list = []
         for doc in documents:
             meta_values_to_embed = [
-                str(doc.meta[key]) for key in self.meta_fields_to_embed if key in doc.meta and doc.meta.get(key)
+                str(doc.meta[key]) for key in self.meta_fields_to_embed if doc.meta.get(key) is not None
             ]
             concatenated_input = self.meta_data_separator.join([*meta_values_to_embed, doc.content or ""])
             concatenated_input_list.append(concatenated_input)
@@ -220,10 +220,8 @@ class AmazonBedrockRanker:
         if not documents:
             return {"documents": []}
 
-        def resolve_secret(secret: Secret | str | None) -> str | None:
-            return secret.resolve_value() if isinstance(secret, Secret) else secret
-
-        region = resolve_secret(self.aws_region_name)
+        # boto3 may resolve the region from the AWS profile/config when `aws_region_name` is unset
+        region = self._bedrock_client.meta.region_name
 
         bedrock_input_docs = self._prepare_bedrock_input_docs(documents)
         if len(bedrock_input_docs) > MAX_NUM_DOCS_FOR_BEDROCK_RANKER:

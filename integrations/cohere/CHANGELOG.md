@@ -1,5 +1,40 @@
 # Changelog
 
+## [integrations/cohere-v11.0.3] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Cohere - preserve falsy metadata in the ranker (#4272)
+
+
+## [integrations/cohere-v11.0.2] - 2026-11-25
+
+### 🐛 Bug Fixes
+
+- Cohere - sum billed usage across embedding batches (#4255)
+- Use SDK retries in `CohereChatGenerator` (#4325)
+
+
+## [integrations/cohere-v11.0.1] - 2026-11-11
+
+### 🐛 Bug Fixes
+
+- Cohere - respect an empty runtime tools list (#4238)
+
+
+## [integrations/cohere-v11.0.0] - 2026-10-16
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- Drop redundant deserialize_secrets_inplace calls in integrations requiring haystack-ai>=2.23 (#4058)
+- Replace ToolInvoker with Agent in tests, examples and docstrings (#4108)
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
 ## [integrations/cohere-v10.1.0] - 2026-09-28
 
 ### 🚀 Features

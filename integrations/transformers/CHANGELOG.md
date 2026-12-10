@@ -1,5 +1,38 @@
 # Changelog
 
+## [integrations/transformers-v2.2.0] - 2026-12-09
+
+### 🚀 Features
+
+- Add TransformersPromptInjectionHook to the transformers integration (#4418)
+
+
+## [integrations/transformers-v2.1.0] - 2026-12-03
+
+### 🚀 Features
+
+- Add TransformersPromptInjectionRouter to the transformers integration (#4372)
+
+### 🐛 Bug Fixes
+
+- Respect an empty tools override in AIMLAPI, Bedrock, LiteLLM, Transformers and watsonx chat generators (#4252)
+
+
+## [integrations/transformers-v2.0.1] - 2026-11-06
+
+### 🐛 Bug Fixes
+
+- *(transformers)* Respect zero score_threshold and overlap_threshold overrides in TransformersExtractiveReader (#4159)
+- *(transformers)* Respect zero stride override in TransformersExtractiveReader (#4177)
+
+
+## [integrations/transformers-v2.0.0] - 2026-10-16
+
+### 🧹 Chores
+
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
 ## [integrations/transformers-v1.1.0] - 2026-10-07
 
 ### 🚜 Refactor

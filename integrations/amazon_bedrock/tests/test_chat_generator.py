@@ -8,21 +8,17 @@ from botocore.exceptions import ClientError
 from haystack import Pipeline
 from haystack.components.agents import Agent
 from haystack.components.generators.utils import print_streaming_chunk
-
-try:
-    from haystack.components.tools import ToolInvoker
-except ImportError:  # ToolInvoker was removed in Haystack 3.0
-    ToolInvoker = None
 from haystack.dataclasses import (
     ChatMessage,
     ChatRole,
     FileContent,
     ImageContent,
+    ReasoningContent,
     StreamingChunk,
     TextContent,
     ToolCall,
 )
-from haystack.tools import Tool, Toolset, create_tool_from_function
+from haystack.tools import Tool, Toolset, create_tool_from_function, tool
 from haystack.utils import Secret
 
 from haystack_integrations.common.amazon_bedrock.errors import (
@@ -80,7 +76,8 @@ MODELS_TO_TEST_WITH_THINKING_TOOLS_STREAMING = [
     "global.anthropic.claude-sonnet-4-6",
 ]
 
-MODELS_TO_TEST_WITH_PROMPT_CACHING = ["us.amazon.nova-micro-v1:0"]  # cheap, fast model
+# smallest Claude model; Claude models report cache writes split by TTL
+MODELS_TO_TEST_WITH_PROMPT_CACHING = ["global.anthropic.claude-haiku-4-5-20251001-v1:0"]
 
 
 def hello_world():
@@ -207,6 +204,7 @@ class TestAmazonBedrockChatGenerator:
                 "guardrailIdentifier": "test",
                 "guardrailVersion": "test",
             },
+            tools_strict=True,
         )
         expected_dict = {
             "type": CLASS_TYPE,
@@ -247,6 +245,7 @@ class TestAmazonBedrockChatGenerator:
                 },
                 "tools_cachepoint_config": None,
                 "system_cachepoint_config": None,
+                "tools_strict": True,
             },
         }
 
@@ -293,12 +292,14 @@ class TestAmazonBedrockChatGenerator:
                     "tools": None,
                     "stop_words": ["stop"],  # this parameter will be ignored
                     "guardrail_config": None,
+                    "tools_strict": True,
                 },
             }
         )
         assert generator.model == "global.anthropic.claude-sonnet-4-6"
         assert generator.streaming_callback == print_streaming_chunk
         assert generator.boto3_config == boto3_config
+        assert generator.tools_strict is True
 
     def test_from_dict_aws_region_name(self):
         """
@@ -419,6 +420,7 @@ class TestAmazonBedrockChatGenerator:
                         "guardrail_config": None,
                         "tools_cachepoint_config": None,
                         "system_cachepoint_config": None,
+                        "tools_strict": False,
                     },
                 }
             },
@@ -444,6 +446,29 @@ class TestAmazonBedrockChatGenerator:
         assert request_params["messages"] == [{"content": [{"text": "What's the capital of France?"}], "role": "user"}]
         assert request_params["toolConfig"] == top_song_tool_config
 
+    def test_prepare_request_params_empty_tools_overrides_init_tools(self, tools):
+        generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6", tools=tools)
+        # an empty list must disable tools for this call, not fall back to the init tools
+        request_params, _ = generator._prepare_request_params(
+            messages=[ChatMessage.from_user("What's the capital of France?")],
+            tools=[],
+        )
+
+        assert "toolConfig" not in request_params
+
+    def test_prepare_request_params_wraps_cachepoint_configs(self, tools):
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6",
+            tools=tools,
+            tools_cachepoint_config={"type": "default", "ttl": "5m"},
+            system_cachepoint_config={"type": "default", "ttl": "1h"},
+        )
+        request_params, _ = generator._prepare_request_params(
+            messages=[ChatMessage.from_system("Be brief."), ChatMessage.from_user("Hi")],
+        )
+        assert request_params["toolConfig"]["tools"][-1] == {"cachePoint": {"type": "default", "ttl": "5m"}}
+        assert request_params["system"][-1] == {"cachePoint": {"type": "default", "ttl": "1h"}}
+
     def test_prepare_request_params_guardrail_config(self):
         generator = AmazonBedrockChatGenerator(
             model="global.anthropic.claude-sonnet-4-6",
@@ -466,7 +491,7 @@ class TestAmazonBedrockChatGenerator:
             model="global.anthropic.claude-sonnet-4-6",
             system_cachepoint_config={"type": "default"},
         )
-        assert generator.system_cachepoint_config == {"cachePoint": {"type": "default"}}
+        assert generator.system_cachepoint_config == {"type": "default"}
 
     def test_to_dict_with_system_cachepoint_config(self):
         generator = AmazonBedrockChatGenerator(
@@ -474,7 +499,17 @@ class TestAmazonBedrockChatGenerator:
             system_cachepoint_config={"type": "default"},
         )
         serialized = generator.to_dict()
-        assert serialized["init_parameters"]["system_cachepoint_config"] == {"cachePoint": {"type": "default"}}
+        assert serialized["init_parameters"]["system_cachepoint_config"] == {"type": "default"}
+
+    def test_cachepoint_config_round_trip(self):
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6",
+            tools_cachepoint_config={"type": "default", "ttl": "5m"},
+            system_cachepoint_config={"type": "default", "ttl": "1h"},
+        )
+        restored = AmazonBedrockChatGenerator.from_dict(generator.to_dict())
+        assert restored.tools_cachepoint_config == {"type": "default", "ttl": "5m"}
+        assert restored.system_cachepoint_config == {"type": "default", "ttl": "1h"}
 
     def test_prepare_request_params_response_format(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
@@ -612,6 +647,31 @@ class TestAmazonBedrockChatGenerator:
             ]
         }
 
+    def test_prepare_request_params_tools_strict(self):
+        weather_tool = Tool(
+            name="weather",
+            description="Weather lookup",
+            parameters={"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
+            function=lambda city: city,
+        )
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6", tools=[weather_tool], tools_strict=True
+        )
+
+        request_params, _ = generator._prepare_request_params(messages=[ChatMessage.from_user("Weather in Paris?")])
+
+        assert request_params["toolConfig"]["tools"][0]["toolSpec"]["strict"] is True
+
+    def test_tools_strict_leaves_a_tool_config_in_generation_kwargs_as_given(self):
+        tool_config = {"tools": [{"toolSpec": {"name": "weather", "inputSchema": {"json": {"type": "object"}}}}]}
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6", generation_kwargs={"toolConfig": tool_config}, tools_strict=True
+        )
+
+        request_params, _ = generator._prepare_request_params(messages=[ChatMessage.from_user("Weather in Paris?")])
+
+        assert request_params["toolConfig"] == tool_config
+
     @pytest.mark.parametrize(
         "generation_kwargs,additional_model_request_fields",
         [
@@ -730,6 +790,21 @@ class TestAmazonBedrockChatGenerator:
                     "output_config": {"effort": "high"},
                 },
             ),
+            (
+                # cache_control is forwarded unchanged
+                {"cache_control": {"type": "ephemeral"}},
+                {"cache_control": {"type": "ephemeral"}},
+            ),
+            (
+                # cache_control_ttl is merged into cache_control, defaulting the type to ephemeral
+                {"cache_control_ttl": "1h"},
+                {"cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            ),
+            (
+                # cache_control_ttl overrides the ttl of an existing cache_control
+                {"cache_control": {"type": "ephemeral", "ttl": "5m"}, "cache_control_ttl": "1h"},
+                {"cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            ),
         ],
     )
     def test_prepare_request_params_with_flattened_generation_kwargs(
@@ -785,6 +860,22 @@ class TestAmazonBedrockChatGenerator:
             "output_config": {"effort": "low"},
         }
 
+    def test_cache_control_ttl_does_not_mutate_init_cache_control(self):
+        generator = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6",
+            generation_kwargs={"cache_control": {"type": "ephemeral", "ttl": "5m"}},
+        )
+        messages = [ChatMessage.from_user("What's the capital of France?")]
+
+        first_params, _ = generator._prepare_request_params(
+            messages=messages, generation_kwargs={"cache_control_ttl": "1h"}
+        )
+        assert first_params["additionalModelRequestFields"] == {"cache_control": {"type": "ephemeral", "ttl": "1h"}}
+
+        second_params, _ = generator._prepare_request_params(messages=messages)
+        assert second_params["additionalModelRequestFields"] == {"cache_control": {"type": "ephemeral", "ttl": "5m"}}
+        assert generator.generation_kwargs == {"cache_control": {"type": "ephemeral", "ttl": "5m"}}
+
     def test_get_async_session_creates_and_caches(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         session1 = generator._get_async_session()
@@ -839,7 +930,7 @@ class TestAmazonBedrockChatGenerator:
                 },
             }
         )
-        assert generator.tools_cachepoint_config == {"cachePoint": {"type": "default", "ttl": "1h"}}
+        assert generator.tools_cachepoint_config == {"type": "default", "ttl": "1h"}
 
     def test_from_dict_resolves_tools_cachepoint_config_ttl_preserves_existing_type(self):
         generator = AmazonBedrockChatGenerator.from_dict(
@@ -852,7 +943,7 @@ class TestAmazonBedrockChatGenerator:
                 },
             }
         )
-        assert generator.tools_cachepoint_config == {"cachePoint": {"type": "default", "ttl": "5m"}}
+        assert generator.tools_cachepoint_config == {"type": "default", "ttl": "5m"}
 
     def test_from_dict_resolves_system_cachepoint_config_ttl(self):
         generator = AmazonBedrockChatGenerator.from_dict(
@@ -864,7 +955,7 @@ class TestAmazonBedrockChatGenerator:
                 },
             }
         )
-        assert generator.system_cachepoint_config == {"cachePoint": {"type": "default", "ttl": "1h"}}
+        assert generator.system_cachepoint_config == {"type": "default", "ttl": "1h"}
 
     def test_from_dict_resolves_system_cachepoint_config_ttl_preserves_existing_type(self):
         generator = AmazonBedrockChatGenerator.from_dict(
@@ -877,20 +968,26 @@ class TestAmazonBedrockChatGenerator:
                 },
             }
         )
-        assert generator.system_cachepoint_config == {"cachePoint": {"type": "default", "ttl": "5m"}}
+        assert generator.system_cachepoint_config == {"type": "default", "ttl": "5m"}
 
-    def test_run_completion(self):
+    @pytest.mark.parametrize(
+        ("stop_reason", "expected_reason", "text"),
+        [("end_turn", "stop", "Paris"), ("model_context_window_exceeded", "length", "The capital of France is")],
+    )
+    def test_run_completion(self, stop_reason, expected_reason, text):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
         generator.client = MagicMock()
         generator.client.converse.return_value = {
-            "output": {"message": {"role": "assistant", "content": [{"text": "Paris"}]}},
-            "stopReason": "end_turn",
+            "output": {"message": {"role": "assistant", "content": [{"text": text}]}},
+            "stopReason": stop_reason,
             "usage": {"inputTokens": 10, "outputTokens": 5},
             "metrics": {"latencyMs": 100},
         }
         result = generator.run([ChatMessage.from_user("What's the capital of France?")])
         assert len(result["replies"]) == 1
-        assert result["replies"][0].text == "Paris"
+        reply = result["replies"][0]
+        assert reply.text == text
+        assert reply.meta["finish_reason"] == expected_reason
 
     def test_run_with_generation_kwargs(self):
         generator = AmazonBedrockChatGenerator(
@@ -918,7 +1015,11 @@ class TestAmazonBedrockChatGenerator:
         with pytest.raises(AmazonBedrockInferenceError):
             generator.run([ChatMessage.from_user("Hello")])
 
-    def test_run_streaming(self):
+    @pytest.mark.parametrize(
+        ("stop_reason", "expected_reason", "text"),
+        [("end_turn", "stop", "Paris"), ("model_context_window_exceeded", "length", "The capital of France is")],
+    )
+    def test_run_streaming(self, stop_reason, expected_reason, text):
         chunks = []
 
         def callback(chunk: StreamingChunk):
@@ -928,8 +1029,8 @@ class TestAmazonBedrockChatGenerator:
         generator.client = MagicMock()
         events = [
             {"messageStart": {"role": "assistant"}},
-            {"contentBlockDelta": {"delta": {"text": "Paris"}, "contentBlockIndex": 0}},
-            {"messageStop": {"stopReason": "end_turn"}},
+            {"contentBlockDelta": {"delta": {"text": text}, "contentBlockIndex": 0}},
+            {"messageStop": {"stopReason": stop_reason}},
             {"metadata": {"usage": {"inputTokens": 5, "outputTokens": 3}, "metrics": {"latencyMs": 50}}},
         ]
         mock_stream = MagicMock()
@@ -937,7 +1038,12 @@ class TestAmazonBedrockChatGenerator:
         generator.client.converse_stream.return_value = {"stream": mock_stream}
 
         result = generator.run([ChatMessage.from_user("What's the capital of France?")])
-        assert len(result["replies"]) >= 1
+        assert len(result["replies"]) == 1
+        reply = result["replies"][0]
+        assert reply.text == text
+        assert reply.meta["finish_reason"] == expected_reason
+        assert reply.meta["usage"]["prompt_tokens"] == 5
+        assert reply.meta["usage"]["completion_tokens"] == 3
         assert len(chunks) > 0
 
     @pytest.mark.asyncio
@@ -1264,6 +1370,30 @@ class TestAmazonBedrockChatGeneratorInference:
         assert "paris" in first_reply.text.lower(), "First reply does not contain 'paris'"
         assert first_reply.meta, "First reply has no metadata"
 
+    def test_live_run_with_tools_strict_and_decorated_tool(self):
+        """
+        Strict tool use rejects schemas without `additionalProperties: false`, which `@tool` does not set.
+        """
+
+        @tool
+        def get_weather(city: str, days: int = 1) -> str:
+            """Get the weather forecast for a city.
+
+            :param city: The city to look up.
+            :param days: Number of forecast days.
+            """
+            return f"sunny in {city} for {days} days"
+
+        component = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-sonnet-4-6", tools=[get_weather], tools_strict=True
+        )
+        results = component.run(messages=[ChatMessage.from_user("What's the weather like in Paris?")])
+
+        message = results["replies"][0]
+        assert message.tool_call is not None
+        assert message.tool_call.tool_name == "get_weather"
+        assert message.tool_call.arguments["city"] == "Paris"
+
     @pytest.mark.parametrize("model_name", MODELS_TO_TEST_WITH_TOOLS)
     def test_live_run_with_multi_tool_calls(self, model_name, tools):
         """
@@ -1454,6 +1584,32 @@ class TestAmazonBedrockChatGeneratorInference:
         assert len(final_message.text) > 0
         assert "paris" in final_message.text.lower()
 
+    def test_live_run_with_tool_call_from_other_provider_and_thinking(self, tools):
+        component = AmazonBedrockChatGenerator(
+            model="global.anthropic.claude-haiku-4-5-20251001-v1:0",
+            tools=tools,
+            generation_kwargs={"maxTokens": 8192, "thinking": {"type": "enabled", "budget_tokens": 1024}},
+        )
+        # Tool call and reasoning as produced by OpenAIResponsesChatGenerator: the reasoning has no signature
+        tool_call = ToolCall(id="call_a82vwFAIzku9SmBuQuecQSRq", tool_name="weather", arguments={"city": "Paris"})
+        messages = [
+            ChatMessage.from_user("What's the weather like in Paris?"),
+            ChatMessage.from_assistant(
+                tool_calls=[tool_call],
+                reasoning=ReasoningContent(
+                    reasoning_text="I need to use the weather tool.", extra={"id": "rs_0d13efdd", "type": "reasoning"}
+                ),
+            ),
+            ChatMessage.from_tool(tool_result="22° C", origin=tool_call),
+        ]
+
+        results = component.run(messages)
+
+        assert len(results["replies"]) == 1
+        final_message = results["replies"][0]
+        assert not final_message.tool_calls
+        assert "paris" in final_message.text.lower()
+
     @pytest.mark.parametrize("model_name", MODELS_TO_TEST_WITH_THINKING_TOOLS_STREAMING)
     def test_live_run_with_tool_call_and_thinking_streaming(self, model_name, tools):
         initial_messages = [ChatMessage.from_user("What's the weather like in Paris?")]
@@ -1626,8 +1782,9 @@ class TestAmazonBedrockChatGeneratorInference:
 
         system_message = ChatMessage.from_system("Always respond with: 'Life is beautiful' (and nothing else).")
 
+        # Claude Haiku 4.5 caches only prompts of at least 4,096 tokens
         user_message = ChatMessage.from_user(
-            "User message that should be long enough to cache. " * 100,
+            "User message that should be long enough to cache. " * 450,
             meta={"cachePoint": {"type": "default"}},
         )
         messages = [system_message, user_message]
@@ -1640,29 +1797,21 @@ class TestAmazonBedrockChatGeneratorInference:
         # tests run in parallel based on the workflow matrix, so this request should either hit the cache (read tokens)
         # or populate it (write tokens)
         assert usage["cache_read_input_tokens"] > 1000 or usage["cache_write_input_tokens"] > 1000
-        assert "cache_details" in usage
+        if usage["cache_write_input_tokens"] > 0:
+            # a cache point without `ttl` uses the default 5-minute TTL
+            expected = [{"ttl": "5m", "inputTokens": usage["cache_write_input_tokens"]}]
+            assert usage["cache_details"] == expected, f"Unexpected usage stats: {usage}"
 
     @pytest.mark.parametrize("model_name", MODELS_TO_TEST_WITH_TOOLS[:1])  # just one model is enough
-    @pytest.mark.skipif(ToolInvoker is None, reason="ToolInvoker is not available in the installed haystack-ai version")
-    def test_pipeline_with_amazon_bedrock_chat_generator(self, model_name, tools):
+    def test_agent_with_amazon_bedrock_chat_generator(self, model_name, tools):
         """
-        Test that the AmazonBedrockChatGenerator component can be used in a pipeline
+        Test that the AmazonBedrockChatGenerator component can drive tool calls in an Agent
         """
+        agent = Agent(chat_generator=AmazonBedrockChatGenerator(model=model_name), tools=tools)
+        result = agent.run(messages=[ChatMessage.from_user("What's the weather like in Paris?")])
 
-        pipeline = Pipeline()
-        pipeline.add_component("generator", AmazonBedrockChatGenerator(model=model_name, tools=tools))
-        pipeline.add_component("tool_invoker", ToolInvoker(tools=tools))
-
-        pipeline.connect("generator", "tool_invoker")
-
-        results = pipeline.run(
-            data={"generator": {"messages": [ChatMessage.from_user("What's the weather like in Paris?")]}}
-        )
-
-        assert (
-            "The weather in Paris is sunny and 32°C"
-            == results["tool_invoker"]["tool_messages"][0].tool_call_result.result
-        )
+        tool_results = [msg.tool_call_result.result for msg in result["messages"] if msg.tool_call_result]
+        assert "The weather in Paris is sunny and 32°C" in tool_results
 
 
 # In the CI, those tests are skipped if AWS Authentication fails

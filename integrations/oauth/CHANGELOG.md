@@ -1,5 +1,31 @@
 # Changelog
 
+## [integrations/oauth-v3.1.0] - 2026-11-24
+
+### 🚀 Features
+
+- *(oauth)* Add token sources for the Entra Agent ID on-behalf-of flow (#4311)
+
+
+## [integrations/oauth-v3.0.0] - 2026-11-19
+
+### 🐛 Bug Fixes
+
+- *(oauth)* [**breaking**] Emit the access token as a Secret (#4299)
+
+
+## [integrations/oauth-v2.0.0] - 2026-10-16
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- Drop redundant deserialize_secrets_inplace calls in integrations requiring haystack-ai>=2.23 (#4058)
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
 ## [integrations/oauth-v1.0.1] - 2026-08-24
 
 ### 🐛 Bug Fixes

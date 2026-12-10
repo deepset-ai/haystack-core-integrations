@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from importlib.metadata import PackageNotFoundError, version
 from typing import Literal, overload
 
 from google.genai import Client, types
@@ -10,6 +11,14 @@ from haystack import logging
 from haystack.utils import Secret
 
 logger = logging.getLogger(__name__)
+
+
+def _get_user_agent() -> str:
+    try:
+        pkg_version = version("google-genai-haystack")
+    except PackageNotFoundError:
+        return "google-genai-haystack"
+    return f"google-genai-haystack/{pkg_version}"
 
 
 @overload
@@ -77,18 +86,15 @@ def _get_client(
         raise ValueError(msg)
 
     resolved_api_key = api_key.resolve_value()
-    timeout_ms: int | None = None
-    retry_options: types.HttpRetryOptions | None = None
-    http_options: types.HttpOptions | None = None
-
-    if timeout is not None:
-        timeout_ms = int(timeout * 1000)
-
-    if max_retries is not None:
-        retry_options = types.HttpRetryOptions(attempts=max_retries)
-
-    if timeout_ms is not None or retry_options is not None:
-        http_options = types.HttpOptions(timeout=timeout_ms, retry_options=retry_options)
+    timeout_ms: int | None = int(timeout * 1000) if timeout is not None else None
+    retry_options: types.HttpRetryOptions | None = (
+        types.HttpRetryOptions(attempts=max_retries + 1) if max_retries is not None else None
+    )
+    http_options = types.HttpOptions(
+        headers={"user-agent": _get_user_agent()},
+        timeout=timeout_ms,
+        retry_options=retry_options,
+    )
 
     if api == "vertex":
         if not resolved_api_key and not (vertex_ai_project and vertex_ai_location):

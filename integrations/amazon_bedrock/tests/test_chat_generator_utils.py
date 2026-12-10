@@ -20,15 +20,17 @@ from haystack_integrations.components.generators.amazon_bedrock.chat.utils impor
     _convert_event_to_streaming_chunk,
     _convert_file_content_to_bedrock_format,
     _convert_streaming_chunks_to_chat_message,
+    _format_cache_point,
     _format_messages,
     _format_textual_assistant_message,
     _format_tool_result_message,
     _format_tools,
     _format_user_message,
+    _make_schema_strict,
     _parse_completion_response,
     _parse_streaming_response,
     _parse_streaming_response_async,
-    _validate_and_format_cache_point,
+    _validate_cache_point,
     _validate_guardrail_config,
 )
 
@@ -106,12 +108,63 @@ class TestAmazonBedrockChatGeneratorUtils:
             ],
         }
 
+    def test_format_tools_strict_marks_every_tool_spec(self, tools):
+        formatted = _format_tools(tools, tools_cachepoint_config={"cachePoint": {"type": "default"}}, strict=True)
+
+        specs = [entry["toolSpec"] for entry in formatted["tools"] if "toolSpec" in entry]
+        assert [spec["strict"] for spec in specs] == [True, True]
+        assert specs[0]["inputSchema"]["json"]["additionalProperties"] is False
+        assert formatted["tools"][-1] == {"cachePoint": {"type": "default"}}
+
+    def test_make_schema_strict_closes_nested_objects_and_drops_unsupported_formats(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "raw": {"type": "object", "properties": {"data": {"type": "string", "format": "binary"}}},
+                "when": {"type": "string", "format": "date-time"},
+                "docs": {"type": "array", "items": {"$ref": "#/$defs/Doc"}},
+            },
+            "$defs": {"Doc": {"type": "object", "properties": {"content": {"type": "string"}}}},
+        }
+
+        strict = _make_schema_strict(schema)
+
+        assert strict["additionalProperties"] is False
+        assert strict["properties"]["raw"]["additionalProperties"] is False
+        assert "format" not in strict["properties"]["raw"]["properties"]["data"]
+        assert strict["properties"]["when"]["format"] == "date-time"
+        assert strict["$defs"]["Doc"]["additionalProperties"] is False
+        assert "additionalProperties" not in schema  # the input is not mutated
+
+    def test_make_schema_strict_does_not_treat_property_names_as_keywords(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "properties": {"type": "string"},
+                "type": {"type": "string", "format": "binary"},
+                "choice": {"anyOf": [{"type": "object", "properties": {"a": {"type": "string"}}}, {"type": "null"}]},
+            },
+        }
+
+        strict = _make_schema_strict(schema)
+
+        assert set(strict["properties"]) == {"properties", "type", "choice"}
+        assert strict["additionalProperties"] is False
+        assert "additionalProperties" not in strict["properties"]["properties"]
+        assert "format" not in strict["properties"]["type"]
+        assert strict["properties"]["choice"]["anyOf"][0]["additionalProperties"] is False
+
+    def test_format_tools_is_not_strict_by_default(self, tools):
+        formatted = _format_tools(tools)
+
+        assert all("strict" not in entry["toolSpec"] for entry in formatted["tools"])
+
     def test_format_tools_does_not_double_wrap_cachepoint(self, tools):
         # Regression test for https://github.com/deepset-ai/haystack-core-integrations/issues/3181
-        # __init__ pre-formats tools_cachepoint_config via _validate_and_format_cache_point,
+        # the generator formats tools_cachepoint_config via _format_cache_point before calling _format_tools,
         # so _format_tools must append it as-is without an extra cachePoint wrapper.
 
-        formatted_config = _validate_and_format_cache_point({"type": "default"})
+        formatted_config = _format_cache_point({"type": "default"})
         assert formatted_config == {"cachePoint": {"type": "default"}}
 
         result = _format_tools(tools, tools_cachepoint_config=formatted_config)
@@ -357,6 +410,30 @@ class TestAmazonBedrockChatGeneratorUtils:
             },
         ]
 
+    def test_format_messages_tool_result_cache_point_stays_in_its_own_turn(self):
+        call_a = ToolCall(id="A", tool_name="weather", arguments={"city": "Paris"})
+        call_b = ToolCall(id="B", tool_name="weather", arguments={"city": "Rome"})
+        call_c = ToolCall(id="C", tool_name="weather", arguments={"city": "Berlin"})
+        messages = [
+            ChatMessage.from_user("What is the weather?"),
+            ChatMessage.from_assistant(tool_calls=[call_a]),
+            ChatMessage.from_tool("sunny", origin=call_a),
+            # Parallel calls whose results arrive in separate messages, the first one carrying the cache point
+            ChatMessage.from_assistant(tool_calls=[call_b, call_c]),
+            ChatMessage.from_tool("rainy", origin=call_b, meta={"cachePoint": {"type": "default"}}),
+            ChatMessage.from_tool("cloudy", origin=call_c),
+        ]
+        _, formatted_messages = _format_messages(messages)
+        tool_result_turns = [m["content"] for m in formatted_messages if any("toolResult" in c for c in m["content"])]
+        assert tool_result_turns == [
+            [{"toolResult": {"toolUseId": "A", "content": [{"text": "sunny"}]}}],
+            [
+                {"toolResult": {"toolUseId": "B", "content": [{"text": "rainy"}]}},
+                {"toolResult": {"toolUseId": "C", "content": [{"text": "cloudy"}]}},
+                {"cachePoint": {"type": "default"}},
+            ],
+        ]
+
     def test_format_messages_with_system_cachepoint_config(self):
         system_cachepoint_config = {"cachePoint": {"type": "default"}}
         messages = [
@@ -376,7 +453,7 @@ class TestAmazonBedrockChatGeneratorUtils:
 
     def test_format_messages_system_cachepoint_config_does_not_double_append_when_per_message_cache_point_set(self):
         system_cachepoint_config = {"cachePoint": {"type": "default"}}
-        # per-message cache point (raw, before _validate_and_format_cache_point wrapping)
+        # per-message cache point (raw, before _format_cache_point wrapping)
         messages = [
             ChatMessage.from_system("You are a helpful assistant.", meta={"cachePoint": {"type": "default"}}),
             ChatMessage.from_user("Hello"),
@@ -570,29 +647,35 @@ class TestAmazonBedrockChatGeneratorUtils:
             ],
         }
 
-        tool_call_message_with_redacted = ChatMessage.from_assistant(
+    @pytest.mark.parametrize(
+        "reasoning_extra",
+        [
+            {},
+            # reasoning produced by OpenAIResponsesChatGenerator
+            {"id": "rs_123", "type": "reasoning", "encrypted_content": "gAAAA...", "status": "completed"},
+        ],
+    )
+    def test_format_messages_drops_reasoning_without_signature(self, reasoning_extra):
+        reasoning = ReasoningContent(reasoning_text="Reasoning from another provider.", extra=reasoning_extra)
+        text_message = ChatMessage.from_assistant("This is a test message.", reasoning=reasoning)
+        tool_call_message = ChatMessage.from_assistant(
             "This is a test message with a tool call.",
             tool_calls=[ToolCall(id="123", tool_name="test_tool", arguments={"key": "value"})],
-            reasoning=ReasoningContent(
-                reasoning_text="[REDACTED]",
-                extra={},
-            ),
+            reasoning=reasoning,
         )
-        formatted_message = _format_messages([tool_call_message_with_redacted])[1][0]
-        assert formatted_message == {
-            "role": "assistant",
-            "content": [
-                {"reasoningContent": {"reasoningText": {"text": "[REDACTED]"}}},
-                {"text": "This is a test message with a tool call."},
-                {
-                    "toolUse": {
-                        "toolUseId": "123",
-                        "name": "test_tool",
-                        "input": {"key": "value"},
-                    }
-                },
-            ],
-        }
+
+        formatted_messages = _format_messages([text_message, tool_call_message])[1]
+
+        assert formatted_messages == [
+            {"role": "assistant", "content": [{"text": "This is a test message."}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {"text": "This is a test message with a tool call."},
+                    {"toolUse": {"toolUseId": "123", "name": "test_tool", "input": {"key": "value"}}},
+                ],
+            },
+        ]
 
     def test_format_user_message(self):
         plain_user_message = ChatMessage.from_user("This is a test message.")
@@ -768,8 +851,8 @@ class TestAmazonBedrockChatGeneratorUtils:
                 "outputTokens": 20,
                 "totalTokens": 30,
                 "cacheReadInputTokens": 1000,
-                "cacheWriteInputTokens": 0,
-                "cacheDetails": {},
+                "cacheWriteInputTokens": 1500,
+                "cacheDetails": [{"ttl": "5m", "inputTokens": 500}, {"ttl": "1h", "inputTokens": 1000}],
             },
         }
 
@@ -781,12 +864,12 @@ class TestAmazonBedrockChatGeneratorUtils:
             "model": model,
             "finish_reason": "stop",
             "usage": {
-                "prompt_tokens": 10,
+                "prompt_tokens": 2510,  # inputTokens + cacheRead + cacheWrite
                 "completion_tokens": 20,
-                "total_tokens": 30,
+                "total_tokens": 2530,  # prompt_tokens + completion_tokens, not Converse's `totalTokens`
                 "cache_read_input_tokens": 1000,
-                "cache_write_input_tokens": 0,
-                "cache_details": {},
+                "cache_write_input_tokens": 1500,
+                "cache_details": [{"ttl": "5m", "inputTokens": 500}, {"ttl": "1h", "inputTokens": 1000}],
             },
             "index": 0,
         }
@@ -828,7 +911,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                 "total_tokens": 40,
                 "cache_read_input_tokens": 0,
                 "cache_write_input_tokens": 0,
-                "cache_details": {},
+                "cache_details": [],
             },
             "index": 0,
         }
@@ -872,7 +955,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                 "total_tokens": 60,
                 "cache_read_input_tokens": 0,
                 "cache_write_input_tokens": 0,
-                "cache_details": {},
+                "cache_details": [],
             },
             "index": 0,
         }
@@ -951,7 +1034,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                     "total_tokens": 500,
                     "cache_read_input_tokens": 0,
                     "cache_write_input_tokens": 0,
-                    "cache_details": {},
+                    "cache_details": [],
                 },
             },
         )
@@ -1006,7 +1089,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                 "totalTokens": 558,
                 "cacheReadInputTokens": 0,
                 "cacheWriteInputTokens": 0,
-                "cacheDetails": {},
+                "cacheDetails": [],
             },
             "metrics": {"latencyMs": 4811},
         }
@@ -1040,7 +1123,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                     "total_tokens": 558,
                     "cache_read_input_tokens": 0,
                     "cache_write_input_tokens": 0,
-                    "cache_details": {},
+                    "cache_details": [],
                 },
             },
         )
@@ -1121,7 +1204,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                 "total_tokens": 0,
                 "cache_read_input_tokens": 0,
                 "cache_write_input_tokens": 0,
-                "cache_details": {},
+                "cache_details": [],
             },
             "trace": trace,
         }
@@ -1372,7 +1455,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                         "total_tokens": 435,
                         "cache_read_input_tokens": 0,
                         "cache_write_input_tokens": 0,
-                        "cache_details": {},
+                        "cache_details": [],
                     },
                 },
             )
@@ -1479,7 +1562,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                         "total_tokens": 435,
                         "cache_read_input_tokens": 0,
                         "cache_write_input_tokens": 0,
-                        "cache_details": {},
+                        "cache_details": [],
                     },
                 },
                 component_info=c_info,
@@ -1657,7 +1740,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                         "total_tokens": 516,
                         "cache_read_input_tokens": 0,
                         "cache_write_input_tokens": 0,
-                        "cache_details": {},
+                        "cache_details": [],
                     },
                     "completion_start_time": ANY,
                 },
@@ -1841,7 +1924,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                         "total_tokens": 449,
                         "cache_read_input_tokens": 0,
                         "cache_write_input_tokens": 0,
-                        "cache_details": {},
+                        "cache_details": [],
                     },
                     "completion_start_time": ANY,
                 },
@@ -1929,7 +2012,7 @@ class TestAmazonBedrockChatGeneratorUtils:
                         "total_tokens": 0,
                         "cache_read_input_tokens": 0,
                         "cache_write_input_tokens": 0,
-                        "cache_details": {},
+                        "cache_details": [],
                     },
                     "trace": trace,
                 },
@@ -2230,33 +2313,31 @@ class TestAmazonBedrockChatGeneratorUtils:
                 streaming=False,
             )
 
-    def test_validate_and_format_cache_point(self):
-        cache_point = _validate_and_format_cache_point(None)
-        assert cache_point is None
+    def test_format_cache_point(self):
+        assert _format_cache_point(None) is None
+        assert _format_cache_point({}) is None
+        assert _format_cache_point({"type": "default"}) == {"cachePoint": {"type": "default"}}
+        assert _format_cache_point({"type": "default", "ttl": "5m"}) == {"cachePoint": {"type": "default", "ttl": "5m"}}
 
-        cache_point = _validate_and_format_cache_point({})
-        assert cache_point is None
-
-        cache_point = _validate_and_format_cache_point({"type": "default"})
-        assert cache_point == {"cachePoint": {"type": "default"}}
-
-        cache_point = _validate_and_format_cache_point({"type": "default", "ttl": "5m"})
-        assert cache_point == {"cachePoint": {"type": "default", "ttl": "5m"}}
+    def test_validate_cache_point(self):
+        _validate_cache_point(None)
+        _validate_cache_point({})
+        _validate_cache_point({"type": "default", "ttl": "5m"})
 
         with pytest.raises(
             ValueError,
             match=r"Cache point must have a 'type' key with value 'default'.",
         ):
-            _validate_and_format_cache_point({"invalid": "config"})
+            _validate_cache_point({"invalid": "config"})
 
         with pytest.raises(
             ValueError,
             match=r"Cache point must have a 'type' key with value 'default'.",
         ):
-            _validate_and_format_cache_point({"type": "invalid"})
+            _validate_cache_point({"type": "invalid"})
 
         with pytest.raises(ValueError, match=r"Cache point can only contain 'type' and 'ttl' keys."):
-            _validate_and_format_cache_point({"type": "default", "invalid": "config"})
+            _validate_cache_point({"type": "default", "invalid": "config"})
 
     def test_convert_event_to_streaming_chunk_tool_use_input_int(self):
         model = "global.anthropic.claude-sonnet-4-6"
@@ -2296,6 +2377,33 @@ class TestAmazonBedrockChatGeneratorUtils:
         chunk = _convert_event_to_streaming_chunk(event_str, model, component_info)
         assert chunk.tool_calls is not None
         assert chunk.tool_calls[0].arguments == '{"city": "Berlin"}'
+
+    def test_convert_event_to_streaming_chunk_prompt_tokens_include_cache(self):
+        model = "global.anthropic.claude-sonnet-4-6"
+        component_info = ComponentInfo(
+            type="haystack_integrations.components.generators.amazon_bedrock.chat.chat_generator.AmazonBedrockChatGenerator"
+        )
+        event = {
+            "metadata": {
+                "usage": {
+                    "inputTokens": 28,
+                    "outputTokens": 294,
+                    "totalTokens": 322,
+                    "cacheReadInputTokens": 1898,
+                    "cacheWriteInputTokens": 0,
+                }
+            }
+        }
+        chunk = _convert_event_to_streaming_chunk(event, model, component_info)
+        # AWS: total input = inputTokens + cacheReadInputTokens + cacheWriteInputTokens
+        assert chunk.meta["usage"] == {
+            "prompt_tokens": 1926,
+            "completion_tokens": 294,
+            "total_tokens": 2220,
+            "cache_read_input_tokens": 1898,
+            "cache_write_input_tokens": 0,
+            "cache_details": [],
+        }
 
     def test_parse_streaming_response_redacted_reasoning_is_not_replayed(self):
         # OpenAI models on Bedrock (e.g. GPT-6) stream reasoning only as redactedContent

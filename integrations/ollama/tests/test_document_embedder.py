@@ -132,17 +132,17 @@ class TestComponentLifecycle:
 
     @patch("haystack_integrations.components.embedders.ollama.document_embedder.Client")
     def test_warm_up_is_idempotent(self, mock_client_cls):
-        embedder = OllamaDocumentEmbedder()
+        embedder = OllamaDocumentEmbedder(timeout=0.5)
         embedder.warm_up()
         embedder.warm_up()
-        mock_client_cls.assert_called_once_with(host=embedder.url, timeout=embedder.timeout)
+        mock_client_cls.assert_called_once_with(host=embedder.url, timeout=0.5)
 
     @patch("haystack_integrations.components.embedders.ollama.document_embedder.AsyncClient")
     async def test_warm_up_async_is_idempotent(self, mock_client_cls):
-        embedder = OllamaDocumentEmbedder()
+        embedder = OllamaDocumentEmbedder(timeout=0.5)
         await embedder.warm_up_async()
         await embedder.warm_up_async()
-        mock_client_cls.assert_called_once_with(host=embedder.url, timeout=embedder.timeout)
+        mock_client_cls.assert_called_once_with(host=embedder.url, timeout=0.5)
 
     async def test_close_is_safe_without_warm_up(self):
         embedder = OllamaDocumentEmbedder()
@@ -211,6 +211,51 @@ class TestRun:
 
         call_kwargs = mock_client_cls.return_value.embed.call_args.kwargs
         assert call_kwargs["dimensions"] == 256
+
+    @pytest.mark.asyncio
+    async def test_run_async_keeps_the_server_error(self):
+        embedder = OllamaDocumentEmbedder()
+        error = ResponseError("model 'cheese' not found", 404)
+        embedder._async_client = AsyncMock()
+        embedder._async_client.embed.side_effect = error
+
+        with pytest.raises(RuntimeError, match="model 'cheese' not found") as exc_info:
+            await embedder.run_async([Document(content="hello")])
+
+        assert exc_info.value.__cause__ is error
+
+    @pytest.mark.parametrize(
+        "runtime_kwargs, expected_options",
+        [
+            (None, {"num_ctx": 4096, "temperature": 0.1}),
+            ({"temperature": 0.5}, {"num_ctx": 4096, "temperature": 0.5}),
+        ],
+    )
+    @patch("haystack_integrations.components.embedders.ollama.document_embedder.Client")
+    def test_generation_kwargs_merged_into_options(self, mock_client_cls, runtime_kwargs, expected_options):
+        embedder = OllamaDocumentEmbedder(generation_kwargs={"num_ctx": 4096, "temperature": 0.1})
+        mock_client_cls.return_value.embed.return_value = {"embeddings": [[0.1, 0.2, 0.3]]}
+
+        embedder.run(documents=[Document(content="hello")], generation_kwargs=runtime_kwargs)
+
+        assert mock_client_cls.return_value.embed.call_args.kwargs["options"] == expected_options
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "runtime_kwargs, expected_options",
+        [
+            (None, {"num_ctx": 4096, "temperature": 0.1}),
+            ({"temperature": 0.5}, {"num_ctx": 4096, "temperature": 0.5}),
+        ],
+    )
+    @patch("haystack_integrations.components.embedders.ollama.document_embedder.AsyncClient")
+    async def test_generation_kwargs_merged_into_async_options(self, mock_client_cls, runtime_kwargs, expected_options):
+        embedder = OllamaDocumentEmbedder(generation_kwargs={"num_ctx": 4096, "temperature": 0.1})
+        mock_client_cls.return_value.embed = AsyncMock(return_value={"embeddings": [[0.1, 0.2, 0.3]]})
+
+        await embedder.run_async(documents=[Document(content="hello")], generation_kwargs=runtime_kwargs)
+
+        assert mock_client_cls.return_value.embed.call_args.kwargs["options"] == expected_options
 
 
 @pytest.mark.integration

@@ -1,4 +1,9 @@
 # Integrations
+integration:a2a:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/a2a/**/*"
+      - any-glob-to-any-file: ".github/workflows/a2a.yml"
+
 integration:agent-pack:
   - changed-files:
       - any-glob-to-any-file: "integrations/agent_pack/**/*"
@@ -18,6 +23,11 @@ integration:amazon-bedrock:
   - changed-files:
       - any-glob-to-any-file: "integrations/amazon_bedrock/**/*"
       - any-glob-to-any-file: ".github/workflows/amazon_bedrock.yml"
+
+integration:amazon-s3-vectors:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/amazon_s3_vectors/**/*"
+      - any-glob-to-any-file: ".github/workflows/amazon_s3_vectors.yml"
 
 integration:amazon-sagemaker:
   - changed-files:
@@ -290,6 +300,11 @@ integration:microsoft-sharepoint:
       - any-glob-to-any-file: "integrations/microsoft_sharepoint/**/*"
       - any-glob-to-any-file: ".github/workflows/microsoft_sharepoint.yml"
 
+integration:minicpm-ocr:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/minicpm_ocr/**/*"
+      - any-glob-to-any-file: ".github/workflows/minicpm_ocr.yml"
+
 integration:mirage:
   - changed-files:
       - any-glob-to-any-file: "integrations/mirage/**/*"
@@ -364,6 +379,11 @@ integration:orcarouter:
   - changed-files:
       - any-glob-to-any-file: "integrations/orcarouter/**/*"
       - any-glob-to-any-file: ".github/workflows/orcarouter.yml"
+
+integration:otari:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/otari/**/*"
+      - any-glob-to-any-file: ".github/workflows/otari.yml"
 
 integration:paddleocr:
   - changed-files:
@@ -540,6 +560,11 @@ topic:DX:
 topic:security:
   - changed-files:
       - any-glob-to-any-file: ["SECURITY.md"]
+integration:webrouter:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/webrouter/**/*"
+      - any-glob-to-any-file: ".github/workflows/webrouter.yml"
+
 integration:whisper:
   - changed-files:
       - any-glob-to-any-file: "integrations/whisper/**/*"

@@ -1,5 +1,38 @@
 # Changelog
 
+## [integrations/mistral-v3.1.0] - 2026-12-07
+
+### 🚀 Features
+
+- Mistral - add MistralResponsesChatGenerator (#4390)
+
+
+## [integrations/mistral-v3.0.1] - 2026-12-07
+
+### 🐛 Bug Fixes
+
+- Mistral - stream reasoning from thinking blocks instead of passing list content through (#4389)
+
+### 📚 Documentation
+
+- Fix typos in lara, mistral, togetherai and huggingface_api (#4380)
+
+
+## [integrations/mistral-v3.0.0] - 2026-10-16
+
+### 🚜 Refactor
+
+- [**breaking**] Remove from_dict overrides that only call default_from_dict from 14 components (#4059)
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
 ## [integrations/mistral-v2.1.1] - 2026-10-07
 
 ### 🧹 Chores

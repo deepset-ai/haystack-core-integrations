@@ -5,8 +5,8 @@
 from typing import Any
 
 import httpx
-from haystack import ComponentError, Document, component, default_from_dict, default_to_dict, logging
-from haystack.utils import Secret, deserialize_secrets_inplace
+from haystack import ComponentError, Document, component, default_to_dict, logging
+from haystack.utils import Secret
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +34,15 @@ class SearchApiWebSearch:
     assert results["documents"]
     assert results["links"]
     ```
+
+    SearchApi's AI answer engines are supported through `search_params`. With `{"engine": "google_ai_mode"}`,
+    `{"engine": "chatgpt"}`, `{"engine": "gemini"}` or `{"engine": "bing_copilot"}`, the first document holds the
+    synthesized answer as Markdown. The following documents and `links` hold the reference links it cites and,
+    for `google_ai_mode` and `chatgpt`, the web results the engine retrieved.
+
+    With the default `google` engine, an AI overview included in the response becomes the first document, with
+    `meta["type"] == "ai_answer"`, followed by the answer box, knowledge graph, organic results and answered
+    related questions.
     """
 
     def __init__(
@@ -50,8 +59,9 @@ class SearchApiWebSearch:
         :param top_k: Number of documents to return.
         :param allowed_domains: List of domains to limit the search to.
         :param search_params: Additional parameters passed to the SearchApi API.
-            For example, you can set 'num' to 100 to increase the number of search results.
-            See the [SearchApi website](https://www.searchapi.io/) for more details.
+            For example, you can set `gl` and `hl` to localize results, or `page` to fetch further results.
+            See the [SearchApi documentation](https://www.searchapi.io/docs/google) for the parameters each
+            engine supports.
 
             The default search engine is Google, however, users can change it by setting the `engine`
             parameter in the `search_params`.
@@ -81,19 +91,6 @@ class SearchApiWebSearch:
             search_params=self.search_params,
             api_key=self.api_key.to_dict(),
         )
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "SearchApiWebSearch":
-        """
-        Deserializes the component from a dictionary.
-
-        :param data:
-            The dictionary to deserialize from.
-        :returns:
-            The deserialized component.
-        """
-        deserialize_secrets_inplace(data["init_parameters"], keys=["api_key"])
-        return default_from_dict(cls, data)
 
     @component.output_types(documents=list[Document], links=list[str])
     def run(self, query: str) -> dict[str, list[Document] | list[str]]:
@@ -182,6 +179,11 @@ class SearchApiWebSearch:
     def _parse_response(response: httpx.Response) -> tuple[list[Document], list[str]]:
         json_result = response.json()
 
+        # AI answer engines (google_ai_mode, chatgpt, gemini, bing_copilot) return a
+        # synthesized answer instead of organic results
+        if any(key in json_result for key in ("text_blocks", "markdown", "reference_links")):
+            return SearchApiWebSearch._parse_ai_answer(json_result)
+
         # organic results are the main results from the search engine
         organic_results = []
         if "organic_results" in json_result:
@@ -214,20 +216,92 @@ class SearchApiWebSearch:
                 )
             ]
 
+        # Google's AI overview, when it is part of the response. If Google defers it, SearchApi returns only
+        # `error` and `page_token` under `ai_overview`, so there is no answer to add.
+        ai_overview = []
+        overview_markdown = (json_result.get("ai_overview") or {}).get("markdown")
+        if overview_markdown:
+            ai_overview = [
+                Document.from_dict(
+                    {
+                        "content": overview_markdown,
+                        "engine": json_result.get("search_parameters", {}).get("engine", ""),
+                        "type": "ai_answer",
+                    }
+                )
+            ]
+
         related_questions = []
         if "related_questions" in json_result:
             for result in json_result["related_questions"]:
+                answer = result.get("answer") or result.get("answer_highlight")
+                # Google often loads these answers asynchronously, in which case SearchApi returns the question
+                # with an `error` and a `page_token` but no answer; a document without content adds nothing.
+                if not answer:
+                    continue
                 related_questions.append(
                     Document.from_dict(
                         {
                             "title": result["question"],
-                            "content": result["answer"] if result.get("answer") else result.get("answer_highlight", ""),
+                            "content": answer,
                             "link": result.get("source", {}).get("link", ""),
                         }
                     )
                 )
 
-        documents = answer_box + knowledge_graph + organic_results + related_questions
+        documents = ai_overview + answer_box + knowledge_graph + organic_results + related_questions
 
         links = [result["link"] for result in json_result.get("organic_results", [])]
+        return documents, links
+
+    @staticmethod
+    def _parse_ai_answer(json_result: dict[str, Any]) -> tuple[list[Document], list[str]]:
+        """
+        Parse the shared AI answer shape returned by SearchApi's answer engines.
+
+        Engines such as `google_ai_mode`, `chatgpt`, `gemini` and `bing_copilot` return the answer as `markdown`
+        and the sources it cites as `reference_links`. `google_ai_mode` and `chatgpt` also return the `web_results`
+        they retrieved. The answer becomes the first document, each reference link a document after it, followed by
+        any web results. Links are the reference links, then the web result links.
+        """
+        parameters = json_result.get("search_parameters", {})
+        documents: list[Document] = []
+
+        answer = json_result.get("markdown")
+        if answer:
+            documents.append(
+                Document.from_dict({"content": answer, "engine": parameters.get("engine", ""), "type": "ai_answer"})
+            )
+
+        links: list[str] = []
+        for result in json_result.get("reference_links", []) or []:
+            documents.append(
+                Document.from_dict(
+                    {
+                        "title": result.get("title", ""),
+                        "content": result.get("snippet", ""),
+                        "link": result.get("link", ""),
+                        "source": result.get("source", ""),
+                    }
+                )
+            )
+            if result.get("link"):
+                links.append(result["link"])
+
+        for result in json_result.get("web_results", []) or []:
+            link = result.get("link")
+            if link in links:
+                continue
+            documents.append(
+                Document.from_dict(
+                    {
+                        "title": result.get("title", ""),
+                        "content": result.get("snippet", ""),
+                        "link": link or "",
+                    }
+                )
+            )
+            if link:
+                links.append(link)
+
         return documents, links

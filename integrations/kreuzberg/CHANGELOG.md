@@ -1,5 +1,30 @@
 # Changelog
 
+## [integrations/kreuzberg-v2.1.1] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- Kreuzberg dir expansion from including dotted subdirectories (#4373)
+
+
+## [integrations/kreuzberg-v2.1.0] - 2026-11-13
+
+### 🚀 Features
+
+- *(kreuzberg)* Add include_page_structure to drop the page map from Document meta (#4256)
+
+
+## [integrations/kreuzberg-v2.0.0] - 2026-10-16
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
 ## [integrations/kreuzberg-v1.0.2] - 2026-08-20
 
 ### 🐛 Bug Fixes

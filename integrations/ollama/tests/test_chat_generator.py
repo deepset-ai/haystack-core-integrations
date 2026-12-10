@@ -2,6 +2,7 @@ import json
 from typing import Annotated
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 import pytest
 from haystack.components.generators.utils import print_streaming_chunk
 from haystack.dataclasses import (
@@ -21,6 +22,7 @@ from haystack_integrations.components.generators.ollama.chat.chat_generator impo
     OllamaChatGenerator,
     _build_chunk,
     _convert_chatmessage_to_ollama_format,
+    _convert_chatmessages_to_ollama_format,
     _convert_ollama_response_to_chatmessage,
 )
 
@@ -80,6 +82,7 @@ class TestUtils:
         assert _convert_chatmessage_to_ollama_format(message) == {
             "role": "tool",
             "content": tool_result,
+            "tool_name": "weather",
         }
 
     def test_convert_chatmessage_to_ollama_format_image(self):
@@ -101,8 +104,40 @@ class TestUtils:
             "images": [base64_image_string, base64_image_string],
         }
 
+    def test_convert_contentless_assistant_message_to_ollama_format(self):
+        # A Chat Generator that discards a malformed tool call returns a reply with no content parts
+        message = ChatMessage.from_assistant(text=None)
+        assert _convert_chatmessage_to_ollama_format(message) == {"role": "assistant", "content": ""}
+
+    def test_convert_reasoning_only_assistant_message_to_ollama_format(self):
+        message = ChatMessage.from_assistant(reasoning="only reasoning")
+        assert _convert_chatmessage_to_ollama_format(message) == {
+            "role": "assistant",
+            "content": "",
+            "thinking": "only reasoning",
+        }
+
+    @pytest.mark.parametrize(
+        "last_message",
+        [ChatMessage.from_assistant(text=None), ChatMessage.from_assistant(reasoning="only reasoning")],
+    )
+    def test_convert_chatmessages_to_ollama_format_drops_trailing_empty_assistant(self, last_message):
+        messages = [ChatMessage.from_user("Hi"), ChatMessage.from_assistant(text=None), last_message]
+        assert _convert_chatmessages_to_ollama_format(messages=messages) == [
+            {"role": "user", "content": "Hi"},
+            {"role": "assistant", "content": ""},
+        ]
+
+    def test_convert_chatmessages_to_ollama_format_keeps_trailing_assistant_with_tool_calls(self):
+        tool_call = ToolCall(tool_name="weather", arguments={"city": "Paris"})
+        messages = [ChatMessage.from_user("Hi"), ChatMessage.from_assistant(tool_calls=[tool_call])]
+        assert _convert_chatmessages_to_ollama_format(messages=messages)[-1] == {
+            "role": "assistant",
+            "tool_calls": [{"type": "function", "function": {"name": "weather", "arguments": {"city": "Paris"}}}],
+        }
+
     def test_convert_chatmessage_to_ollama_invalid(self):
-        message = ChatMessage(_role=ChatRole.ASSISTANT, _content=[])
+        message = ChatMessage(_role=ChatRole.USER, _content=[])
         with pytest.raises(ValueError):
             _convert_chatmessage_to_ollama_format(message)
 
@@ -243,6 +278,25 @@ class TestUtils:
         assert chunk.meta["created_at"] == "2023-12-12T14:13:43.416799Z"
         assert chunk.meta["done"] is False
         assert "tool_calls" not in chunk.meta
+
+    @pytest.mark.parametrize(("done_reason", "expected"), [("stop", "stop"), ("length", "length"), ("load", None)])
+    def test_finish_reason_mapping(self, done_reason, expected):
+        ollama_response = ChatResponse(
+            model="some_model",
+            created_at="2023-12-12T14:13:43.416799Z",
+            message={"role": "assistant", "content": "Hello"},
+            done=True,
+            done_reason=done_reason,
+            prompt_eval_count=26,
+            eval_count=298,
+        )
+        component_info = ComponentInfo.from_component(OllamaChatGenerator())
+
+        message = _convert_ollama_response_to_chatmessage(ollama_response)
+        chunk = _build_chunk(ollama_response, component_info, index=0, tool_call_index=0)
+
+        assert message.meta["finish_reason"] == expected
+        assert chunk.finish_reason == expected
 
     def test_handle_streaming_response(self):
         ollama_chunks = [
@@ -560,6 +614,105 @@ class TestUtils:
         assert result["replies"][0].tool_calls[1].tool_name == "weather"
         assert result["replies"][0].tool_calls[1].arguments == {"city": "London"}
         assert result["replies"][0].tool_calls[1].id is None
+
+    @staticmethod
+    def _chunks_with_two_tool_calls_in_one_chunk() -> list[ChatResponse]:
+        return [
+            ChatResponse(
+                model="qwen3:0.6b",
+                created_at="2025-07-31T14:48:03.471292Z",
+                done=False,
+                message=Message(
+                    role="assistant",
+                    content="",
+                    tool_calls=[
+                        Message.ToolCall(
+                            function=Message.ToolCall.Function(name="weather", arguments={"city": "Paris"})
+                        ),
+                        Message.ToolCall(function=Message.ToolCall.Function(name="time", arguments={"tz": "UTC"})),
+                    ],
+                ),
+            ),
+            ChatResponse(
+                model="qwen3:0.6b",
+                created_at="2025-07-31T14:48:03.678729Z",
+                done=True,
+                done_reason="stop",
+                prompt_eval_count=217,
+                eval_count=46,
+                message=Message(role="assistant", content=""),
+            ),
+        ]
+
+    def test_handle_streaming_response_several_tool_calls_in_one_chunk(self):
+        generator = OllamaChatGenerator()
+        result = generator._handle_streaming_response(self._chunks_with_two_tool_calls_in_one_chunk(), None)
+
+        tool_calls = result["replies"][0].tool_calls
+        assert [(tc.tool_name, tc.arguments) for tc in tool_calls] == [
+            ("weather", {"city": "Paris"}),
+            ("time", {"tz": "UTC"}),
+        ]
+
+    def test_handle_streaming_response_tool_call_indices_across_chunks(self):
+        chunks = self._chunks_with_two_tool_calls_in_one_chunk()
+        third_call = ChatResponse(
+            model="qwen3:0.6b",
+            created_at="2025-07-31T14:48:03.600000Z",
+            done=False,
+            message=Message(
+                role="assistant",
+                content="",
+                tool_calls=[
+                    Message.ToolCall(function=Message.ToolCall.Function(name="weather", arguments={"city": "Rome"}))
+                ],
+            ),
+        )
+        chunks.insert(1, third_call)
+        streamed: list[StreamingChunk] = []
+
+        generator = OllamaChatGenerator()
+        result = generator._handle_streaming_response(chunks, streamed.append)
+
+        assert [[tc.index for tc in chunk.tool_calls or []] for chunk in streamed] == [[1, 2], [3], []]
+        assert [(tc.tool_name, tc.arguments) for tc in result["replies"][0].tool_calls] == [
+            ("weather", {"city": "Paris"}),
+            ("time", {"tz": "UTC"}),
+            ("weather", {"city": "Rome"}),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_handle_streaming_response_async_several_tool_calls_in_one_chunk(self):
+        async def async_chunks():
+            for chunk in self._chunks_with_two_tool_calls_in_one_chunk():
+                yield chunk
+
+        generator = OllamaChatGenerator()
+        result = await generator._handle_streaming_response_async(async_chunks(), None)
+
+        tool_calls = result["replies"][0].tool_calls
+        assert [(tc.tool_name, tc.arguments) for tc in tool_calls] == [
+            ("weather", {"city": "Paris"}),
+            ("time", {"tz": "UTC"}),
+        ]
+
+    def test_handle_streaming_response_tool_call_without_arguments(self):
+        call = Message.ToolCall(function=Message.ToolCall.Function(name="get_current_time", arguments={}))
+        ollama_chunks = [
+            ChatResponse(done=False, message=Message(role="assistant", content="", tool_calls=[call])),
+            ChatResponse(
+                done=True,
+                done_reason="stop",
+                prompt_eval_count=143,
+                eval_count=17,
+                message=Message(role="assistant", content=""),
+            ),
+        ]
+        streaming_chunks = []
+        result = OllamaChatGenerator()._handle_streaming_response(ollama_chunks, streaming_chunks.append)
+
+        assert streaming_chunks[0].tool_calls[0].arguments == "{}"
+        assert result["replies"][0].tool_calls == [ToolCall(tool_name="get_current_time", arguments={})]
 
     def test_handle_streaming_response_tool_calls_with_thinking(self):
         ollama_chunks = [
@@ -1144,8 +1297,11 @@ class TestRun:
         assert len(result["replies"]) == 1
         assert isinstance(result["replies"][0], ChatMessage)
 
+    @pytest.mark.parametrize(
+        "error", [ResponseError("temporary failure", status_code=500), httpx.ReadTimeout("timed out")]
+    )
     @patch("haystack_integrations.components.generators.ollama.chat.chat_generator.Client")
-    def test_run_retries_after_failure(self, mock_client):
+    def test_run_retries_after_failure(self, mock_client, error):
         generator = OllamaChatGenerator(max_retries=1)
 
         mock_response = ChatResponse(
@@ -1158,7 +1314,7 @@ class TestRun:
         )
 
         mock_client_instance = mock_client.return_value
-        mock_client_instance.chat.side_effect = [ResponseError("temporary failure", status_code=500), mock_response]
+        mock_client_instance.chat.side_effect = [error, mock_response]
 
         result = generator.run(messages=[ChatMessage.from_user("Hello!")])
 
@@ -1200,8 +1356,11 @@ class TestRun:
         assert mock_async_client_instance.chat.call_count == 1
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error", [ResponseError("temporary failure", status_code=500), httpx.ReadTimeout("timed out")]
+    )
     @patch("haystack_integrations.components.generators.ollama.chat.chat_generator.AsyncClient")
-    async def test_run_async_retries_after_failure(self, mock_async_client):
+    async def test_run_async_retries_after_failure(self, mock_async_client, error):
         generator = OllamaChatGenerator(max_retries=1)
 
         mock_response = ChatResponse(
@@ -1214,9 +1373,7 @@ class TestRun:
         )
 
         mock_async_client_instance = mock_async_client.return_value
-        mock_async_client_instance.chat = AsyncMock(
-            side_effect=[ResponseError("temporary failure", status_code=500), mock_response]
-        )
+        mock_async_client_instance.chat = AsyncMock(side_effect=[error, mock_response])
 
         result = await generator.run_async(messages=[ChatMessage.from_user("Hello!")])
 
@@ -1497,8 +1654,10 @@ class TestIntegration:
     def test_live_run_with_chat_history(self, streaming_callback):
         chat_generator = OllamaChatGenerator(model="qwen3:0.6b", streaming_callback=streaming_callback)
 
+        # The contentless assistant message mimics a reply whose only tool call was discarded
         chat_messages = [
             ChatMessage.from_user("What is the largest city in the United Kingdom by population?"),
+            ChatMessage.from_assistant(text=None),
             ChatMessage.from_assistant("London is the largest city in the United Kingdom by population"),
             ChatMessage.from_user("And what is the second largest?"),
         ]
@@ -1514,6 +1673,20 @@ class TestIntegration:
 
         if streaming_callback:
             streaming_callback.assert_called()
+
+    @pytest.mark.parametrize("streaming_callback", [None, Mock()])
+    def test_live_run_after_contentless_assistant_message(self, streaming_callback):
+        # After a discarded tool call, the Agent calls the LLM again with the contentless reply as the last message
+        chat_generator = OllamaChatGenerator(model="qwen3:0.6b", streaming_callback=streaming_callback)
+        chat_messages = [
+            ChatMessage.from_user("What is the capital of France? Answer in one short sentence."),
+            ChatMessage.from_assistant(text=None),
+        ]
+
+        reply = chat_generator.run(chat_messages)["replies"][0]
+
+        assert "paris" in reply.text.lower()
+        assert "<think>" not in reply.text
 
     def test_live_run_with_images(self, test_files_path):
         chat_generator = OllamaChatGenerator(model="moondream:1.8b")

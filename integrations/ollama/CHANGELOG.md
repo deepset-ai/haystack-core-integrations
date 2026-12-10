@@ -1,5 +1,70 @@
 # Changelog
 
+## [integrations/ollama-v7.2.3] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Ollama - keep every tool call when one streamed chunk carries several (#4355)
+
+### 📚 Documentation
+
+- Fix import paths in docstring usage examples (#4394)
+
+
+## [integrations/ollama-v7.2.2] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - keep the underlying error in OllamaDocumentEmbedder.run_async (#4357)
+
+
+## [integrations/ollama-v7.2.1] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - send tool_name with tool results (#4338)
+
+
+## [integrations/ollama-v7.2.0] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - apply init generation_kwargs in OllamaTextEmbedder and OllamaDocumentEmbedder (#4266)
+
+
+## [integrations/ollama-v7.1.1] - 2026-11-26
+
+### 🐛 Bug Fixes
+
+- Ollama - map done_reason "length" to finish_reason "length" (#4303)
+
+
+## [integrations/ollama-v7.1.0] - 2026-11-25
+
+### 🚀 Features
+
+- Strengthen Ollama retry mechanism (#4328)
+
+### 🐛 Bug Fixes
+
+- Ollama - handle streamed tool calls without arguments (#4315)
+
+
+## [integrations/ollama-v7.0.2] - 2026-10-16
+
+### 🐛 Bug Fixes
+
+- *(ollama)* Allow contentless assistant messages in the chat message converter (#4106)
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
 ## [integrations/ollama-v7.0.1] - 2026-09-24
 
 ### 🐛 Bug Fixes

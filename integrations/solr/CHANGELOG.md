@@ -1,5 +1,35 @@
 # Changelog
 
+## [integrations/solr-v2.0.2] - 2026-12-09
+
+### 🐛 Bug Fixes
+
+- *(solr)* Handle IDs repeated within a batch under FAIL and SKIP (#4376)
+
+### 📚 Documentation
+
+- Document content filter semantics in full-text document stores (#4301)
+- Fix import paths in docstring usage examples (#4394)
+
+
+## [integrations/solr-v2.0.1] - 2026-11-11
+
+### 🐛 Bug Fixes
+
+- *(solr)* Match ints and floats alike in numeric filters (#4173)
+
+
+## [integrations/solr-v2.0.0] - 2026-10-16
+
+### 🧪 Testing
+
+- Test compatible integrations with Python 3.15; update pyproject (#4104)
+
+### 🧹 Chores
+
+- [**breaking**] Drop Python 3.10 support (#4105)
+
+
 ## [integrations/solr-v1.0.0] - 2026-09-01
 
 ### 🚀 Features
