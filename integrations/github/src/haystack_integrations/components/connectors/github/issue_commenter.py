@@ -49,7 +49,8 @@ class GitHubIssueCommenter:
 
         :param github_token: GitHub personal access token for API authentication as a Secret
         :param raise_on_failure: If True, raises exceptions on API errors
-        :param retry_attempts: Number of retry attempts for failed requests
+        :param retry_attempts: Number of times to retry a failed GitHub API request after the first attempt.
+            0 sends a single request. The default of 2 sends up to three requests.
         """
         self.github_token = github_token
         self.raise_on_failure = raise_on_failure
@@ -107,13 +108,14 @@ class GitHubIssueCommenter:
         url = f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}/comments"
         data = {"body": comment}
 
-        for attempt in range(self.retry_attempts):
+        attempts = max(0, self.retry_attempts) + 1
+        for attempt in range(attempts):
             try:
                 response = requests.post(url, headers=self._get_request_headers(), json=data, timeout=10)
                 response.raise_for_status()
                 return True
             except requests.exceptions.RequestException as e:
-                if attempt == self.retry_attempts - 1:
+                if attempt == attempts - 1:
                     raise
                 logger.warning(f"Attempt {attempt + 1} failed: {e!s}. Retrying...")
 
