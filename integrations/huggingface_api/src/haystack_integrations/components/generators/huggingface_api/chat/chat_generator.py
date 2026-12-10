@@ -344,8 +344,7 @@ class HuggingFaceAPIChatGenerator:
     api_type = "serverless_inference_api" # this is equivalent to the above
 
     generator = HuggingFaceAPIChatGenerator(api_type=api_type,
-                                            api_params={"model": "Qwen/Qwen3.5-9B",
-                                                        "provider": "together"},
+                                            api_params={"model": "Qwen/Qwen3.5-9B"},
                                             token=Secret.from_token("<your-api-key>"))
 
     result = generator.run(messages)
@@ -370,7 +369,6 @@ class HuggingFaceAPIChatGenerator:
         api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
         api_params={
             "model": "Qwen/Qwen3.5-9B",  # Vision Language Model
-            "provider": "together"
         },
         token=Secret.from_token("<your-api-key>")
     )
@@ -417,12 +415,14 @@ class HuggingFaceAPIChatGenerator:
     def __init__(
         self,
         api_type: HFGenerationAPIType | str,
-        api_params: dict[str, str],
+        api_params: dict[str, Any],
         token: Secret | None = Secret.from_env_var(["HF_API_TOKEN", "HF_TOKEN"], strict=False),
         generation_kwargs: dict[str, Any] | None = None,
         stop_words: list[str] | None = None,
         streaming_callback: StreamingCallbackT | None = None,
         tools: ToolsType | None = None,
+        *,
+        timeout: float | None = None,
     ) -> None:
         """
         Initialize the HuggingFaceAPIChatGenerator instance.
@@ -436,10 +436,13 @@ class HuggingFaceAPIChatGenerator:
         :param api_params:
             A dictionary with the following keys:
             - `model`: Hugging Face model ID. Required when `api_type` is `SERVERLESS_INFERENCE_API`.
-            - `provider`: Provider name. Recommended when `api_type` is `SERVERLESS_INFERENCE_API`.
+            A routing suffix such as `model:provider` or `model:fastest` is supported.
+            - `provider`: Optional serverless provider name. Omit it or use `"auto"` for automatic routing.
             - `url`: URL of the inference endpoint. Required when `api_type` is `INFERENCE_ENDPOINTS` or
             `TEXT_GENERATION_INFERENCE`.
             - Other parameters specific to the chosen API type, such as `timeout`, `headers`, etc.
+        :param timeout:
+            Inference request timeout in seconds. `None` disables the timeout.
         :param token:
             The Hugging Face token to use as HTTP bearer authorization.
             Check your HF token in your [account settings](https://huggingface.co/settings/tokens).
@@ -494,6 +497,7 @@ class HuggingFaceAPIChatGenerator:
 
         self.api_type = api_type
         self.api_params = api_params
+        self.timeout = timeout
         self.token = token
         self.generation_kwargs = generation_kwargs
         self.streaming_callback = streaming_callback
@@ -506,6 +510,7 @@ class HuggingFaceAPIChatGenerator:
         """Build the keyword arguments used to create Hugging Face clients."""
         return {
             "model": self._model_or_url,
+            "timeout": self.timeout,
             "token": self.token.resolve_value() if self.token else None,
             **{k: v for k, v in self.api_params.items() if k not in ("model", "url")},
         }
@@ -514,14 +519,14 @@ class HuggingFaceAPIChatGenerator:
         """Create the synchronous Hugging Face client."""
         if self._client is None:
             if self.api_type == HFGenerationAPIType.SERVERLESS_INFERENCE_API:
-                _check_valid_model(self._model_or_url, HFModelType.GENERATION, self.token)
+                _check_valid_model(self._model_or_url.partition(":")[0], HFModelType.GENERATION, self.token)
             self._client = InferenceClient(**self._client_kwargs())
 
     async def warm_up_async(self) -> None:
         """Create the asynchronous Hugging Face client."""
         if self._async_client is None:
             if self.api_type == HFGenerationAPIType.SERVERLESS_INFERENCE_API:
-                await _check_valid_model_async(self._model_or_url, HFModelType.GENERATION, self.token)
+                await _check_valid_model_async(self._model_or_url.partition(":")[0], HFModelType.GENERATION, self.token)
             self._async_client = AsyncInferenceClient(**self._client_kwargs())
 
     def close(self) -> None:
@@ -548,6 +553,7 @@ class HuggingFaceAPIChatGenerator:
             self,
             api_type=str(self.api_type),
             api_params=self.api_params,
+            timeout=self.timeout,
             token=self.token,
             generation_kwargs=self.generation_kwargs,
             streaming_callback=callback_name,
