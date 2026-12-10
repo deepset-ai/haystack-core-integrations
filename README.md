@@ -5,14 +5,14 @@
 | Name                                                                                           |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |----------------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/common/huggingface\_api/utils.py                                    |       78 |        2 |       14 |        1 |     97% |   142-143 |
-| src/haystack\_integrations/components/embedders/huggingface\_api/document\_embedder.py         |      212 |       12 |       76 |        9 |     93% |195-196, 327-\>331, 331-\>335, 340, 359-360, 394, 416-417, 488-492, 526-530 |
+| src/haystack\_integrations/components/embedders/huggingface\_api/document\_embedder.py         |      212 |       12 |       76 |        9 |     93% |198-199, 330-\>334, 334-\>338, 343, 362-363, 397, 419-420, 491-495, 529-533 |
 | src/haystack\_integrations/components/embedders/huggingface\_api/sparse\_document\_embedder.py |      162 |        4 |       48 |        3 |     97% |188, 214, 236-237 |
 | src/haystack\_integrations/components/embedders/huggingface\_api/sparse\_embedding\_utils.py   |       42 |        0 |       14 |        0 |    100% |           |
 | src/haystack\_integrations/components/embedders/huggingface\_api/sparse\_text\_embedder.py     |       93 |        0 |       30 |        0 |    100% |           |
-| src/haystack\_integrations/components/embedders/huggingface\_api/text\_embedder.py             |      142 |        4 |       60 |        5 |     96% |158-159, 236-\>240, 240-\>245, 360, 362 |
-| src/haystack\_integrations/components/generators/huggingface\_api/chat/chat\_generator.py      |      296 |        5 |      116 |        9 |     97% |60-\>58, 143-\>147, 145-\>147, 472-473, 554, 724, 749-\>754, 816, 838-\>843 |
+| src/haystack\_integrations/components/embedders/huggingface\_api/text\_embedder.py             |      142 |        4 |       60 |        5 |     96% |161-162, 239-\>243, 243-\>248, 363, 365 |
+| src/haystack\_integrations/components/generators/huggingface\_api/chat/chat\_generator.py      |      300 |        5 |      118 |        9 |     97% |60-\>58, 155-\>159, 157-\>159, 490-491, 575, 745, 770-\>775, 837, 859-\>864 |
 | src/haystack\_integrations/components/rankers/huggingface\_api/ranker.py                       |      132 |       10 |       42 |        3 |     93% |293-295, 335-336, 343, 348, 374-376 |
-| **TOTAL**                                                                                      | **1157** |   **37** |  **400** |   **30** | **96%** |           |
+| **TOTAL**                                                                                      | **1161** |   **37** |  **402** |   **30** | **96%** |           |
 
 
 ## Setup coverage badge
