@@ -22,10 +22,10 @@ logger = logging.getLogger(__name__)
 
 def _dedup_key(value: Any) -> Any:
     """
-    Build a hashable key to dedupe metadata values.
+    Return a hashable key for comparing metadata values by type and value.
 
-    Values of different types can be equal in Python (`1 == True`, `1 == 1.0`), so the type is part of the key.
-    Lists and dicts are not hashable, so they are converted to tuples and frozensets.
+    Nested values such as `[1]` and `[True]` remain distinct. Sequence order matters,
+    and dictionaries with the same entries compare equal regardless of insertion order.
     """
     if isinstance(value, (list, tuple)):
         return (type(value), tuple(_dedup_key(item) for item in value))
@@ -550,7 +550,7 @@ class FAISSDocumentStore:
                     unique_vals.add(_dedup_key(val))
             counts[field] = len(unique_vals)
 
-        return dict(counts)
+        return counts
 
     def to_dict(self) -> dict[str, Any]:
         """
