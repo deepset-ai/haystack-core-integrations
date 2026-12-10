@@ -207,37 +207,17 @@ class TestGitHubIssueViewer:
         assert result["documents"][1].meta["type"] == "comment"
         assert mock_get.call_count == 3
 
-    @pytest.mark.parametrize("retry_attempts", [0, -1])
+    @pytest.mark.parametrize(("retry_attempts", "expected_requests"), [(-1, 1), (0, 1), (1, 2), (2, 3)])
     @patch("requests.get")
-    def test_run_makes_one_attempt_when_retry_attempts_below_one(self, mock_get, monkeypatch, retry_attempts):
+    def test_run_sends_one_request_plus_retry_attempts(self, mock_get, monkeypatch, retry_attempts, expected_requests):
         monkeypatch.setenv("GITHUB_TOKEN", "test-token")
-
-        ok = MagicMock()
-        ok.json.return_value = {
-            "body": "b",
-            "title": "t",
-            "number": 1,
-            "state": "open",
-            "created_at": "x",
-            "updated_at": "y",
-            "user": {"login": "u"},
-            "html_url": "https://github.com/o/r/issues/1",
-            "comments": 0,
-            "comments_url": "c",
-        }
-        ok.raise_for_status.return_value = None
-        mock_get.side_effect = [ok]
+        mock_get.side_effect = requests.ConnectionError("reset")
 
         viewer = GitHubIssueViewer(retry_attempts=retry_attempts)
-        result = viewer.run(url="https://github.com/o/r/issues/1")
-        assert result["documents"][0].content == "b"
-        assert mock_get.call_count == 1
-
-        mock_get.reset_mock()
-        mock_get.side_effect = requests.ConnectionError("reset")
         with pytest.raises(requests.ConnectionError):
             viewer.run(url="https://github.com/o/r/issues/1")
-        assert mock_get.call_count == 1
+
+        assert mock_get.call_count == expected_requests
 
     def test_parse_github_url(self, monkeypatch):
         monkeypatch.setenv("GITHUB_TOKEN", "test-token")
