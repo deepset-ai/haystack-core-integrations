@@ -22,7 +22,7 @@ class HFGenerationAPIType(Enum):
     # HF [Inference Endpoints](https://huggingface.co/inference-endpoints).
     INFERENCE_ENDPOINTS = "inference_endpoints"
 
-    # HF [Serverless Inference API](https://huggingface.co/inference-api).
+    # HF [Inference Providers](https://huggingface.co/docs/inference-providers/index).
     SERVERLESS_INFERENCE_API = "serverless_inference_api"
 
     def __str__(self) -> str:
@@ -55,7 +55,7 @@ class HFEmbeddingAPIType(Enum):
     # HF [Inference Endpoints](https://huggingface.co/inference-endpoints).
     INFERENCE_ENDPOINTS = "inference_endpoints"
 
-    # HF [Serverless Inference API](https://huggingface.co/inference-api).
+    # HF [Inference Providers](https://huggingface.co/docs/inference-providers/index).
     SERVERLESS_INFERENCE_API = "serverless_inference_api"
 
     def __str__(self) -> str:
