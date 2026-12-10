@@ -4,11 +4,11 @@
 
 | Name                                                   |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/tools/mirage/\_async.py     |       40 |       11 |        4 |        1 |     73% |40-41, 61-64, 73-78 |
+| src/haystack\_integrations/tools/mirage/\_async.py     |       47 |       14 |        4 |        1 |     71% |41-42, 62-65, 79-81, 90-95 |
 | src/haystack\_integrations/tools/mirage/errors.py      |        3 |        0 |        0 |        0 |    100% |           |
 | src/haystack\_integrations/tools/mirage/shell\_tool.py |       70 |        1 |       26 |        6 |     93% |35-\>41, 36-\>35, 38-\>40, 154, 164-\>169, 165-\>164, 226-\>exit |
-| src/haystack\_integrations/tools/mirage/workspace.py   |      146 |        9 |       48 |        5 |     93% |224, 233-235, 250-\>255, 252-253, 335, 345, 348 |
-| **TOTAL**                                              |  **259** |   **21** |   **78** |   **12** | **90%** |           |
+| src/haystack\_integrations/tools/mirage/workspace.py   |      148 |        8 |       50 |        4 |     94% |236-238, 253-\>258, 255-256, 339, 349, 352 |
+| **TOTAL**                                              |  **268** |   **23** |   **80** |   **11** | **90%** |           |
 
 
 ## Setup coverage badge
