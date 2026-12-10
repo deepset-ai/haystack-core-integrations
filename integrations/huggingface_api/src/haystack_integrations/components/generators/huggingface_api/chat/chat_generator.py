@@ -322,13 +322,13 @@ class HuggingFaceAPIChatGenerator:
 
     HuggingFaceAPIChatGenerator uses the [ChatMessage](https://docs.haystack.deepset.ai/docs/chatmessage)
     format for input and output. Use it to generate text with Hugging Face APIs:
-    - [Serverless Inference API (Inference Providers)](https://huggingface.co/docs/inference-providers)
-    - [Paid Inference Endpoints](https://huggingface.co/inference-endpoints)
+    - [Inference Providers](https://huggingface.co/docs/inference-providers/index)
+    - [Inference Endpoints](https://huggingface.co/inference-endpoints)
     - [Self-hosted Text Generation Inference](https://github.com/huggingface/text-generation-inference)
 
     ### Usage examples
 
-    #### With the serverless inference API (Inference Providers) - free tier available
+    #### With Inference Providers
 
     ```python
     from haystack_integrations.components.generators.huggingface_api import HuggingFaceAPIChatGenerator
@@ -351,7 +351,7 @@ class HuggingFaceAPIChatGenerator:
     print(result)
     ```
 
-    #### With the serverless inference API (Inference Providers) and text+image input
+    #### With Inference Providers and text and image input
 
     ```python
     from haystack_integrations.components.generators.huggingface_api import HuggingFaceAPIChatGenerator
@@ -377,7 +377,7 @@ class HuggingFaceAPIChatGenerator:
     print(result)
     ```
 
-    #### With paid inference endpoints
+    #### With Inference Endpoints
 
     ```python
     from haystack_integrations.components.generators.huggingface_api import HuggingFaceAPIChatGenerator
@@ -432,7 +432,7 @@ class HuggingFaceAPIChatGenerator:
             - `text_generation_inference`: See [TGI](https://github.com/huggingface/text-generation-inference).
             - `inference_endpoints`: See [Inference Endpoints](https://huggingface.co/inference-endpoints).
             - `serverless_inference_api`: See
-            [Serverless Inference API - Inference Providers](https://huggingface.co/docs/inference-providers).
+            [Inference Providers](https://huggingface.co/docs/inference-providers/index).
         :param api_params:
             A dictionary with the following keys:
             - `model`: Hugging Face model ID. Required when `api_type` is `SERVERLESS_INFERENCE_API`.
@@ -468,7 +468,7 @@ class HuggingFaceAPIChatGenerator:
         if api_type == HFGenerationAPIType.SERVERLESS_INFERENCE_API:
             model = api_params.get("model")
             if model is None:
-                msg = "To use the Serverless Inference API, you need to specify the `model` parameter in `api_params`."
+                msg = "To use Hugging Face Inference Providers, you need to specify the `model` parameter in `api_params`."
                 raise ValueError(msg)
             model_or_url = model
         elif api_type in [HFGenerationAPIType.INFERENCE_ENDPOINTS, HFGenerationAPIType.TEXT_GENERATION_INFERENCE]:
