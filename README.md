@@ -4,14 +4,16 @@
 
 | Name                                                                                    |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |---------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/common/vllm/utils.py                                         |       22 |        0 |        6 |        0 |    100% |           |
+| src/haystack\_integrations/common/vllm/utils.py                                         |       26 |        0 |        6 |        0 |    100% |           |
 | src/haystack\_integrations/components/embedders/vllm/document\_embedder.py              |      126 |        2 |       32 |        2 |     97% |  245, 297 |
 | src/haystack\_integrations/components/embedders/vllm/multivector\_document\_embedder.py |      123 |        0 |       24 |        0 |    100% |           |
 | src/haystack\_integrations/components/embedders/vllm/multivector\_text\_embedder.py     |       68 |        0 |       14 |        0 |    100% |           |
+| src/haystack\_integrations/components/embedders/vllm/sparse\_document\_embedder.py      |      128 |        1 |       30 |        1 |     99% |       314 |
+| src/haystack\_integrations/components/embedders/vllm/sparse\_text\_embedder.py          |       60 |        0 |       12 |        0 |    100% |           |
 | src/haystack\_integrations/components/embedders/vllm/text\_embedder.py                  |       62 |        0 |       14 |        0 |    100% |           |
 | src/haystack\_integrations/components/generators/vllm/chat/chat\_generator.py           |      101 |        4 |       40 |        3 |     95% |89, 118-\>132, 402-\>396, 404-407 |
 | src/haystack\_integrations/components/rankers/vllm/ranker.py                            |      104 |        1 |       30 |        1 |     99% |       265 |
-| **TOTAL**                                                                               |  **606** |    **7** |  **160** |    **6** | **98%** |           |
+| **TOTAL**                                                                               |  **798** |    **8** |  **202** |    **7** | **98%** |           |
 
 
 ## Setup coverage badge
