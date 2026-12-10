@@ -272,6 +272,22 @@ class TestFAISSDocumentStore(
     # get_metadata_field_unique_values behavior (search term, pagination, meta-prefix handling, non-string
     # type preservation, filter restriction) is covered by the inherited GetMetadataFieldUniqueValuesTest mixin.
 
+    def test_unique_metadata_with_list_and_dict_values(self, document_store):
+        document_store.write_documents(
+            [
+                Document(content="a", meta={"tags": ["x", "y"], "info": {"k": 1}}),
+                Document(content="b", meta={"tags": ["x", "y"], "info": {"k": 1}}),
+                Document(content="c", meta={"tags": ["z"], "info": {"k": True}}),
+            ]
+        )
+
+        values, total = document_store.get_metadata_field_unique_values("meta.tags")
+        assert total == 2
+        assert values == [["x", "y"], ["z"]]
+
+        counts = document_store.count_unique_metadata_by_filter(filters={}, metadata_fields=["tags", "meta.info"])
+        assert counts == {"tags": 2, "meta.info": 2}
+
 
 @pytest.mark.parametrize("index_string", ["Flat", "HNSW32"])
 def test_search_scores_higher_for_closer_documents(index_string):

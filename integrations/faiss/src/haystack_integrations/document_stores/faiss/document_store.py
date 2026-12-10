@@ -20,6 +20,20 @@ import faiss
 logger = logging.getLogger(__name__)
 
 
+def _dedup_key(value: Any) -> Any:
+    """
+    Return a hashable key for comparing metadata values by type and value.
+
+    Nested values such as `[1]` and `[True]` remain distinct. Sequence order matters,
+    and dictionaries with the same entries compare equal regardless of insertion order.
+    """
+    if isinstance(value, (list, tuple)):
+        return (type(value), tuple(_dedup_key(item) for item in value))
+    if isinstance(value, dict):
+        return (dict, frozenset((key, _dedup_key(item)) for key, item in value.items()))
+    return (type(value), value)
+
+
 class FAISSDocumentStore:
     """
     A Document Store using FAISS for vector search and a simple JSON file for metadata storage.
@@ -520,12 +534,10 @@ class FAISSDocumentStore:
             search_term_lower = search_term.lower()
             values = [val for val in values if search_term_lower in str(val).lower()]
 
-        # Values of different types can be equal in Python (`1 == True`, `1 == 1.0`), so a plain set
-        # would silently merge them. Dedupe by (type, value) instead to keep them distinct.
-        seen: set[tuple[type, Any]] = set()
+        seen: set[Any] = set()
         unique_values = []
         for val in values:
-            dedup_key = (type(val), val)
+            dedup_key = _dedup_key(val)
             if dedup_key not in seen:
                 seen.add(dedup_key)
                 unique_values.append(val)
@@ -548,16 +560,14 @@ class FAISSDocumentStore:
         counts = {}
 
         for field in metadata_fields:
-            # Values of different types can be equal in Python (`1 == True`, `1 == 1.0`), so a plain
-            # set would silently merge them. Dedupe by (type, value) instead to keep them distinct.
-            unique_vals: set[tuple[type, Any]] = set()
+            unique_vals: set[Any] = set()
             for doc in filtered_docs:
                 val = FAISSDocumentStore._get_doc_value(doc, field)
                 if val is not None:
-                    unique_vals.add((type(val), val))
+                    unique_vals.add(_dedup_key(val))
             counts[field] = len(unique_vals)
 
-        return dict(counts)
+        return counts
 
     def to_dict(self) -> dict[str, Any]:
         """
