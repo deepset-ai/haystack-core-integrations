@@ -1,5 +1,22 @@
 # Changelog
 
+## [integrations/mirage-v0.1.0] - 2026-12-10
+
+### 🐛 Bug Fixes
+
+- Fix new issues raised by ruff 0.16.0 (#3670)
+- Standardize license files (#3771)
+- *(mirage)* [**breaking**] Support mirage-ai 0.1.0 and require Python 3.12 (#4367)
+
+### 🧪 Testing
+
+- Fix cohere, amazon_bedrock, mirage, and ollama tests under Haystack 3.0 (#3566)
+
+### 🧹 Chores
+
+- Re-standardize READMEs (#3768)
+
+
 ## [integrations/mirage-v0.0.1] - 2026-07-06
 
 ### 🚀 Features
