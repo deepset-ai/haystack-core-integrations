@@ -129,8 +129,7 @@ class FAISSDocumentStore:
         Helper to get the value a filter condition compares against.
 
         Fields starting with 'meta.' are resolved as nested paths, e.g. 'meta.author.team' reads
-        `doc.meta["author"]["team"]`. If a level is missing or is not a dictionary, the value is `None`,
-        matching the behavior of Haystack's reference filter implementation.
+        `doc.meta["author"]["team"]`. If a level is missing or is not a dictionary, the value is `None`.
         """
         if not field.startswith("meta."):
             return FAISSDocumentStore._get_doc_value(doc, field)
