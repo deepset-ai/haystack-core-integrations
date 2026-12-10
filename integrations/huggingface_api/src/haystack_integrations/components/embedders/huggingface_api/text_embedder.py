@@ -139,7 +139,10 @@ class HuggingFaceAPITextEmbedder:
         if api_type == HFEmbeddingAPIType.SERVERLESS_INFERENCE_API:
             model = api_params.get("model")
             if model is None:
-                msg = "To use Hugging Face Inference Providers, you need to specify the `model` parameter in `api_params`."
+                msg = (
+                    "To use Hugging Face Inference Providers, you need to specify the `model` parameter "
+                    "in `api_params`."
+                )
                 raise ValueError(msg)
             model_or_url = model
         elif api_type in [HFEmbeddingAPIType.INFERENCE_ENDPOINTS, HFEmbeddingAPIType.TEXT_EMBEDDINGS_INFERENCE]:

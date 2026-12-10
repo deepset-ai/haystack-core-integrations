@@ -468,7 +468,10 @@ class HuggingFaceAPIChatGenerator:
         if api_type == HFGenerationAPIType.SERVERLESS_INFERENCE_API:
             model = api_params.get("model")
             if model is None:
-                msg = "To use Hugging Face Inference Providers, you need to specify the `model` parameter in `api_params`."
+                msg = (
+                    "To use Hugging Face Inference Providers, you need to specify the `model` parameter "
+                    "in `api_params`."
+                )
                 raise ValueError(msg)
             model_or_url = model
         elif api_type in [HFGenerationAPIType.INFERENCE_ENDPOINTS, HFGenerationAPIType.TEXT_GENERATION_INFERENCE]:
