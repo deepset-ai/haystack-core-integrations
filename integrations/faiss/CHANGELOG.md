@@ -1,5 +1,11 @@
 # Changelog
 
+## [integrations/faiss-v3.2.1] - 2026-12-10
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Support list and dict metadata in unique value methods (#4424)
+
 ## [integrations/faiss-v3.2.0] - 2026-12-02
 
 ### 🐛 Bug Fixes
