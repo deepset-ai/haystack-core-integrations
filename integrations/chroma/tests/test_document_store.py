@@ -668,10 +668,6 @@ class TestDocumentStore(
     def test_comparison_less_than_equal_with_none(self, document_store, filterable_docs):
         pass
 
-    @pytest.mark.skip(reason="Chroma does not support not operator")
-    def test_not_operator(self, document_store, filterable_docs):
-        pass
-
     def test_search(self):
         document_store = ChromaDocumentStore()
         documents = [

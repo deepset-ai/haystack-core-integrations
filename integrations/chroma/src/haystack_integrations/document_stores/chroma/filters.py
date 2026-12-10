@@ -25,6 +25,20 @@ OPERATORS = {
     "not contains": "$not_contains",
 }
 
+# Chroma has no NOT, so a negated clause is rewritten with these complements.
+# Range operators are left out on purpose: Chroma's `$ne`, `$nin` and
+# `$not_contains` match documents that lack the field, which is what Haystack's
+# NOT expects, but `$lte`, `$gt` and the rest never match a missing field, so
+# negating `>` into `<=` would silently drop those documents.
+NEGATED_OPERATORS = {
+    "$eq": "$ne",
+    "$ne": "$eq",
+    "$in": "$nin",
+    "$nin": "$in",
+    "$contains": "$not_contains",
+    "$not_contains": "$contains",
+}
+
 
 @dataclass
 class ChromaFilter:
@@ -134,10 +148,35 @@ def _parse_logical_condition(condition: dict[str, Any]) -> dict[str, Any]:
     operator = condition["operator"]
     conditions = [_convert_filter_clause(c) for c in condition["conditions"]]
 
+    if operator == "NOT":
+        # NOT negates the conjunction of its conditions, so by De Morgan it becomes
+        # an OR of the negated conditions.
+        negated = [_negate_clause(c) for c in conditions]
+        return negated[0] if len(negated) == 1 else {"$or": negated}
     if operator not in OPERATORS:
         msg = f"Unknown operator {operator}"
         raise ChromaDocumentStoreFilterError(msg)
     return {OPERATORS[operator]: conditions}
+
+
+def _negate_clause(clause: dict[str, Any]) -> dict[str, Any]:
+    """
+    Rewrite a converted Chroma clause into its negation.
+    """
+    ((key, value),) = clause.items()
+    if key == "$and":
+        return {"$or": [_negate_clause(c) for c in value]}
+    if key == "$or":
+        return {"$and": [_negate_clause(c) for c in value]}
+
+    ((operator, operand),) = value.items()
+    if operator not in NEGATED_OPERATORS:
+        msg = (
+            f"The NOT operator can't be applied to '{operator}' on '{key}': Chroma can't match documents "
+            "that don't have the field, so the result would be incomplete."
+        )
+        raise ChromaDocumentStoreFilterError(msg)
+    return {key: {NEGATED_OPERATORS[operator]: operand}}
 
 
 def _parse_comparison_condition(condition: dict[str, Any]) -> dict[str, Any]:
