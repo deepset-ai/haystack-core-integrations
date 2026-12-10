@@ -102,6 +102,31 @@ class TestGitHubIssueCommenter:
         with pytest.raises(requests.RequestException):
             commenter.run(url="https://github.com/owner/repo/issues/123", comment="Test comment")
 
+    @pytest.mark.parametrize(("retry_attempts", "expected_requests"), [(-1, 1), (0, 1), (1, 2), (2, 3)])
+    @patch("requests.post")
+    def test_run_sends_one_request_plus_retry_attempts(self, mock_post, monkeypatch, retry_attempts, expected_requests):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+        mock_post.side_effect = requests.ConnectionError("reset")
+
+        commenter = GitHubIssueCommenter(retry_attempts=retry_attempts)
+        with pytest.raises(requests.ConnectionError):
+            commenter.run(url="https://github.com/owner/repo/issues/123", comment="Test comment")
+
+        assert mock_post.call_count == expected_requests
+
+    @patch("requests.post")
+    def test_run_retries_after_failed_request(self, mock_post, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+        ok = requests.Response()
+        ok.status_code = 201
+        mock_post.side_effect = [requests.ConnectionError("reset"), ok]
+
+        commenter = GitHubIssueCommenter(retry_attempts=1)
+        result = commenter.run(url="https://github.com/owner/repo/issues/123", comment="Test comment")
+
+        assert result["success"] is True
+        assert mock_post.call_count == 2
+
     def test_parse_github_url(self, monkeypatch):
         monkeypatch.setenv("GITHUB_TOKEN", "test-token")
 
