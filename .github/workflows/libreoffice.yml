@@ -106,7 +106,9 @@ jobs:
 
       - name: Install LibreOffice headless (macOS)
         if: runner.os == 'macOS'
-        run: brew install --cask libreoffice
+        run: |
+          brew update
+          brew install --cask libreoffice
 
       - name: Run unit tests
         run: hatch run test:unit-cov-retry
