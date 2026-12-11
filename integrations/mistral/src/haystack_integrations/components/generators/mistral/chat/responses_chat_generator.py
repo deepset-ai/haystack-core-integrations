@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import inspect
 from typing import Any, ClassVar
 
 from haystack import component, logging
@@ -162,6 +163,8 @@ class MistralResponsesChatGenerator(OpenAIResponsesChatGenerator):
             The serialized component as a dictionary.
         """
         data = super(MistralResponsesChatGenerator, self).to_dict()  # noqa: UP008
-        # `organization` is an OpenAI-only init parameter that this component does not accept
-        data["init_parameters"].pop("organization", None)
+        init_parameters = inspect.signature(type(self).__init__).parameters
+        data["init_parameters"] = {
+            key: value for key, value in data["init_parameters"].items() if key in init_parameters
+        }
         return data
