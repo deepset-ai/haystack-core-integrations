@@ -15,7 +15,7 @@ from haystack.components.generators.chat import OpenAIChatGenerator
 from haystack.components.retrievers.in_memory import InMemoryEmbeddingRetriever
 from haystack.dataclasses import ChatMessage
 from haystack.document_stores.in_memory import InMemoryDocumentStore
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, OpenAI
 from ragas.embeddings.base import BaseRagasEmbedding, BaseRagasEmbeddings, embedding_factory
 from ragas.llms import InstructorBaseRagasLLM, llm_factory
 from ragas.metrics.base import SimpleBaseMetric
@@ -370,7 +370,7 @@ class TestSerialization:
 @pytest.mark.integration
 class TestStandaloneEvaluationIntegration:
     def make_llm(self):
-        return llm_factory("gpt-4o-mini", client=AsyncOpenAI())
+        return llm_factory("gpt-4o-mini", client=OpenAI())
 
     def make_embeddings(self):
         return embedding_factory("openai", model="text-embedding-3-small", client=AsyncOpenAI())
