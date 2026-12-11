@@ -10,10 +10,10 @@
 | src/haystack\_integrations/components/embedders/google\_genai/text\_embedder.py                      |       64 |        0 |       12 |        0 |    100% |           |
 | src/haystack\_integrations/components/generators/google\_genai/chat/chat\_generator.py               |      188 |        0 |       46 |        1 |     99% | 430-\>432 |
 | src/haystack\_integrations/components/generators/google\_genai/chat/interactions\_chat\_generator.py |      124 |        0 |       28 |        3 |     98% |219-\>exit, 225-\>exit, 407-\>400 |
-| src/haystack\_integrations/components/generators/google\_genai/chat/interactions\_utils.py           |      255 |        6 |      134 |        6 |     97% |217-221, 230-231, 236-\>234, 246-247, 554-\>557, 566-\>568 |
-| src/haystack\_integrations/components/generators/google\_genai/chat/utils.py                         |      315 |       14 |      184 |       13 |     94% |235-236, 280-282, 290-\>299, 318-\>323, 362-364, 433-\>323, 496, 506-508, 595-\>569, 720-\>691, 785-\>791, 791-\>777, 801, 807 |
+| src/haystack\_integrations/components/generators/google\_genai/chat/interactions\_utils.py           |      258 |        6 |      136 |        6 |     97% |229-233, 242-243, 248-\>246, 258-259, 566-\>569, 578-\>580 |
+| src/haystack\_integrations/components/generators/google\_genai/chat/utils.py                         |      318 |       14 |      184 |       13 |     94% |238-239, 283-285, 293-\>302, 321-\>326, 366-368, 441-\>327, 504, 514-516, 603-\>577, 728-\>699, 793-\>799, 799-\>785, 809, 815 |
 | src/haystack\_integrations/token\_counters/google\_genai/token\_counter.py                           |       58 |        2 |       18 |        2 |     95% |146-147, 156-\>exit |
-| **TOTAL**                                                                                            | **1337** |   **37** |  **538** |   **38** | **96%** |           |
+| **TOTAL**                                                                                            | **1343** |   **37** |  **540** |   **38** | **96%** |           |
 
 
 ## Setup coverage badge
