@@ -45,14 +45,14 @@ class AIMLAPIChatGenerator(OpenAIChatGenerator):
 
     messages = [ChatMessage.from_user("What's Natural Language Processing?")]
 
-    client = AIMLAPIChatGenerator(model="openai/gpt-5-chat-latest")
+    client = AIMLAPIChatGenerator(model="openai/gpt-5.6-sol")
     response = client.run(messages)
     print(response)
 
     >>{'replies': [ChatMessage(_content='Natural Language Processing (NLP) is a branch of artificial intelligence
     >>that focuses on enabling computers to understand, interpret, and generate human language in a way that is
     >>meaningful and useful.', _role=<ChatRole.ASSISTANT: 'assistant'>, _name=None,
-    >>_meta={'model': 'openai/gpt-5-chat-latest', 'index': 0, 'finish_reason': 'stop',
+    >>_meta={'model': 'openai/gpt-5.6-sol', 'index': 0, 'finish_reason': 'stop',
     >>'usage': {'prompt_tokens': 15, 'completion_tokens': 36, 'total_tokens': 51}})]}
     ```
     """
@@ -61,7 +61,7 @@ class AIMLAPIChatGenerator(OpenAIChatGenerator):
         self,
         *,
         api_key: Secret = Secret.from_env_var("AIMLAPI_API_KEY"),
-        model: str = "openai/gpt-5-chat-latest",
+        model: str = "openai/gpt-5.6-sol",
         streaming_callback: StreamingCallbackT | None = None,
         api_base_url: str | None = "https://api.aimlapi.com/v1",
         generation_kwargs: dict[str, Any] | None = None,
@@ -74,7 +74,7 @@ class AIMLAPIChatGenerator(OpenAIChatGenerator):
         """
         Creates an instance of AIMLAPIChatGenerator.
 
-        Unless specified otherwise, the default model is `openai/gpt-5-chat-latest`.
+        Unless specified otherwise, the default model is `openai/gpt-5.6-sol`.
 
         :param api_key:
             The AIMLAPI API key.

@@ -37,7 +37,7 @@ class TestAIMLAPIChatGenerator:
         monkeypatch.setenv("AIMLAPI_API_KEY", "test-api-key")
         component = AIMLAPIChatGenerator()
         assert component.api_key.resolve_value() == "test-api-key"
-        assert component.model == "openai/gpt-5-chat-latest"
+        assert component.model == "openai/gpt-5.6-sol"
         assert component.api_base_url == "https://api.aimlapi.com/v1"
         assert component.streaming_callback is None
         assert not component.generation_kwargs
@@ -45,13 +45,13 @@ class TestAIMLAPIChatGenerator:
     def test_init_with_parameters(self):
         component = AIMLAPIChatGenerator(
             api_key=Secret.from_token("test-api-key"),
-            model="openai/gpt-5-chat-latest",
+            model="openai/gpt-6-luna",
             streaming_callback=print_streaming_chunk,
             api_base_url="test-base-url",
             generation_kwargs={"max_tokens": 10, "some_test_param": "test-params"},
         )
         assert component.api_key.resolve_value() == "test-api-key"
-        assert component.model == "openai/gpt-5-chat-latest"
+        assert component.model == "openai/gpt-6-luna"
         assert component.streaming_callback is print_streaming_chunk
         assert component.generation_kwargs == {"max_tokens": 10, "some_test_param": "test-params"}
 
@@ -67,7 +67,7 @@ class TestAIMLAPIChatGenerator:
 
         expected_params = {
             "api_key": {"env_vars": ["AIMLAPI_API_KEY"], "strict": True, "type": "env_var"},
-            "model": "openai/gpt-5-chat-latest",
+            "model": "openai/gpt-5.6-sol",
             "streaming_callback": None,
             "api_base_url": "https://api.aimlapi.com/v1",
             "generation_kwargs": {},
@@ -85,7 +85,7 @@ class TestAIMLAPIChatGenerator:
         monkeypatch.setenv("ENV_VAR", "test-api-key")
         component = AIMLAPIChatGenerator(
             api_key=Secret.from_env_var("ENV_VAR"),
-            model="openai/gpt-5-chat-latest",
+            model="openai/gpt-6-luna",
             streaming_callback=print_streaming_chunk,
             api_base_url="test-base-url",
             generation_kwargs={"max_tokens": 10, "some_test_param": "test-params"},
@@ -104,7 +104,7 @@ class TestAIMLAPIChatGenerator:
 
         expected_params = {
             "api_key": {"env_vars": ["ENV_VAR"], "strict": True, "type": "env_var"},
-            "model": "openai/gpt-5-chat-latest",
+            "model": "openai/gpt-6-luna",
             "api_base_url": "test-base-url",
             "streaming_callback": "haystack.components.generators.utils.print_streaming_chunk",
             "generation_kwargs": {"max_tokens": 10, "some_test_param": "test-params"},
@@ -124,7 +124,7 @@ class TestAIMLAPIChatGenerator:
             "type": ("haystack_integrations.components.generators.aimlapi.chat.chat_generator.AIMLAPIChatGenerator"),
             "init_parameters": {
                 "api_key": {"env_vars": ["AIMLAPI_API_KEY"], "strict": True, "type": "env_var"},
-                "model": "openai/gpt-5-chat-latest",
+                "model": "openai/gpt-6-luna",
                 "api_base_url": "test-base-url",
                 "streaming_callback": "haystack.components.generators.utils.print_streaming_chunk",
                 "generation_kwargs": {"max_tokens": 10, "some_test_param": "test-params"},
@@ -136,7 +136,7 @@ class TestAIMLAPIChatGenerator:
             },
         }
         component = AIMLAPIChatGenerator.from_dict(data)
-        assert component.model == "openai/gpt-5-chat-latest"
+        assert component.model == "openai/gpt-6-luna"
         assert component.streaming_callback is print_streaming_chunk
         assert component.api_base_url == "test-base-url"
         assert component.generation_kwargs == {"max_tokens": 10, "some_test_param": "test-params"}
@@ -171,13 +171,13 @@ class TestAIMLAPIChatGenerator:
     @pytest.mark.integration
     def test_live_run(self):
         chat_messages = [ChatMessage.from_user("What's the capital of France")]
-        component = AIMLAPIChatGenerator(model="openai/gpt-5-nano-2025-08-07")
+        component = AIMLAPIChatGenerator(model="openai/gpt-6-luna")
         results = component.run(chat_messages)
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert message.text
         assert "Paris" in message.text
-        assert "gpt-5-nano" in message.meta["model"]
+        assert "gpt-6-luna" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
     @pytest.mark.skipif(
@@ -196,7 +196,7 @@ class TestAIMLAPIChatGenerator:
                 self.responses += chunk.content if chunk.content else ""
 
         callback = Callback()
-        component = AIMLAPIChatGenerator(streaming_callback=callback, model="openai/gpt-5-nano-2025-08-07")
+        component = AIMLAPIChatGenerator(streaming_callback=callback, model="openai/gpt-6-luna")
         results = component.run([ChatMessage.from_user("What's the capital of France?")])
 
         assert len(results["replies"]) == 1
@@ -204,7 +204,7 @@ class TestAIMLAPIChatGenerator:
         assert message.text
         assert "Paris" in message.text
 
-        assert "gpt-5-nano" in message.meta["model"]
+        assert "gpt-6-luna" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
         assert callback.counter > 1
@@ -220,7 +220,7 @@ class TestAIMLAPIChatGenerator:
         Integration test that the AIMLAPIChatGenerator component can run with tools and get a response.
         """
         initial_messages = [ChatMessage.from_user("What's the weather like in Paris and Berlin?")]
-        component = AIMLAPIChatGenerator(tools=tools, model="openai/gpt-5-nano-2025-08-07")
+        component = AIMLAPIChatGenerator(tools=tools, model="openai/gpt-6-luna")
         results = component.run(messages=initial_messages, generation_kwargs={"tool_choice": "auto"})
 
         assert len(results["replies"]) == 1
@@ -267,7 +267,7 @@ class TestAIMLAPIChatGenerator:
         Integration test that the AIMLAPIChatGenerator component can run with tools and streaming.
         """
         component = AIMLAPIChatGenerator(
-            tools=tools, streaming_callback=print_streaming_chunk, model="openai/gpt-5-nano-2025-08-07"
+            tools=tools, streaming_callback=print_streaming_chunk, model="openai/gpt-6-luna"
         )
         results = component.run(
             [ChatMessage.from_user("What's the weather like in Paris and Berlin?")],
@@ -302,7 +302,7 @@ class TestAIMLAPIChatGenerator:
         """
         Test that the AIMLAPIChatGenerator component can drive tool calls in an Agent
         """
-        agent = Agent(chat_generator=AIMLAPIChatGenerator(model="openai/gpt-5-mini-2025-08-07"), tools=tools)
+        agent = Agent(chat_generator=AIMLAPIChatGenerator(model="openai/gpt-6-luna"), tools=tools)
         result = agent.run(messages=[ChatMessage.from_user("What's the weather like in Paris?")])
 
         tool_results = [msg.tool_call_result.result for msg in result["messages"] if msg.tool_call_result]
