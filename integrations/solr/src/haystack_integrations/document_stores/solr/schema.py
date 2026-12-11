@@ -227,6 +227,7 @@ def schema_payload(
     existing_fields: set[str],
     existing_dynamic_fields: set[str],
     vector_field_type_params: dict[str, Any] | None = None,
+    content_field_type: str = "text_general",
 ) -> dict[str, Any]:
     """
     Build an idempotent Schema API payload creating only what the core is missing.
@@ -239,6 +240,8 @@ def schema_payload(
     :param vector_field_type_params: extra attributes for the vector field type, for example
         `{"hnswM": 32}` on Solr 10 or `{"hnswMaxConnections": 32}` on Solr 9. Left unset by default so
         that one payload is valid on both major versions, which renamed these attributes.
+    :param content_field_type: Solr field type of the `content` field, for example `text_it` for
+        Italian stemming and elision. Must already be defined in the core's schema.
     :returns: the Schema API payload. Empty when the core already has everything.
     """
     payload: dict[str, Any] = {}
@@ -254,7 +257,7 @@ def schema_payload(
         }
 
     wanted_fields = [
-        {"name": CONTENT_FIELD, "type": "text_general", "indexed": True, "stored": True, "multiValued": False},
+        {"name": CONTENT_FIELD, "type": content_field_type, "indexed": True, "stored": True, "multiValued": False},
         {"name": EMBEDDING_FIELD, "type": vector_type, "indexed": True, "stored": True},
         {"name": BLOB_FIELD, "type": "string", "indexed": False, "stored": True, "multiValued": False},
     ]

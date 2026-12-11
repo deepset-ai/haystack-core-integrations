@@ -112,6 +112,7 @@ class TestSerialization:
             similarity_function="dot_product",
             return_embedding=True,
             batch_size=7,
+            content_field_type="text_it",
             auth=(
                 Secret.from_env_var("SOLR_USERNAME", strict=False),
                 Secret.from_env_var("SOLR_PASSWORD", strict=False),
@@ -124,6 +125,7 @@ class TestSerialization:
         assert restored._similarity_function == "dot_product"
         assert restored._return_embedding is True
         assert restored._batch_size == 7
+        assert restored._content_field_type == "text_it"
         assert all(isinstance(value, Secret) for value in restored._auth)
 
     def test_extra_kwargs_reach_the_http_client(self):
@@ -220,6 +222,20 @@ class TestCoreAndSchemaChecks:
 
     def test_absent_embedding_field_is_fine(self):
         SolrDocumentStore(auth=None)._verify_vector_field({"schema": {"fields": [], "fieldTypes": []}})
+
+    @pytest.mark.parametrize(
+        ("fields", "warns"),
+        [
+            ([{"name": "content", "type": "text_general"}], True),
+            ([{"name": "content", "type": "text_it"}], False),
+            ([], False),
+        ],
+    )
+    def test_content_field_type_mismatch_warns(self, fields, warns, caplog):
+        """The store only adds missing fields, so a different existing type would otherwise go unnoticed."""
+        store = SolrDocumentStore(content_field_type="text_it", auth=None)
+        store._warn_on_content_field_type_mismatch({"schema": {"fields": fields}})
+        assert ("already has a 'content' field" in caplog.text) is warns
 
     def test_schemaless_guessing_is_disabled(self):
         assert SolrDocumentStore._disable_schemaless_payload() == {
@@ -699,6 +715,23 @@ class TestBootstrap:
         store.count_documents()
         store.count_documents()
         assert sum(path.endswith("/admin/info/system") for path in paths) == 1
+
+    def test_content_field_is_created_with_the_configured_type(self):
+        """
+        Checked at the Schema API rather than end to end: the test cores share one configset, and with it
+        one managed schema, so whichever core creates `content` first decides its type for all of them.
+        """
+        posted: list[dict] = []
+        recording_handler = self._recording_handler([])
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST" and request.url.path.endswith("/schema"):
+                posted.append(json.loads(request.content))
+            return recording_handler(request)
+
+        _mock_store(handler, content_field_type="text_it").count_documents()
+        content_field = next(field for field in posted[0]["add-field"] if field["name"] == "content")
+        assert content_field["type"] == "text_it"
 
 
 class TestInputValidation:
