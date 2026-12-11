@@ -1,6 +1,12 @@
 from unittest.mock import MagicMock
 
 import pytest
+from cohere import ChatContentDeltaEventDelta as ContentDeltaDelta
+from cohere import ChatContentDeltaEventDeltaMessage as ContentDeltaMsg
+from cohere import ChatContentDeltaEventDeltaMessageContent as ContentDeltaContent
+from cohere import ChatContentStartEventDelta as ContentStartDelta
+from cohere import ChatContentStartEventDeltaMessage as ContentStartMsg
+from cohere import ChatContentStartEventDeltaMessageContent as ContentStartContent
 from cohere import ChatMessageEndEventDelta as MsgEndDelta
 from cohere import ChatMessageStartEventDelta as MsgStartDelta
 from cohere import ChatMessageStartEventDeltaMessage as MsgStartDeltaMsg
@@ -12,6 +18,9 @@ from cohere import ChatToolCallStartEventDelta as ToolCallStartDelta
 from cohere import ChatToolCallStartEventDeltaMessage as ToolCallStartMsg
 from cohere import ChatToolPlanDeltaEventDelta as ToolPlanDelta
 from cohere import ChatToolPlanDeltaEventDeltaMessage as ToolPlanDeltaMsg
+from cohere import ContentDeltaV2ChatStreamResponse as ContentDeltaStream
+from cohere import ContentEndV2ChatStreamResponse as ContentEndStream
+from cohere import ContentStartV2ChatStreamResponse as ContentStartStream
 from cohere import MessageEndV2ChatStreamResponse as MsgEndStream
 from cohere import MessageStartV2ChatStreamResponse as MsgStartStream
 from cohere import ToolCallDeltaV2ChatStreamResponse as ToolCallDeltaStream
@@ -23,7 +32,7 @@ from cohere import ToolPlanDeltaV2ChatStreamResponse as ToolPlanDeltaStream
 from cohere import Usage, UsageTokens
 from cohere import UsageBilledUnits as BilledUnits
 from haystack import dataclasses
-from haystack.dataclasses import ChatMessage, ComponentInfo, StreamingChunk, ToolCallDelta
+from haystack.dataclasses import ChatMessage, ComponentInfo, ReasoningContent, StreamingChunk, ToolCallDelta
 
 from haystack_integrations.components.generators.cohere.chat.chat_generator import (
     _convert_cohere_chunk_to_streaming_chunk,
@@ -468,3 +477,55 @@ class TestCohereChunkConversion:
         )
 
         assert chat_message.meta["citations"] == [citation]
+
+    def test_parse_streaming_response_with_reasoning(self):
+        def content_start(kind: str) -> ContentStartStream:
+            return ContentStartStream(
+                type="content-start",
+                index=0,
+                delta=ContentStartDelta(message=ContentStartMsg(content=ContentStartContent(type=kind))),
+            )
+
+        def content_delta(*, thinking: str | None = None, text: str | None = None) -> ContentDeltaStream:
+            return ContentDeltaStream(
+                type="content-delta",
+                index=0,
+                delta=ContentDeltaDelta(
+                    message=ContentDeltaMsg(content=ContentDeltaContent(thinking=thinking, text=text))
+                ),
+            )
+
+        cohere_chunks = [
+            MsgStartStream(
+                type="message-start", id="1", delta=MsgStartDelta(message=MsgStartDeltaMsg(role="assistant"))
+            ),
+            content_start("thinking"),
+            content_delta(thinking="The area is"),
+            content_delta(thinking=" pi * r^2."),
+            ContentEndStream(type="content-end", index=0),
+            content_start("text"),
+            content_delta(text="About"),
+            content_delta(text=" 153.94."),
+            ContentEndStream(type="content-end", index=1),
+            MsgEndStream(type="message-end", delta=MsgEndDelta(finish_reason="COMPLETE")),
+        ]
+        streaming_chunks: list[StreamingChunk] = []
+
+        chat_message = _parse_streaming_response(
+            iter(cohere_chunks),
+            model="command-a-reasoning-08-2025",
+            streaming_callback=streaming_chunks.append,
+            component_info=ComponentInfo(type="type"),
+        )
+
+        reasoning_chunks = [chunk for chunk in streaming_chunks if chunk.reasoning]
+        assert [chunk.reasoning.reasoning_text for chunk in reasoning_chunks] == ["The area is", " pi * r^2."]
+        assert [chunk.start for chunk in reasoning_chunks] == [True, False]
+        assert all(chunk.content == "" for chunk in reasoning_chunks)
+        text_chunks = [chunk for chunk in streaming_chunks if chunk.content]
+        assert [chunk.start for chunk in text_chunks] == [True, False]
+        assert reasoning_chunks[0].index != text_chunks[0].index
+
+        assert chat_message.reasoning == ReasoningContent(reasoning_text="The area is pi * r^2.")
+        assert chat_message.text == "About 153.94."
+        assert chat_message.meta["finish_reason"] == "stop"
