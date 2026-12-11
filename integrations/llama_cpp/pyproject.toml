@@ -48,6 +48,9 @@ git_describe_command = 'git describe --tags --match="integrations/llama_cpp-v[0-
 
 [tool.hatch.envs.default]
 installer = "uv"
+# Don't install the project here: llama-cpp-python builds from source, which exceeds the API reference workflow's
+# time limit. haystack-pydoc-tools and ruff only parse the source.
+skip-install = true
 dependencies = ["haystack-pydoc-tools", "ruff"]
 [tool.hatch.envs.default.scripts]
 docs = ["haystack-pydoc pydoc/config_docusaurus.yml"]
@@ -55,6 +58,7 @@ fmt = "ruff check --fix {args}; ruff format {args}"
 fmt-check = "ruff check {args} && ruff format --check {args}"
 
 [tool.hatch.envs.test]
+skip-install = false
 dependencies = [
     "pytest",
     "pytest-asyncio",
