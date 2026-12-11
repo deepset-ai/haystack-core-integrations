@@ -326,7 +326,7 @@ class MCPClient(ABC):
                     message = f"Tool '{tool_name}' returned an error: {result.content!s}"
                     raise MCPInvocationError(message=message, tool_name=tool_name)
                 return result.model_dump_json(by_alias=True)
-            except MCPError:
+            except (MCPError, MCPInvocationError):
                 # Re-raise specific MCP errors directly (these are not connection issues)
                 raise
             except Exception as e:
@@ -1185,7 +1185,7 @@ class MCPTool(Tool):
                 return _extract_first_text_element(result)
 
             return result
-        except (MCPError, TimeoutError) as e:
+        except (MCPError, MCPInvocationError, TimeoutError) as e:
             logger.debug(f"TOOL: Known error during invoke of '{self.name}': {e!s}")
             # Pass through known errors
             raise
@@ -1220,7 +1220,7 @@ class MCPTool(Tool):
             message = f"Tool invocation timed out after {self._invocation_timeout} seconds"
             raise TimeoutError(message) from e
         except Exception as e:
-            if isinstance(e, MCPError):
+            if isinstance(e, MCPError | MCPInvocationError):
                 raise
             message = f"Failed to invoke tool '{self.name}' with args: {kwargs} , got error: {e!s}"
             raise MCPInvocationError(message, self.name, kwargs) from e

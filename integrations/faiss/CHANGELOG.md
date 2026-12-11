@@ -1,5 +1,15 @@
 # Changelog
 
+## [integrations/faiss-v4.0.0] - 2026-12-10
+
+### 🐛 Bug Fixes
+
+- *(faiss)* [**breaking**] Resolve nested meta fields in filters (#4397)
+- *(faiss)* Support list and dict metadata in unique value methods (#4424)
+
+### 🌀 Miscellaneous
+
+
 ## [integrations/faiss-v3.2.1] - 2026-12-10
 
 ### 🐛 Bug Fixes
