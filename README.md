@@ -12,12 +12,12 @@
 | src/haystack\_integrations/components/embedders/amazon\_bedrock/document\_embedder.py          |      116 |        6 |       30 |        2 |     95% |188, 242-244, 279-280 |
 | src/haystack\_integrations/components/embedders/amazon\_bedrock/document\_image\_embedder.py   |      142 |        4 |       40 |        2 |     97% |296-297, 304-308 |
 | src/haystack\_integrations/components/embedders/amazon\_bedrock/text\_embedder.py              |       77 |        3 |       24 |        3 |     94% |162, 164-\>175, 195-196 |
-| src/haystack\_integrations/components/generators/amazon\_bedrock/chat/chat\_generator.py       |      214 |       11 |       64 |        2 |     95% |655-656, 737-742, 752-754 |
+| src/haystack\_integrations/components/generators/amazon\_bedrock/chat/chat\_generator.py       |      215 |       11 |       64 |        2 |     95% |660-661, 743-748, 758-760 |
 | src/haystack\_integrations/components/generators/amazon\_bedrock/chat/utils.py                 |      352 |        8 |      214 |       19 |     95% |102, 141, 286-287, 316-\>314, 422-423, 468-469, 519-\>521, 570-\>634, 572-\>634, 604-\>590, 607-\>590, 610-\>608, 616-\>623, 619-\>623, 661-\>744, 705-\>744, 735-\>737, 741-\>744, 785-\>792 |
 | src/haystack\_integrations/components/rankers/amazon\_bedrock/ranker.py                        |       89 |        0 |       18 |        0 |    100% |           |
 | src/haystack\_integrations/components/retrievers/amazon\_bedrock/knowledge\_base\_retriever.py |       91 |       21 |       28 |        4 |     67% |27-38, 166-\>208, 188-202, 204-206 |
 | src/haystack\_integrations/token\_counters/amazon\_bedrock/token\_counter.py                   |       65 |        2 |       14 |        1 |     96% |   151-152 |
-| **TOTAL**                                                                                      | **1342** |   **58** |  **466** |   **34** | **94%** |           |
+| **TOTAL**                                                                                      | **1343** |   **58** |  **466** |   **34** | **94%** |           |
 
 
 ## Setup coverage badge
