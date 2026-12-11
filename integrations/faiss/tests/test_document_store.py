@@ -86,11 +86,12 @@ class TestFAISSDocumentStoreUnit:
     @pytest.mark.parametrize(
         "change",
         [
-            pytest.param(lambda ds: ds.delete_documents(["a", "missing"]), id="delete_documents"),
+            pytest.param(lambda ds: ds.delete_documents(["m", "a", "missing"]), id="delete_documents"),
             pytest.param(
                 lambda ds: ds.write_documents(
                     [
                         Document(id="c", content="c", embedding=[1.0, 1.0]),
+                        Document(id="m", content="m2"),
                         Document(id="b", content="b2", embedding=[0.5, 0.5]),
                     ],
                     policy=DuplicatePolicy.OVERWRITE,
@@ -100,34 +101,38 @@ class TestFAISSDocumentStoreUnit:
         ],
     )
     def test_index_without_remove_ids_raises_and_leaves_store_unchanged(self, change):
-        # HNSW indexes don't implement remove_ids
+        # HNSW indexes don't implement remove_ids. "m" has no embedding, so it has no vector to remove.
         ds = FAISSDocumentStore(embedding_dim=2, index_string="HNSW32")
         ds.write_documents(
             [
                 Document(id="a", content="a", embedding=[1.0, 0.0]),
                 Document(id="b", content="b", embedding=[0.0, 1.0]),
+                Document(id="m", content="m"),
             ]
         )
 
         with pytest.raises(DocumentStoreError, match="Could not remove embeddings"):
             change(ds)
 
-        assert {doc.id: doc.content for doc in ds.filter_documents()} == {"a": "a", "b": "b"}
+        assert {doc.id: doc.content for doc in ds.filter_documents()} == {"a": "a", "b": "b", "m": "m"}
         assert ds.index.ntotal == 2
         assert [doc.id for doc in ds.search([1.0, 0.0], top_k=2)] == ["a", "b"]
 
-    def test_write_documents_overwrite_repeated_new_id_on_index_without_remove_ids(self):
-        # The earlier copy's vector is not in the index yet, so nothing has to be removed from it
-        ds = FAISSDocumentStore(embedding_dim=2, index_string="HNSW32")
+    @pytest.mark.parametrize("index_string", ["Flat", "HNSW32"])
+    def test_write_documents_overwrite_repeated_new_id_in_batch(self, index_string):
+        # The earlier copy's vector is not in the index yet, so nothing has to be removed from it,
+        # and the later copy is stored after the documents written before it
+        ds = FAISSDocumentStore(embedding_dim=2, index_string=index_string)
         ds.write_documents([Document(id="b", content="b", embedding=[5.0, 5.0])])
         docs = [
             Document(id="a", content="old", embedding=[0.0, 0.0]),
+            Document(id="c", content="c", embedding=[9.0, 9.0]),
             Document(id="a", content="new", embedding=[0.1, 0.1]),
         ]
         ds.write_documents(docs, policy=DuplicatePolicy.OVERWRITE)
 
-        assert ds.count_documents() == 2
-        assert ds.index.ntotal == 2
+        assert [doc.id for doc in ds.filter_documents()] == ["b", "c", "a"]
+        assert ds.index.ntotal == 3
         results = ds.search([0.0, 0.0], top_k=2)
         assert [(doc.id, doc.content) for doc in results] == [("a", "new"), ("b", "b")]
 

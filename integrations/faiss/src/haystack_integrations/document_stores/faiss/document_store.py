@@ -203,8 +203,10 @@ class FAISSDocumentStore:
             if policy == DuplicatePolicy.SKIP and doc.id in self.documents:
                 continue
 
-            # Only an earlier copy from this batch can still be here, and its vector is not in the index yet
+            # Only an earlier copy from this batch can still be here, and its vector is not in the index yet.
+            # Drop it entirely, so the new copy is stored after the documents written before it.
             if doc.id in self.documents:
+                del self.documents[doc.id]
                 pending_vectors.pop(doc.id, None)
                 earlier_int_id = self.inverse_id_map.pop(doc.id, None)
                 if earlier_int_id is not None:
