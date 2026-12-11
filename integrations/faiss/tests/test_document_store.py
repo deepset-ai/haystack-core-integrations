@@ -84,6 +84,69 @@ class TestFAISSDocumentStoreUnit:
         assert results[0].content == "new"
 
     @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param(lambda ds: ds.delete_documents(["a", "missing"]), id="delete_documents"),
+            pytest.param(
+                lambda ds: ds.write_documents(
+                    [
+                        Document(id="c", content="c", embedding=[1.0, 1.0]),
+                        Document(id="b", content="b2", embedding=[0.5, 0.5]),
+                    ],
+                    policy=DuplicatePolicy.OVERWRITE,
+                ),
+                id="write_documents_overwrite",
+            ),
+        ],
+    )
+    def test_index_without_remove_ids_raises_and_leaves_store_unchanged(self, change):
+        # HNSW indexes don't implement remove_ids
+        ds = FAISSDocumentStore(embedding_dim=2, index_string="HNSW32")
+        ds.write_documents(
+            [
+                Document(id="a", content="a", embedding=[1.0, 0.0]),
+                Document(id="b", content="b", embedding=[0.0, 1.0]),
+            ]
+        )
+
+        with pytest.raises(DocumentStoreError, match="Could not remove embeddings"):
+            change(ds)
+
+        assert {doc.id: doc.content for doc in ds.filter_documents()} == {"a": "a", "b": "b"}
+        assert ds.index.ntotal == 2
+        assert [doc.id for doc in ds.search([1.0, 0.0], top_k=2)] == ["a", "b"]
+
+    def test_write_documents_overwrite_repeated_new_id_on_index_without_remove_ids(self):
+        # The earlier copy's vector is not in the index yet, so nothing has to be removed from it
+        ds = FAISSDocumentStore(embedding_dim=2, index_string="HNSW32")
+        ds.write_documents([Document(id="b", content="b", embedding=[5.0, 5.0])])
+        docs = [
+            Document(id="a", content="old", embedding=[0.0, 0.0]),
+            Document(id="a", content="new", embedding=[0.1, 0.1]),
+        ]
+        ds.write_documents(docs, policy=DuplicatePolicy.OVERWRITE)
+
+        assert ds.count_documents() == 2
+        assert ds.index.ntotal == 2
+        results = ds.search([0.0, 0.0], top_k=2)
+        assert [(doc.id, doc.content) for doc in results] == [("a", "new"), ("b", "b")]
+
+    def test_delete_and_overwrite_remove_old_vectors_on_flat_index(self):
+        ds = FAISSDocumentStore(embedding_dim=2, index_string="Flat")
+        ds.write_documents(
+            [
+                Document(id="a", content="a", embedding=[1.0, 0.0]),
+                Document(id="b", content="b", embedding=[0.0, 1.0]),
+            ]
+        )
+
+        ds.delete_documents(["a", "missing"])
+        ds.write_documents([Document(id="b", content="b2", embedding=[1.0, 0.0])], policy=DuplicatePolicy.OVERWRITE)
+
+        assert ds.index.ntotal == 1
+        assert [(doc.id, doc.content) for doc in ds.search([1.0, 0.0], top_k=2)] == [("b", "b2")]
+
+    @pytest.mark.parametrize(
         ("filters", "error_match"),
         [
             ({"operator": "OR"}, "Missing 'conditions' for OR operator"),
