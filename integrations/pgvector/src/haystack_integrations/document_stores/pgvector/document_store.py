@@ -1603,10 +1603,13 @@ class PgvectorDocumentStore:
             score=score_definition,
         )
 
-        sql_where_clause: Composed | SQL = SQL("")
+        # Documents without an embedding have no distance to the query: exclude them instead of letting
+        # PostgreSQL sort the NULL distances last and return them (with `score=None`) when `top_k` is large enough.
+        sql_where_clause: Composed | SQL = SQL(" WHERE embedding IS NOT NULL")
         params = ()
         if filters:
-            sql_where_clause, params = _convert_filters_to_where_clause_and_params(filters)
+            filters_where_clause, params = _convert_filters_to_where_clause_and_params(filters, operator="AND")
+            sql_where_clause = sql_where_clause + filters_where_clause
 
         sql_sort = SQL(" ORDER BY {order_by} ASC LIMIT {top_k}").format(
             top_k=SQLLiteral(top_k),

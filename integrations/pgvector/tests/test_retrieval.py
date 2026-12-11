@@ -80,6 +80,26 @@ class TestEmbeddingRetrieval:
         assert results[1].content == "2nd best document (l2 dist)"
         assert results[0].score < results[1].score
 
+    @pytest.mark.parametrize("vector_function", ["cosine_similarity", "inner_product", "l2_distance"])
+    @pytest.mark.parametrize("filters", [None, {"field": "meta.group", "operator": "==", "value": "a"}])
+    def test_embedding_retrieval_skips_documents_without_embedding(
+        self, document_store: PgvectorDocumentStore, vector_function, filters
+    ):
+        docs = [
+            Document(content="with embedding 1", embedding=[0.1] * 768, meta={"group": "a"}),
+            Document(content="with embedding 2", embedding=[0.2] * 768, meta={"group": "a"}),
+            Document(content="without embedding", meta={"group": "a"}),
+            Document(content="without embedding, other group", meta={"group": "b"}),
+        ]
+        document_store.write_documents(docs)
+
+        results = document_store._embedding_retrieval(
+            query_embedding=[0.1] * 768, top_k=10, filters=filters, vector_function=vector_function
+        )
+
+        assert {doc.content for doc in results} == {"with embedding 1", "with embedding 2"}
+        assert all(doc.score is not None for doc in results)
+
     @pytest.mark.parametrize("document_store", ["document_store", "document_store_w_hnsw_index"], indirect=True)
     def test_embedding_retrieval_with_filters(self, document_store: PgvectorDocumentStore):
         docs = [Document(content=f"Document {i}", embedding=rand(768).tolist()) for i in range(10)]
