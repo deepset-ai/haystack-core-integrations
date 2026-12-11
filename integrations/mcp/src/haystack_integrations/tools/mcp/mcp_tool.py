@@ -326,7 +326,7 @@ class MCPClient(ABC):
                     message = f"Tool '{tool_name}' returned an error: {result.content!s}"
                     raise MCPInvocationError(message=message, tool_name=tool_name)
                 return result.model_dump_json(by_alias=True)
-            except MCPError:
+            except (MCPError, MCPInvocationError):
                 # Re-raise specific MCP errors directly (these are not connection issues)
                 raise
             except Exception as e:
