@@ -29,6 +29,18 @@ SUPPORTED_TYPES_FOR_METADATA_VALUES = str, int, float, bool
 SUPPORTED_METADATA_VALUES_TYPE = str | int | float | bool
 
 
+def _dedup_key(value: Any) -> Any:
+    """
+    Return a hashable key for comparing metadata values by type and value.
+
+    Chroma can store list metadata, and lists are not hashable, so they are keyed by the
+    keys of their items. Nested values such as `[1]` and `[True]` remain distinct.
+    """
+    if isinstance(value, (list, tuple)):
+        return (type(value), tuple(_dedup_key(item) for item in value))
+    return (type(value), value)
+
+
 class ChromaDocumentStore:
     """
     A document store using [Chroma](https://docs.trychroma.com/) as the backend.
@@ -300,7 +312,11 @@ class ChromaDocumentStore:
 
         unique_counts = {}
         for field in normalized_fields:
-            values = {meta.get(field) for meta in metadatas if meta and field in meta and meta.get(field) is not None}
+            values = {
+                _dedup_key(meta.get(field))
+                for meta in metadatas
+                if meta and field in meta and meta.get(field) is not None
+            }
             unique_counts[field] = len(values)
 
         return unique_counts
@@ -403,7 +419,7 @@ class ChromaDocumentStore:
             value = meta.get(field_name)
             if value is None:
                 continue
-            dedup_key = (type(value), value)
+            dedup_key = _dedup_key(value)
             if dedup_key not in seen:
                 seen.add(dedup_key)
                 unique_values.append(value)
