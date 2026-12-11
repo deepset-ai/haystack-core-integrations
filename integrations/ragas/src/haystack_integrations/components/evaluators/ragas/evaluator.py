@@ -22,14 +22,16 @@ class RagasEvaluator:
     This component supports the modern Ragas metrics API (`ragas.metrics.collections`).
     Each metric must be a `SimpleBaseMetric` instance with its LLM configured at construction time.
 
+    Use `OpenAI` for the LLM with `run()` or share `AsyncOpenAI` with `run_async()` on the same event loop.
+
     Usage example:
     ```python
-    from openai import AsyncOpenAI
+    from openai import OpenAI
     from ragas.llms import llm_factory
     from ragas.metrics.collections import Faithfulness
     from haystack_integrations.components.evaluators.ragas import RagasEvaluator
 
-    client = AsyncOpenAI()
+    client = OpenAI()
     llm = llm_factory("gpt-4o-mini", client=client)
 
     evaluator = RagasEvaluator(
@@ -43,7 +45,7 @@ class RagasEvaluator:
             " like Ronaldo and Messi, drawing a followership of more than 4"
             " billion people."
         ],
-        reference="Football is the most popular sport with around 4 billion"
+        response="Football is the most popular sport with around 4 billion"
                   " followers worldwide",
     )
 
