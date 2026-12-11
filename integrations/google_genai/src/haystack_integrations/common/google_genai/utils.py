@@ -12,6 +12,9 @@ from haystack.utils import Secret
 
 logger = logging.getLogger(__name__)
 
+# The Decisions API is served from v1beta
+_DECISIONS_API_VERSION = "v1beta"
+
 
 def _get_user_agent() -> str:
     try:
@@ -129,3 +132,10 @@ def _get_client(
     # the async client is an attribute of the sync client object
     # https://github.com/googleapis/python-genai/blob/main/README.md#close-a-client.
     return client.aio if async_client else client
+
+
+def _decisions_model_name(model: str) -> str:
+    """
+    Returns the model name in the `models/{model}` format the Decisions API expects.
+    """
+    return model if model.startswith("models/") else f"models/{model}"
