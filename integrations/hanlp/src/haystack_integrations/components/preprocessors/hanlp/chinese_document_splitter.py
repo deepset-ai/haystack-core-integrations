@@ -302,7 +302,10 @@ class ChineseDocumentSplitter:
 
                     # Next chunk starts with the sentences that were overlapping with the previous chunk
                     current_chunk = current_chunk[-num_sentences_to_keep:]
-                    chunk_word_count = sum(len(s.split()) for s in current_chunk)
+                    chunk_word_count = sum(
+                        len(self.chinese_tokenizer(s))  # type: ignore[misc]
+                        for s in current_chunk
+                    )
                 else:
                     # Here processed_sentences is the same as current_chunk since there is no overlap
                     chunk_starting_page_number += sum(sent.count("\f") for sent in current_chunk)
