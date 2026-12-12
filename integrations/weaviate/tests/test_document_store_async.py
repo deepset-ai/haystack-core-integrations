@@ -456,6 +456,29 @@ class TestWeaviateDocumentStoreAsync(
                 metadata_fields=["nonexistent_field"],
             )
 
+    @pytest.mark.asyncio
+    async def test_count_unique_metadata_by_filter_async_more_than_100_values(self, document_store):
+        # Weaviate's GroupByAggregate returns at most 100 groups by default
+        await document_store.write_documents_async(
+            [Document(content=f"Doc {i}", meta={"category": f"c{i}"}) for i in range(150)]
+        )
+        result = await document_store.count_unique_metadata_by_filter_async(filters={}, metadata_fields=["category"])
+        assert result == {"category": 150}
+
+    @pytest.mark.asyncio
+    async def test_get_metadata_field_unique_values_async_list_field_more_values_than_docs(self, document_store):
+        await document_store.write_documents_async(
+            [
+                Document(content="Doc 1", meta={"tags": ["a", "b", "c"]}),
+                Document(content="Doc 2", meta={"tags": ["d"]}),
+            ]
+        )
+        values, total_count = await document_store.get_metadata_field_unique_values_async(
+            metadata_field="tags", filters={"field": "content", "operator": "==", "value": "Doc 1"}
+        )
+        assert sorted(values) == ["a", "b", "c"]
+        assert total_count == 3
+
     # --- Overrides of mixin tests to account for Weaviate-specific behaviour ---
 
     @pytest.mark.asyncio

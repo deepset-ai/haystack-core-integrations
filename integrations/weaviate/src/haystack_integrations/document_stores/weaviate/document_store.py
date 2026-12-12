@@ -19,6 +19,7 @@ from haystack.document_stores.errors import DocumentStoreError, DuplicateDocumen
 from haystack.document_stores.types.policy import DuplicatePolicy
 from haystack.utils.misc import _normalize_metadata_field_name
 from weaviate.collections.classes.aggregate import (
+    AggregateGroupByReturn,
     GroupByAggregate,
     Metrics,
     _MetricsDate,
@@ -708,9 +709,7 @@ class WeaviateDocumentStore:
 
         result = {}
         for field in normalized_fields:
-            agg_result = self.collection.aggregate.over_all(
-                filters=weaviate_filter, group_by=GroupByAggregate(prop=field)
-            )
+            agg_result = self._group_by_all_values(field, weaviate_filter)
             result[field] = len(agg_result.groups) if agg_result.groups else 0
 
         return result
@@ -748,12 +747,44 @@ class WeaviateDocumentStore:
 
         result = {}
         for field in normalized_fields:
-            agg_result = await collection.aggregate.over_all(
-                filters=weaviate_filter, group_by=GroupByAggregate(prop=field)
-            )
+            agg_result = await self._group_by_all_values_async(field, weaviate_filter)
             result[field] = len(agg_result.groups) if agg_result.groups else 0
 
         return result
+
+    def _group_by_all_values(self, field_name: str, weaviate_filter: Any) -> AggregateGroupByReturn:
+        """
+        Groups the documents matching `weaviate_filter` by `field_name`, returning one group per unique value.
+
+        Weaviate's GroupByAggregate returns at most `limit` groups (100 by default). The document count is
+        used as the first limit, but a list field can have more unique values than documents, so the limit
+        is doubled until fewer groups than the limit come back.
+        """
+        limit = self.collection.aggregate.over_all(filters=weaviate_filter, total_count=True).total_count or 0
+        while True:
+            agg_result = self.collection.aggregate.over_all(
+                filters=weaviate_filter, group_by=GroupByAggregate(prop=field_name, limit=limit)
+            )
+            if not limit or len(agg_result.groups) < limit:
+                return agg_result
+            limit *= 2
+
+    async def _group_by_all_values_async(self, field_name: str, weaviate_filter: Any) -> AggregateGroupByReturn:
+        """
+        Asynchronously groups the documents matching `weaviate_filter` by `field_name`.
+
+        See `_group_by_all_values` for details.
+        """
+        collection = await self.async_collection
+        doc_count_result = await collection.aggregate.over_all(filters=weaviate_filter, total_count=True)
+        limit = doc_count_result.total_count or 0
+        while True:
+            agg_result = await collection.aggregate.over_all(
+                filters=weaviate_filter, group_by=GroupByAggregate(prop=field_name, limit=limit)
+            )
+            if not limit or len(agg_result.groups) < limit:
+                return agg_result
+            limit *= 2
 
     @staticmethod
     def _compute_field_unique_values(
@@ -830,14 +861,7 @@ class WeaviateDocumentStore:
             validate_filters(filters)
             weaviate_filter = convert_filters(filters)
 
-        # Weaviate's GroupByAggregate has a default limit of 100 groups.
-        # We use the document count as the limit to ensure all unique values are retrieved,
-        # since the number of unique values cannot exceed the number of documents.
-        doc_count = self.collection.aggregate.over_all(filters=weaviate_filter, total_count=True).total_count or 0
-
-        agg_result = self.collection.aggregate.over_all(
-            filters=weaviate_filter, group_by=GroupByAggregate(prop=field_name, limit=doc_count)
-        )
+        agg_result = self._group_by_all_values(field_name, weaviate_filter)
 
         return self._compute_field_unique_values(agg_result, search_term, from_, size)
 
@@ -886,15 +910,7 @@ class WeaviateDocumentStore:
             validate_filters(filters)
             weaviate_filter = convert_filters(filters)
 
-        # Weaviate's GroupByAggregate has a default limit of 100 groups.
-        # We use the document count as the limit to ensure all unique values are retrieved,
-        # since the number of unique values cannot exceed the number of documents.
-        doc_count_result = await collection.aggregate.over_all(filters=weaviate_filter, total_count=True)
-        doc_count = doc_count_result.total_count or 0
-
-        agg_result = await collection.aggregate.over_all(
-            filters=weaviate_filter, group_by=GroupByAggregate(prop=field_name, limit=doc_count)
-        )
+        agg_result = await self._group_by_all_values_async(field_name, weaviate_filter)
 
         return self._compute_field_unique_values(agg_result, search_term, from_, size)
 
