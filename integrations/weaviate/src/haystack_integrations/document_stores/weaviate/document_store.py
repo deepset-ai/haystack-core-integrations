@@ -238,6 +238,18 @@ class WeaviateDocumentStore:
             "properties", DOCUMENT_COLLECTION_PROPERTIES
         )
 
+    def _settings_for_new_collection(self) -> dict[str, Any]:
+        """
+        Returns the settings used to create the collection when it doesn't exist yet.
+
+        Weaviate 1.40+ only creates a vector index when the collection asks for one, so documents with embeddings
+        can't be written to a collection created from settings without any vector configuration. In that case
+        we ask for the HNSW index that older Weaviate versions created by default.
+        """
+        if any(key in self._collection_settings for key in ("vectorizer", "vectorIndexType", "vectorConfig")):
+            return self._collection_settings
+        return {**self._collection_settings, "vectorIndexType": "hnsw"}
+
     def _connection_params(self) -> weaviate.connect.base.ConnectionParams | None:
         """
         Build the connection parameters for a custom, local or Docker deployment.
@@ -337,7 +349,7 @@ class WeaviateDocumentStore:
         self._client.connect()
 
         if not self._client.collections.exists(self._collection_settings["class"]):
-            self._client.collections.create_from_dict(self._collection_settings)
+            self._client.collections.create_from_dict(self._settings_for_new_collection())
 
         return self._client
 
@@ -376,7 +388,7 @@ class WeaviateDocumentStore:
         await self._async_client.connect()
 
         if not await self._async_client.collections.exists(self._collection_settings["class"]):
-            await self._async_client.collections.create_from_dict(self._collection_settings)
+            await self._async_client.collections.create_from_dict(self._settings_for_new_collection())
 
         return self._async_client
 

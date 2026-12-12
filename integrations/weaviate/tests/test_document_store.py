@@ -509,8 +509,24 @@ class TestWeaviateDocumentStoreSerde:
         # Verify collection is created
         mock_client.collections.exists.assert_called_once_with("My_collection")
         mock_client.collections.create_from_dict.assert_called_once_with(
-            {"class": "My_collection", "properties": DOCUMENT_COLLECTION_PROPERTIES}
+            {"class": "My_collection", "properties": DOCUMENT_COLLECTION_PROPERTIES, "vectorIndexType": "hnsw"}
         )
+
+    @pytest.mark.parametrize(
+        "vector_settings",
+        [
+            {"vectorizer": "text2vec-openai"},
+            {"vectorIndexType": "flat"},
+            {"vectorConfig": {"default": {"vectorizer": {"none": {}}, "vectorIndexType": "hnsw"}}},
+        ],
+    )
+    def test_settings_for_new_collection_keeps_explicit_vector_settings(self, vector_settings):
+        document_store = WeaviateDocumentStore(collection_settings={"class": "My_collection", **vector_settings})
+        assert document_store._settings_for_new_collection() == {
+            "class": "My_collection",
+            "properties": DOCUMENT_COLLECTION_PROPERTIES,
+            **vector_settings,
+        }
 
     @patch("haystack_integrations.document_stores.weaviate.document_store.weaviate")
     def test_to_dict(self, _mock_weaviate, monkeypatch):
