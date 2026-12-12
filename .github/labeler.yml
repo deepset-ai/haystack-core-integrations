@@ -225,6 +225,11 @@ integration:ibm-db:
       - any-glob-to-any-file: "integrations/ibm_db/**/*"
       - any-glob-to-any-file: ".github/workflows/ibm_db.yml"
 
+integration:importly:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/importly/**/*"
+      - any-glob-to-any-file: ".github/workflows/importly.yml"
+
 integration:jina:
   - changed-files:
       - any-glob-to-any-file: "integrations/jina/**/*"
