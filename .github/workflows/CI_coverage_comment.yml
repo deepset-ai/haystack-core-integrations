@@ -48,6 +48,7 @@ on:
       - "Test / hetzner"
       - "Test / huggingface_api"
       - "Test / ibm_db"
+      - "Test / importly"
       - "Test / jina"
       - "Test / kreuzberg"
       - "Test / langdetect"

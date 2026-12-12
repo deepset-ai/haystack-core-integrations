@@ -1,0 +1,13 @@
+loaders:
+  - modules:
+      - haystack_integrations.components.converters.importly.transcriber
+    search_path: [../src]
+processors:
+  - type: filter
+    documented_only: true
+    skip_empty_modules: true
+renderer:
+  description: Importly integration for Haystack
+  id: integrations-importly
+  filename: importly.md
+  title: Importly
