@@ -27,7 +27,7 @@ from haystack_integrations.components.generators.google_genai.chat.chat_generato
 )
 from haystack_integrations.components.generators.google_genai.chat.utils import (
     _aggregate_streaming_chunks_with_reasoning,
-    _convert_google_chunk_to_streaming_chunk,
+    _convert_google_chunk_to_streaming_chunks,
     _convert_google_genai_response_to_chatmessage,
     _convert_message_to_google_genai_format,
     _convert_tools_to_google_genai_format,
@@ -246,7 +246,7 @@ class TestStreamingChunkConversion:
         mock_content.parts.append(mock_part)
         mock_candidate.content = mock_content
 
-        chunk = _convert_google_chunk_to_streaming_chunk(
+        [chunk] = _convert_google_chunk_to_streaming_chunks(
             chunk=mock_chunk,
             index=0,
             component_info=component_info,
@@ -282,7 +282,7 @@ class TestStreamingChunkConversion:
         mock_content.parts.append(mock_part)
         mock_candidate.content = mock_content
 
-        chunk = _convert_google_chunk_to_streaming_chunk(
+        [chunk] = _convert_google_chunk_to_streaming_chunks(
             chunk=mock_chunk, index=0, component_info=component_info, model="gemini-2.5-flash"
         )
 
@@ -328,16 +328,22 @@ class TestStreamingChunkConversion:
 
         mock_candidate.content = mock_content
 
-        chunk = _convert_google_chunk_to_streaming_chunk(
+        text_chunk, chunk = _convert_google_chunk_to_streaming_chunks(
             chunk=mock_chunk, index=0, component_info=component_info, model="gemini-2.5-flash"
         )
 
-        # When both text and tool calls are present, tool calls are prioritized
+        # A StreamingChunk holds one kind of content, so the text and the tool call get a chunk each
+        assert text_chunk.content == "I'll check the weather for you."
+        assert text_chunk.tool_calls == []
+        assert text_chunk.index == 0
+        assert text_chunk.finish_reason is None
         assert chunk.content == ""
         assert chunk.tool_calls is not None
         assert len(chunk.tool_calls) == 1
         assert chunk.tool_calls[0].tool_name == "weather"
         assert chunk.tool_calls[0].arguments == '{"city": "London"}'
+        assert chunk.index == 1
+        assert chunk.start is True
         assert chunk.finish_reason == "tool_calls"
         assert chunk.component_info == component_info
 
@@ -353,7 +359,7 @@ class TestStreamingChunkConversion:
         mock_candidate.content = mock_content
         mock_chunk.candidates = [mock_candidate]
 
-        chunk = _convert_google_chunk_to_streaming_chunk(
+        [chunk] = _convert_google_chunk_to_streaming_chunks(
             chunk=mock_chunk, index=0, component_info=component_info, model="gemini-2.5-flash"
         )
 
@@ -400,7 +406,7 @@ class TestStreamingChunkConversion:
             parsed=None,
         )
 
-        streaming_chunk1 = _convert_google_chunk_to_streaming_chunk(
+        [streaming_chunk1] = _convert_google_chunk_to_streaming_chunks(
             chunk=chunk1, index=0, component_info=component_info, model="gemini-2.5-flash"
         )
         assert streaming_chunk1.content == "I'll get the weather information for Paris and Berlin"
@@ -447,7 +453,7 @@ class TestStreamingChunkConversion:
             parsed=None,
         )
 
-        streaming_chunk2 = _convert_google_chunk_to_streaming_chunk(
+        [streaming_chunk2] = _convert_google_chunk_to_streaming_chunks(
             chunk=chunk2, index=1, component_info=component_info, model="gemini-2.5-flash"
         )
         assert streaming_chunk2.content == " and present it in a structured format."
@@ -508,7 +514,7 @@ class TestStreamingChunkConversion:
             parsed=None,
         )
 
-        streaming_chunk = _convert_google_chunk_to_streaming_chunk(
+        [streaming_chunk] = _convert_google_chunk_to_streaming_chunks(
             chunk=chunk, index=2, component_info=component_info, model="gemini-2.5-flash"
         )
         assert streaming_chunk.content == ""
@@ -587,7 +593,7 @@ class TestStreamingChunkConversion:
             parsed=None,
         )
 
-        streaming_chunk = _convert_google_chunk_to_streaming_chunk(
+        [streaming_chunk] = _convert_google_chunk_to_streaming_chunks(
             chunk=chunk, index=0, component_info=component_info, model="gemini-2.5-flash"
         )
 
@@ -618,7 +624,7 @@ class TestStreamingChunkConversion:
 
         mock_chunk.usage_metadata = None
 
-        chunk = _convert_google_chunk_to_streaming_chunk(
+        [chunk] = _convert_google_chunk_to_streaming_chunks(
             chunk=mock_chunk, index=0, component_info=component_info, model="gemini-2.5-flash"
         )
 
@@ -721,7 +727,9 @@ class TestStreamingChunkConversion:
             ),
         ]
         chunks = [
-            _convert_google_chunk_to_streaming_chunk(
+            streaming_chunk
+            for index, part in enumerate(parts)
+            for streaming_chunk in _convert_google_chunk_to_streaming_chunks(
                 chunk=types.GenerateContentResponse(
                     candidates=[types.Candidate(content=types.Content(role="model", parts=[part]))]
                 ),
@@ -729,7 +737,6 @@ class TestStreamingChunkConversion:
                 component_info=component_info,
                 model=model,
             )
-            for index, part in enumerate(parts)
         ]
 
         result = _aggregate_streaming_chunks_with_reasoning(chunks)
@@ -770,7 +777,7 @@ class TestStreamingChunkConversion:
         mock_chunk.candidates = [mock_candidate]
         mock_chunk.usage_metadata = mock_usage
 
-        chunk = _convert_google_chunk_to_streaming_chunk(
+        [chunk] = _convert_google_chunk_to_streaming_chunks(
             chunk=mock_chunk,
             index=0,
             component_info=component_info,
@@ -817,7 +824,7 @@ class TestStreamingChunkConversion:
         monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
         component_info = ComponentInfo.from_component(GoogleGenAIChatGenerator())
 
-        chunk = _convert_google_chunk_to_streaming_chunk(
+        [chunk] = _convert_google_chunk_to_streaming_chunks(
             chunk=types.GenerateContentResponse(candidates=[]),
             index=3,
             component_info=component_info,
@@ -1072,7 +1079,7 @@ class TestConvertMessageToGoogleGenAI:
         mock_candidate.content = Mock(parts=[mock_part])
         mock_chunk.usage_metadata = None
 
-        chunk = _convert_google_chunk_to_streaming_chunk(
+        [chunk] = _convert_google_chunk_to_streaming_chunks(
             chunk=mock_chunk, index=0, component_info=component_info, model="gemini-2.5-flash"
         )
         message = _aggregate_streaming_chunks_with_reasoning([chunk])

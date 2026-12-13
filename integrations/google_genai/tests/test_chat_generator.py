@@ -120,6 +120,29 @@ def _parallel_call_stream_chunks():
     ]
 
 
+def _mixed_parts_stream_chunks():
+    """Chunks where one Gemini chunk holds a thought, text and a function call together."""
+    return [
+        types.GenerateContentResponse(
+            candidates=[
+                types.Candidate(
+                    content=types.Content(
+                        role="model",
+                        parts=[
+                            types.Part(text="The user wants the weather.", thought=True),
+                            types.Part(text="Let me check Paris."),
+                            types.Part(
+                                function_call=types.FunctionCall(id="c1", name="weather", args={"city": "Paris"})
+                            ),
+                        ],
+                    ),
+                    finish_reason=types.FinishReason.STOP,
+                )
+            ]
+        )
+    ]
+
+
 class TestGoogleGenAIChatGeneratorInitSerDe:
     def test_init_default(self, monkeypatch):
         monkeypatch.setenv("GOOGLE_API_KEY", "test-api-key")
@@ -513,6 +536,28 @@ class TestGoogleGenAIChatGeneratorRun:
         assert reply.meta["finish_reason"] == "tool_calls"
         assert [c.tool_calls[0].index for c in callback_chunks if c.tool_calls] == [0, 1]
 
+    def test_run_streaming_keeps_all_part_kinds_of_a_chunk(self):
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash")
+        component._client = MagicMock()
+        component._client.models.generate_content_stream = Mock(return_value=iter(_mixed_parts_stream_chunks()))
+
+        callback_chunks = []
+        results = component.run([ChatMessage.from_user("Weather in Paris?")], streaming_callback=callback_chunks.append)
+
+        reply = results["replies"][0]
+        assert reply.reasoning.reasoning_text == "The user wants the weather."
+        assert reply.text == "Let me check Paris."
+        assert [(tc.id, tc.tool_name, tc.arguments) for tc in reply.tool_calls] == [
+            ("c1", "weather", {"city": "Paris"})
+        ]
+        assert reply.meta["finish_reason"] == "tool_calls"
+        # One streamed chunk per kind of content, in the order of the parts
+        assert [bool(c.reasoning) for c in callback_chunks] == [True, False, False]
+        assert [c.content for c in callback_chunks] == ["", "Let me check Paris.", ""]
+        assert [len(c.tool_calls or []) for c in callback_chunks] == [0, 0, 1]
+        assert [c.index for c in callback_chunks] == [0, 1, 2]
+        assert [c.finish_reason for c in callback_chunks] == [None, None, "tool_calls"]
+
     def test_run_extracts_system_message(self, mock_response):
         component = GoogleGenAIChatGenerator()
         component._client = MagicMock()
@@ -794,6 +839,33 @@ class TestGoogleGenAIChatGeneratorRun:
         ]
         assert reply.meta["finish_reason"] == "tool_calls"
         assert [c.tool_calls[0].index for c in callback_chunks if c.tool_calls] == [0, 1]
+
+    @pytest.mark.asyncio
+    async def test_run_async_streaming_keeps_all_part_kinds_of_a_chunk(self):
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash")
+        component._async_client = MagicMock()
+
+        async def mock_stream():
+            for chunk in _mixed_parts_stream_chunks():
+                yield chunk
+
+        component._async_client.models.generate_content_stream = AsyncMock(return_value=mock_stream())
+
+        callback_chunks = []
+
+        async def callback(c):
+            callback_chunks.append(c)
+
+        results = await component.run_async([ChatMessage.from_user("Weather in Paris?")], streaming_callback=callback)
+
+        reply = results["replies"][0]
+        assert reply.reasoning.reasoning_text == "The user wants the weather."
+        assert reply.text == "Let me check Paris."
+        assert [(tc.id, tc.tool_name, tc.arguments) for tc in reply.tool_calls] == [
+            ("c1", "weather", {"city": "Paris"})
+        ]
+        assert reply.meta["finish_reason"] == "tool_calls"
+        assert [c.index for c in callback_chunks] == [0, 1, 2]
 
     @pytest.mark.asyncio
     async def test_run_async_extracts_system_message(self, mock_response):

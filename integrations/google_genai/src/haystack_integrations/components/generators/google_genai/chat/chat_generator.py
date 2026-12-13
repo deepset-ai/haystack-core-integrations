@@ -12,7 +12,7 @@ from haystack import logging
 from haystack.components.generators.utils import _normalize_messages
 from haystack.core.component import component
 from haystack.core.serialization import default_from_dict, default_to_dict
-from haystack.dataclasses import ComponentInfo, StreamingCallbackT, select_streaming_callback
+from haystack.dataclasses import ComponentInfo, StreamingCallbackT, StreamingChunk, select_streaming_callback
 from haystack.dataclasses.chat_message import ChatMessage, ChatRole
 from haystack.tools import (
     ToolsType,
@@ -27,7 +27,7 @@ from pydantic import BaseModel
 from haystack_integrations.common.google_genai.utils import _get_client
 from haystack_integrations.components.generators.google_genai.chat.utils import (
     _aggregate_streaming_chunks_with_reasoning,
-    _convert_google_chunk_to_streaming_chunk,
+    _convert_google_chunk_to_streaming_chunks,
     _convert_google_genai_response_to_chatmessage,
     _convert_message_to_google_genai_format,
     _convert_tools_to_google_genai_format,
@@ -364,25 +364,26 @@ class GoogleGenAIChatGenerator:
         component_info = ComponentInfo.from_component(self)
 
         try:
-            chunks = []
+            chunks: list[StreamingChunk] = []
             tool_calls_seen = False
             tool_call_count = 0
 
-            for i, chunk in enumerate(response_stream):
-                streaming_chunk = _convert_google_chunk_to_streaming_chunk(
+            for chunk in response_stream:
+                streaming_chunks = _convert_google_chunk_to_streaming_chunks(
                     chunk=chunk,
-                    index=i,
+                    index=len(chunks),
                     component_info=component_info,
                     model=self._model,
                     tool_calls_seen=tool_calls_seen,
                     tool_call_index_offset=tool_call_count,
                 )
-                tool_calls_seen = tool_calls_seen or bool(streaming_chunk.tool_calls)
-                tool_call_count += len(streaming_chunk.tool_calls or [])
-                chunks.append(streaming_chunk)
+                for streaming_chunk in streaming_chunks:
+                    tool_calls_seen = tool_calls_seen or bool(streaming_chunk.tool_calls)
+                    tool_call_count += len(streaming_chunk.tool_calls or [])
+                    chunks.append(streaming_chunk)
 
-                # Stream the chunk
-                streaming_callback(streaming_chunk)
+                    # Stream the chunk
+                    streaming_callback(streaming_chunk)
 
             # Use custom aggregation that supports reasoning content
             message = _aggregate_streaming_chunks_with_reasoning(chunks)
@@ -405,31 +406,29 @@ class GoogleGenAIChatGenerator:
         component_info = ComponentInfo.from_component(self)
 
         try:
-            chunks = []
+            chunks: list[StreamingChunk] = []
             tool_calls_seen = False
             tool_call_count = 0
 
-            i = 0
-            chunk = None
             async for chunk in response_stream:
-                streaming_chunk = _convert_google_chunk_to_streaming_chunk(
+                streaming_chunks = _convert_google_chunk_to_streaming_chunks(
                     chunk=chunk,
-                    index=i,
+                    index=len(chunks),
                     component_info=component_info,
                     model=self._model,
                     tool_calls_seen=tool_calls_seen,
                     tool_call_index_offset=tool_call_count,
                 )
-                tool_calls_seen = tool_calls_seen or bool(streaming_chunk.tool_calls)
-                tool_call_count += len(streaming_chunk.tool_calls or [])
-                chunks.append(streaming_chunk)
+                for streaming_chunk in streaming_chunks:
+                    tool_calls_seen = tool_calls_seen or bool(streaming_chunk.tool_calls)
+                    tool_call_count += len(streaming_chunk.tool_calls or [])
+                    chunks.append(streaming_chunk)
 
-                # Stream the chunk
-                # sync callbacks are allowed in async contexts with Haystack >= 3.0, so only await async ones
-                callback_result = streaming_callback(streaming_chunk)
-                if inspect.isawaitable(callback_result):
-                    await callback_result
-                i += 1
+                    # Stream the chunk
+                    # sync callbacks are allowed in async contexts with Haystack >= 3.0, so only await async ones
+                    callback_result = streaming_callback(streaming_chunk)
+                    if inspect.isawaitable(callback_result):
+                        await callback_result
 
             # Use custom aggregation that supports reasoning content
             message = _aggregate_streaming_chunks_with_reasoning(chunks)

@@ -649,7 +649,7 @@ def _convert_google_genai_response_to_chatmessage(response: types.GenerateConten
     return message
 
 
-def _convert_google_chunk_to_streaming_chunk(
+def _convert_google_chunk_to_streaming_chunks(
     chunk: types.GenerateContentResponse,
     index: int,
     component_info: ComponentInfo,
@@ -657,24 +657,27 @@ def _convert_google_chunk_to_streaming_chunk(
     *,
     tool_calls_seen: bool = False,
     tool_call_index_offset: int = 0,
-) -> StreamingChunk:
+) -> list[StreamingChunk]:
     """
-    Convert a chunk from Google Gen AI to a Haystack StreamingChunk.
+    Convert a chunk from Google Gen AI to Haystack StreamingChunks.
+
+    One Gemini chunk can hold parts of different kinds (thought, text and function call), but a StreamingChunk can
+    only carry one of them. Each run of consecutive parts of the same kind becomes its own StreamingChunk, in the order
+    of the parts, so no part is dropped. A chunk without parts becomes a single StreamingChunk without content.
 
     :param chunk: The chunk from Google Gen AI.
-    :param index: The index of the chunk.
+    :param index: The index of the first returned StreamingChunk. The following ones get consecutive indices.
     :param component_info: The component info.
     :param model: The model name.
     :param tool_calls_seen: Whether an earlier chunk of the same stream already carried a tool call. Needed to
         report the correct finish reason, since Gemini 3 models send the terminal finish reason in its own chunk.
     :param tool_call_index_offset: Number of tool calls already emitted by earlier chunks of the same stream. Gemini
         sends parallel function calls in separate chunks, so indices must continue across chunks.
-    :returns: A StreamingChunk object.
+    :returns: A non-empty list of StreamingChunk objects.
     """
-    content = ""
-    tool_calls: list[ToolCallDelta] = []
-    reasoning_deltas: list[str] = []
     thought_signature_deltas: list[dict[str, Any]] = []  # Track thought signatures in streaming
+    # Runs of consecutive parts of the same kind: ("text", [str]), ("reasoning", [str]) or ("tool_calls", [delta])
+    groups: list[tuple[str, list[Any]]] = []
 
     usage_metadata = chunk.usage_metadata
 
@@ -709,57 +712,62 @@ def _convert_google_chunk_to_streaming_chunk(
                     }
                 )
 
+            kind: str
+            item: Any
             if part.text is not None and not (hasattr(part, "thought") and part.thought):
-                content += part.text
-
+                kind, item = "text", part.text
             elif part.function_call:
                 tc_index += 1
-                tool_calls.append(
-                    ToolCallDelta(
-                        # Google GenAI does not provide index, but it is required for tool calls
-                        index=tc_index,
-                        id=part.function_call.id,
-                        tool_name=part.function_call.name or "",
-                        arguments=json.dumps(part.function_call.args) if part.function_call.args else None,
-                    )
+                kind = "tool_calls"
+                item = ToolCallDelta(
+                    # Google GenAI does not provide index, but it is required for tool calls
+                    index=tc_index,
+                    id=part.function_call.id,
+                    tool_name=part.function_call.name or "",
+                    arguments=json.dumps(part.function_call.args) if part.function_call.args else None,
                 )
-
             # Handle thought parts for Gemini 2.5 series
             elif hasattr(part, "thought") and part.thought:
-                reasoning_deltas.append(part.text if part.text else "")
+                kind, item = "reasoning", part.text if part.text else ""
+            else:
+                continue
 
-    # Combine reasoning deltas into a single ReasoningContent
-    reasoning = ReasoningContent(reasoning_text="".join(reasoning_deltas)) if reasoning_deltas else None
+            if groups and groups[-1][0] == kind:
+                groups[-1][1].append(item)
+            else:
+                groups.append((kind, [item]))
 
-    # start is only used by print_streaming_chunk. We try to make a reasonable assumption here but it should not be
-    # a problem if we change it in the future.
-    start = index == 0 or len(tool_calls) > 0
+    if not groups:
+        groups.append(("text", [""]))
 
-    meta: dict[str, Any] = {
-        "received_at": datetime.now(UTC).isoformat(),
-        "model": model,
-        "usage": usage,
-    }
+    has_tool_calls = tool_calls_seen or any(kind == "tool_calls" for kind, _ in groups)
+    finish_reason = _get_finish_reason(chunk, has_tool_calls=has_tool_calls)
+    received_at = datetime.now(UTC).isoformat()
 
-    # Thought signatures can appear in both reasoning and non-reasoning response parts,
-    # so we always store them in meta for consistency.
-    if thought_signature_deltas:
-        meta["thought_signature_deltas"] = thought_signature_deltas
+    streaming_chunks = []
+    for group_index, (kind, items) in enumerate(groups):
+        meta: dict[str, Any] = {"received_at": received_at, "model": model, "usage": usage}
+        # Thought signatures can appear in both reasoning and non-reasoning response parts,
+        # so we always store them in meta for consistency. They are attached once per Gemini chunk.
+        if group_index == 0 and thought_signature_deltas:
+            meta["thought_signature_deltas"] = thought_signature_deltas
 
-    # StreamingChunk allows only one of content/tool_calls/reasoning to be set.
-    # Determine the effective content: tool_calls and reasoning take priority.
-    effective_content = "" if tool_calls or reasoning else content
-
-    return StreamingChunk(
-        content=effective_content,
-        tool_calls=tool_calls,
-        component_info=component_info,
-        index=index,
-        start=start,
-        finish_reason=_get_finish_reason(chunk, has_tool_calls=tool_calls_seen or bool(tool_calls)),
-        meta=meta,
-        reasoning=reasoning,
-    )
+        chunk_index = index + group_index
+        streaming_chunks.append(
+            StreamingChunk(
+                content="".join(items) if kind == "text" else "",
+                tool_calls=items if kind == "tool_calls" else [],
+                reasoning=ReasoningContent(reasoning_text="".join(items)) if kind == "reasoning" else None,
+                component_info=component_info,
+                index=chunk_index,
+                # start is only used by print_streaming_chunk. A new group always starts a new kind of content.
+                start=chunk_index == 0 or group_index > 0 or kind == "tool_calls",
+                # The finish reason belongs to the end of the Gemini chunk
+                finish_reason=finish_reason if group_index == len(groups) - 1 else None,
+                meta=meta,
+            )
+        )
+    return streaming_chunks
 
 
 def _aggregate_streaming_chunks_with_reasoning(chunks: list[StreamingChunk]) -> ChatMessage:
