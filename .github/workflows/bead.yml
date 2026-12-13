@@ -1,0 +1,44 @@
+name: Test / bead
+
+on:
+  pull_request:
+    paths:
+      - "integrations/bead/**"
+      - "!integrations/bead/*.md"
+      - ".github/workflows/bead.yml"
+  push:
+    branches: [main]
+    paths:
+      - "integrations/bead/**"
+      - "!integrations/bead/*.md"
+      - ".github/workflows/bead.yml"
+
+defaults:
+  run:
+    working-directory: integrations/bead
+
+concurrency:
+  group: bead-${{ github.head_ref || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  run:
+    name: Python 3.11 on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python 3.11
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install Hatch
+        run: pip install --upgrade hatch
+      - name: Lint
+        run: hatch run fmt-check && hatch run test:types
+      - name: Run unit tests
+        run: hatch run test:unit
+      - name: Run integration tests
+        if: github.event_name == 'push'
+        env:
+          BEAD_API_KEY: ${{ secrets.BEAD_API_KEY }}
+        run: hatch run test:integration

@@ -573,3 +573,7 @@ integration:youcom:
   - changed-files:
       - any-glob-to-any-file: "integrations/youcom/**/*"
       - any-glob-to-any-file: ".github/workflows/youcom.yml"
+integration:bead:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/bead/**/*"
+      - any-glob-to-any-file: ".github/workflows/bead.yml"

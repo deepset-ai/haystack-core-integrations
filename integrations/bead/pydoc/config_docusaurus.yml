@@ -1,0 +1,14 @@
+loaders:
+  - modules:
+      - haystack_integrations.tools.bead.bead_sandbox
+      - haystack_integrations.tools.bead.bead_toolset
+    search_path: [../src]
+processors:
+  - type: filter
+    documented_only: true
+    skip_empty_modules: true
+renderer:
+  description: bead integration for Haystack
+  id: integrations-bead
+  filename: bead.md
+  title: bead
