@@ -5,7 +5,6 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 from haystack.utils import Secret
 
 from haystack_integrations.tools.bead import BeadSandbox, BeadToolset
@@ -42,7 +41,6 @@ class TestBeadSandbox:
             api_url="https://api.bead.run",
             debug=False,
         )
-
 
     @patch("haystack_integrations.tools.bead.bead_sandbox.Sandbox.create")
     def test_warm_up_rejects_an_e2b_guest_override(self, create, monkeypatch):
