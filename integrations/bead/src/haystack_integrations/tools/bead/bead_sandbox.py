@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import os
 from typing import ClassVar
 
 from e2b import Sandbox
@@ -44,6 +45,8 @@ class BeadSandbox(E2BSandbox):
         """Start the sandbox using bead's fixed domain and API URL."""
         if self._sandbox is not None:
             return
+        if os.getenv("E2B_SANDBOX_URL"):
+            raise ValueError("Unset E2B_SANDBOX_URL before connecting to bead.")
         try:
             self._sandbox = Sandbox.create(
                 api_key=self.api_key.resolve_value(),
@@ -52,6 +55,7 @@ class BeadSandbox(E2BSandbox):
                 envs=self.environment_vars if self.environment_vars else None,
                 domain=self.domain,
                 api_url=self.api_url,
+                debug=False,
             )
         except Exception as error:
             self._sandbox = None
