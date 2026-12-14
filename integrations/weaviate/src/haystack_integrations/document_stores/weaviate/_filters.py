@@ -4,10 +4,9 @@
 
 from typing import Any
 
+import weaviate
 from dateutil import parser
 from haystack.errors import FilterError
-
-import weaviate
 from weaviate.collections.classes.filters import Filter, FilterReturn
 
 

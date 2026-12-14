@@ -3,13 +3,12 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
-from haystack import DeserializationError, component, default_from_dict, default_to_dict
-
 from deepeval.evaluate import evaluate
 from deepeval.evaluate.types import EvaluationResult, MetricData, TestResult
 from deepeval.metrics import BaseMetric
 from deepeval.metrics.utils import copy_metrics
 from deepeval.test_case import LLMTestCase
+from haystack import DeserializationError, component, default_from_dict, default_to_dict
 
 from .metrics import (
     METRIC_DESCRIPTORS,
