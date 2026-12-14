@@ -179,8 +179,9 @@ GitHub. The GitHub Actions workflow will take care of the rest.
 Every Monday, the [Unreleased changes](.github/workflows/CI_unreleased_changes.yml) workflow looks for integrations
 with commits on `main` that were merged after their last release and that touch the package (`src/` or
 `pyproject.toml`). If an integration needs a release, the workflow posts a reminder on Slack with a suggested version.
+A release tag only counts if its version is on PyPI, so a release that failed keeps showing up.
 
-To run the same check locally:
+To run the same check locally, in a clone with the full history and the tags:
 
 ```
 python .github/utils/unreleased_changes.py
