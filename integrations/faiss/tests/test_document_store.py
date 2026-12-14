@@ -68,6 +68,22 @@ class TestFAISSDocumentStoreUnit:
         assert ds.count_documents() == 0
         assert ds.index.ntotal == 0
 
+    def test_write_documents_rejects_wrong_embedding_dim_without_partial_write(self):
+        # An embedding model switched without updating `embedding_dim` used to leave the store with documents
+        # that were counted but missing from the index, and made a retry fail with DuplicateDocumentError
+        ds = FAISSDocumentStore(embedding_dim=4)
+        docs = [
+            Document(id="ok", content="ok", embedding=[0.1, 0.2, 0.3, 0.4]),
+            Document(id="short", content="short", embedding=[0.1, 0.2, 0.3]),
+        ]
+        with pytest.raises(ValueError, match=r"'short' has an embedding of dimension 3.*expects dimension 4"):
+            ds.write_documents(docs)
+        assert ds.count_documents() == 0
+        assert ds.index.ntotal == 0
+
+        assert ds.write_documents(docs[:1]) == 1
+        assert ds.index.ntotal == 1
+
     def test_write_documents_overwrite_duplicate_in_same_batch_leaves_no_orphan_vector(self):
         ds = FAISSDocumentStore(embedding_dim=2)
         docs = [
