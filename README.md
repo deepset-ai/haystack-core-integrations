@@ -4,7 +4,7 @@
 
 | Name                                                                   |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |----------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/evaluators/deepeval/evaluator.py |       78 |        0 |        8 |        1 |     99% | 227-\>238 |
+| src/haystack\_integrations/components/evaluators/deepeval/evaluator.py |       78 |        0 |        8 |        1 |     99% | 226-\>237 |
 | src/haystack\_integrations/components/evaluators/deepeval/metrics.py   |       90 |        2 |       24 |        2 |     96% |  159, 161 |
 | **TOTAL**                                                              |  **168** |    **2** |   **32** |    **3** | **98%** |           |
 
