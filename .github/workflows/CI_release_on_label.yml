@@ -8,12 +8,10 @@ name: Core / Release on label
 # See the "Releasing" section of the README for details.
 
 on:
+  # No path filter: a release label on a PR that changes nothing to release must get an answer too
   push:
     branches:
       - main
-    paths:
-      - "integrations/*/src/**"
-      - "integrations/*/pyproject.toml"
   workflow_dispatch:
     inputs:
       pr_number:
@@ -75,6 +73,14 @@ jobs:
         if: steps.plan.outputs.refused == 'true'
         run: exit 1
 
+      # If the step itself failed, a requested release may be lost without anyone noticing
+      - name: Notify Slack about the failure
+        if: failure() && steps.plan.outcome == 'failure' && env.DRY_RUN != 'true'
+        uses: deepset-ai/notify-slack-action@a65def0c8bf91d6520286ab34280151c76a5a008 # v1.1.0
+        with:
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
+          mention-channel: "false"
+
   release:
     needs: plan
     if: needs.plan.outputs.integrations != '' && needs.plan.outputs.integrations != '[]'
@@ -83,6 +89,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     strategy:
       fail-fast: false
       # One release at a time: each release ends with a changelog commit on main
@@ -94,6 +101,8 @@ jobs:
       INTEGRATION: ${{ matrix.integration }}
       BUMP: ${{ needs.plan.outputs.bump }}
       SHA: ${{ needs.plan.outputs.sha }}
+      PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
+      REQUESTER: ${{ needs.plan.outputs.requester }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,7 +117,9 @@ jobs:
       # Fail before waiting for the tests if the release cannot be done anyway
       - name: Check the release
         id: precheck
-        run: python .github/utils/release_on_label.py check --integration "$INTEGRATION" --bump "$BUMP" --sha "$SHA"
+        run: >
+          python .github/utils/release_on_label.py check
+          --integration "$INTEGRATION" --pr "$PR_NUMBER" --bump "$BUMP" --sha "$SHA"
 
       - name: Wait for the tests on main
         if: env.DRY_RUN != 'true'
@@ -116,12 +127,15 @@ jobs:
           python .github/utils/release_on_label.py wait-run
           --workflow "${INTEGRATION}.yml" --head-sha "$SHA" --event push --timeout-minutes 60
 
-      # Other releases may have happened while the tests were running
+      # The label may have been removed and other releases may have happened while the tests were running.
+      # The ID of the newest release run tells the runs of earlier attempts with the same tag apart.
       - name: Check the release again
         id: version
         run: |
           git fetch --quiet --tags origin
-          python .github/utils/release_on_label.py check --integration "$INTEGRATION" --bump "$BUMP" --sha "$SHA"
+          python .github/utils/release_on_label.py check \
+            --integration "$INTEGRATION" --pr "$PR_NUMBER" --bump "$BUMP" --sha "$SHA"
+          python .github/utils/release_on_label.py newest-run-id --workflow CI_pypi_release.yml
 
       - name: Create the release tag
         if: env.DRY_RUN != 'true'
@@ -140,17 +154,17 @@ jobs:
         if: env.DRY_RUN != 'true'
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          NEWEST_RUN_ID: ${{ steps.version.outputs.run_id }}
         run: >
           python .github/utils/release_on_label.py wait-run
-          --workflow CI_pypi_release.yml --head-sha "$SHA" --head-branch "$TAG" --timeout-minutes 30
+          --workflow CI_pypi_release.yml --head-sha "$SHA" --head-branch "$TAG"
+          --newer-than "$NEWEST_RUN_ID" --timeout-minutes 30
 
       - name: Prepare the Slack message
         if: always()
         env:
           PACKAGE: ${{ steps.precheck.outputs.package }}
           VERSION: ${{ steps.version.outputs.version }}
-          PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
-          REQUESTER: ${{ needs.plan.outputs.requester }}
           JOB_STATUS: ${{ job.status }}
         run: >
           python .github/utils/release_on_label.py slack

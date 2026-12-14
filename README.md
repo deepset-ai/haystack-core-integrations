@@ -181,7 +181,7 @@ Maintainers can also ask for a release while reviewing a pull request, by adding
 
 After the merge, the [Release on label](.github/workflows/CI_release_on_label.yml) workflow:
 
-1. checks that the label was added by a user with the `maintain` or `admin` role;
+1. checks that the label was added and the pull request was merged by users with the `maintain` or `admin` role;
 2. waits until the tests of the integration pass on `main`;
 3. lets the HaystackBot push the release tag on the merge commit, which starts the release as described above;
 4. posts the outcome on Slack, also when the release was not started or failed.
@@ -192,7 +192,9 @@ Keep in mind that:
   labeled pull request. If one of these changes calls for a bigger version bump than the label, for example an
   unreleased `feat:` commit and the label `release:patch`, nothing is released.
 - If the pull request changes several integrations (`src/` or `pyproject.toml`), each of them is released with the
-  same bump. The limit is 5 integrations per pull request.
+  same bump. The limit is 5 integrations per pull request. A pull request that changes neither of the two in any
+  integration is not released.
+- Removing the label before the release tag is pushed stops the release.
 - The first release of an integration has to be done by hand.
 - To retry after a failure, fix the cause and re-run the failed jobs of the workflow run. If you changed the label,
   re-run all jobs.

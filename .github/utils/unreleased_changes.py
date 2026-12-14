@@ -150,18 +150,20 @@ def _git(*args: str, repo_root: Path) -> subprocess.CompletedProcess:
 
 
 def last_release_tag(
-    name: str, *, repo_root: Path, ref: str = "HEAD", published: set[str] | None = None
+    name: str, *, repo_root: Path, ref: str | None = "HEAD", published: set[str] | None = None
 ) -> str | None:
     """
     Return the release tag of an integration with the highest version that is reachable from `ref`.
 
     Tags that are not ancestors of `ref`, like the ones of a backport release, are ignored on purpose.
 
+    :param ref: The commit that the tag has to be reachable from. With None, all tags of the integration count.
     :param published: If given, only tags with one of these versions count.
     :returns: The tag, or None if there is none.
     """
     prefix = f"integrations/{name}-v"
-    result = _git("tag", "--merged", ref, "--list", f"{prefix}[0-9]*", repo_root=repo_root)
+    reachable = ["--merged", ref] if ref is not None else []
+    result = _git("tag", *reachable, "--list", f"{prefix}[0-9]*", repo_root=repo_root)
     result.check_returncode()
     candidates = []
     for tag in result.stdout.split():
