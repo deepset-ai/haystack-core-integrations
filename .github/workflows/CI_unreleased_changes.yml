@@ -42,6 +42,8 @@ jobs:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
           webhook-type: incoming-webhook
           payload-file-path: slack_payload.json
+          # fail the step if Slack rejects the message, so that the job below reports it
+          errors: true
 
   # Without this, a failing check would look the same as a week without unreleased changes
   notify-slack-on-failure:
