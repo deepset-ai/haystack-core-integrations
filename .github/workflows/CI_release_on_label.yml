@@ -5,7 +5,9 @@ name: Core / Release on label
 #
 # After the tests of an integration passed on main, the HaystackBot pushes the release tag,
 # which starts the workflow "Core / Project release on PyPi". The outcome is posted on Slack.
-# See the "Releasing" section of the README for details.
+#
+# If the label was added after the merge, start this workflow by hand with the number of the PR.
+# To retry after a failure, fix the cause and re-run the failed jobs.
 
 on:
   # No path filter: a release label on a PR that changes nothing to release must get an answer too
