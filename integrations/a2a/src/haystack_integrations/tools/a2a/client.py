@@ -12,11 +12,6 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 import httpx
-from google.protobuf import struct_pb2
-from google.protobuf.json_format import MessageToDict, ParseDict
-from haystack import logging
-from haystack.utils import Secret
-
 from a2a.client import A2ACardResolver, Client, ClientCallContext, ClientConfig, ClientFactory
 from a2a.client.service_parameters import ServiceParametersFactory, with_a2a_extensions
 from a2a.types import (
@@ -33,6 +28,10 @@ from a2a.types import (
 )
 from a2a.utils.constants import TransportProtocol
 from a2a.utils.errors import TaskNotCancelableError, TaskNotFoundError
+from google.protobuf import struct_pb2
+from google.protobuf.json_format import MessageToDict, ParseDict
+from haystack import logging
+from haystack.utils import Secret
 
 from .errors import A2AConnectionError
 
