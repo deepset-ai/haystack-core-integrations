@@ -81,6 +81,7 @@ disallow_incomplete_defs = true
 
 
 [tool.ruff]
+namespace-packages = ["src/haystack_integrations"]
 line-length = 120
 
 [tool.ruff.lint]

@@ -15,13 +15,12 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from a2a.types import AgentCard, Message, TaskState
+from a2a.utils.errors import InvalidParamsError, TaskNotFoundError, UnsupportedOperationError
 from haystack.components.agents.state import State
 from haystack.core.serialization import generate_qualified_class_name
 from haystack.tools import Tool
 from haystack.utils import Secret, deserialize_callable, serialize_callable
-
-from a2a.types import AgentCard, Message, TaskState
-from a2a.utils.errors import InvalidParamsError, TaskNotFoundError, UnsupportedOperationError
 
 from .client import (
     STRUCTURED_INPUT_URI,

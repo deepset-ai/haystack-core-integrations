@@ -78,6 +78,7 @@ module = ["deepeval.*"]
 ignore_missing_imports = true
 
 [tool.ruff]
+namespace-packages = ["src/haystack_integrations"]
 line-length = 120
 
 [tool.ruff.lint]
