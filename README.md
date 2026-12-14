@@ -7,9 +7,9 @@
 | src/haystack\_integrations/components/retrievers/weaviate/bm25\_retriever.py      |       36 |        0 |        2 |        0 |    100% |           |
 | src/haystack\_integrations/components/retrievers/weaviate/embedding\_retriever.py |       51 |        0 |        8 |        0 |    100% |           |
 | src/haystack\_integrations/components/retrievers/weaviate/hybrid\_retriever.py    |       51 |        0 |        8 |        0 |    100% |           |
-| src/haystack\_integrations/document\_stores/weaviate/\_filters.py                 |      166 |        1 |       72 |        1 |     99% |       120 |
+| src/haystack\_integrations/document\_stores/weaviate/\_filters.py                 |      166 |        1 |       72 |        1 |     99% |       119 |
 | src/haystack\_integrations/document\_stores/weaviate/auth.py                      |       85 |        0 |        6 |        0 |    100% |           |
-| src/haystack\_integrations/document\_stores/weaviate/document\_store.py           |      684 |       41 |      224 |       16 |     94% |603, 653, 681-\>685, 906-\>916, 917, 969-971, 979-981, 1152, 1181, 1199-1200, 1215-\>1197, 1254-\>1234, 1378, 1427-1433, 1495-1500, 1570-1571, 1590-1591, 1618, 1638-\>1641, 1647-1651, 1654-1657, 1665-1670 |
+| src/haystack\_integrations/document\_stores/weaviate/document\_store.py           |      684 |       41 |      224 |       16 |     94% |602, 652, 680-\>684, 905-\>915, 916, 968-970, 978-980, 1151, 1180, 1198-1199, 1214-\>1196, 1253-\>1233, 1377, 1426-1432, 1494-1499, 1569-1570, 1589-1590, 1617, 1637-\>1640, 1646-1650, 1653-1656, 1664-1669 |
 | **TOTAL**                                                                         | **1073** |   **42** |  **320** |   **17** | **96%** |           |
 
 
