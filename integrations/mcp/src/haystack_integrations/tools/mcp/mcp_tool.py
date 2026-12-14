@@ -41,6 +41,8 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 from .compatibility_layer import is_reconnectable, mcp_field_value
 from .oauth import OAuthConfig, _FailFastAuth
 
+# Upper bound on tools/list pages, so a server that never stops returning cursors cannot hang the connection.
+_MAX_TOOL_LIST_PAGES = 1000
 logger = logging.getLogger(__name__)
 
 
@@ -438,6 +440,12 @@ class MCPClient(ABC):
                 while (cursor := mcp_field_value(model=response, name="next_cursor")) is not None:
                     if cursor in seen_cursors:
                         logger.warning("MCP server repeated tools/list cursor {cursor}", cursor=cursor)
+                        break
+                    if len(seen_cursors) + 1 >= _MAX_TOOL_LIST_PAGES:
+                        logger.warning(
+                            "MCP tools/list returned more than {max_pages} pages, using the tools read so far",
+                            max_pages=_MAX_TOOL_LIST_PAGES,
+                        )
                         break
                     seen_cursors.add(cursor)
                     response = await session.list_tools(params=types.PaginatedRequestParams(cursor=cursor))

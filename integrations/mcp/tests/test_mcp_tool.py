@@ -688,3 +688,16 @@ class TestMCPClientToolListPagination:
         tools = await self._connect(session)
         assert [tool.name for tool in tools] == ["add", "subtract"]
         assert session.cursors == [None, "page-2"]
+
+    @pytest.mark.asyncio
+    async def test_stops_at_the_page_cap(self):
+        class EndlessPages(dict):
+            def __missing__(self, cursor):
+                n = 1 if cursor is None else int(cursor.split("-")[1])
+                return ([f"tool_{n}"], f"page-{n + 1}")
+
+        session = _PagedListToolsSession(EndlessPages())
+        with patch("haystack_integrations.tools.mcp.mcp_tool._MAX_TOOL_LIST_PAGES", 3):
+            tools = await self._connect(session)
+        assert [tool.name for tool in tools] == ["tool_1", "tool_2", "tool_3"]
+        assert len(session.cursors) == 3
