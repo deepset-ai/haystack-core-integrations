@@ -1,0 +1,166 @@
+name: Core / Release on label
+
+# Releases the integrations changed by a merged PR if a maintainer added one of the labels
+# release:patch, release:minor or release:major to it. Without such a label, nothing is released.
+#
+# After the tests of an integration passed on main, the HaystackBot pushes the release tag,
+# which starts the workflow "Core / Project release on PyPi". The outcome is posted on Slack.
+# See the "Releasing" section of the README for details.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "integrations/*/src/**"
+      - "integrations/*/pyproject.toml"
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Number of a merged PR that has a release label"
+        required: true
+        type: string
+      dry_run:
+        description: "Only show what would be released"
+        type: boolean
+        default: true
+
+permissions: {}
+
+env:
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+  # JSON object that maps GitHub logins to Slack member IDs, used to mention who asked for the release
+  SLACK_USER_IDS: ${{ vars.SLACK_USER_IDS }}
+
+jobs:
+  plan:
+    if: github.repository == 'deepset-ai/haystack-core-integrations'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      integrations: ${{ steps.plan.outputs.integrations }}
+      bump: ${{ steps.plan.outputs.bump }}
+      requester: ${{ steps.plan.outputs.requester }}
+      pr_number: ${{ steps.plan.outputs.pr_number }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Find out what to release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: python .github/utils/release_on_label.py plan --sha "$GITHUB_SHA" ${PR_NUMBER:+--pr "$PR_NUMBER"}
+
+      - name: Notify Slack about the refused release
+        if: steps.plan.outputs.refused == 'true' && env.DRY_RUN != 'true'
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
+          webhook-type: incoming-webhook
+          payload-file-path: slack_payload.json
+
+      - name: Fail if the release was refused
+        if: steps.plan.outputs.refused == 'true'
+        run: exit 1
+
+  release:
+    needs: plan
+    if: needs.plan.outputs.integrations != '' && needs.plan.outputs.integrations != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      # One release at a time: each release ends with a changelog commit on main
+      max-parallel: 1
+      matrix:
+        integration: ${{ fromJSON(needs.plan.outputs.integrations) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INTEGRATION: ${{ matrix.integration }}
+      BUMP: ${{ needs.plan.outputs.bump }}
+      SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # Fail before waiting for the tests if the release cannot be done anyway
+      - name: Check the release
+        id: precheck
+        run: python .github/utils/release_on_label.py check --integration "$INTEGRATION" --bump "$BUMP" --sha "$SHA"
+
+      - name: Wait for the tests on main
+        if: env.DRY_RUN != 'true'
+        run: >
+          python .github/utils/release_on_label.py wait-run
+          --workflow "${INTEGRATION}.yml" --head-sha "$SHA" --event push --timeout-minutes 60
+
+      # Other releases may have happened while the tests were running
+      - name: Check the release again
+        id: version
+        run: |
+          git fetch --quiet --tags origin
+          python .github/utils/release_on_label.py check --integration "$INTEGRATION" --bump "$BUMP" --sha "$SHA"
+
+      - name: Create the release tag
+        if: env.DRY_RUN != 'true'
+        env:
+          # Only maintainers may create tags, and a tag created with the default token
+          # would not start the release workflow
+          GH_TOKEN: ${{ secrets.HAYSTACK_BOT_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${TAG}" -f "sha=${SHA}" --silent; then
+            echo "Could not create the tag ${TAG}." > release_failure.txt
+            exit 1
+          fi
+
+      - name: Wait for the release
+        if: env.DRY_RUN != 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: >
+          python .github/utils/release_on_label.py wait-run
+          --workflow CI_pypi_release.yml --head-sha "$SHA" --head-branch "$TAG" --timeout-minutes 30
+
+      - name: Prepare the Slack message
+        if: always()
+        env:
+          PACKAGE: ${{ steps.precheck.outputs.package }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PR_NUMBER: ${{ needs.plan.outputs.pr_number }}
+          REQUESTER: ${{ needs.plan.outputs.requester }}
+          JOB_STATUS: ${{ job.status }}
+        run: >
+          python .github/utils/release_on_label.py slack
+          --package "${PACKAGE:-$INTEGRATION}" --version "$VERSION" --bump "$BUMP"
+          --pr "$PR_NUMBER" --requester "$REQUESTER" --status "$JOB_STATUS"
+
+      - name: Notify Slack
+        if: always() && env.DRY_RUN != 'true'
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
+          webhook-type: incoming-webhook
+          payload-file-path: slack_payload.json

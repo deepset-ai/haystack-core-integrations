@@ -195,9 +195,13 @@ def to_markdown(unreleased: list[Unreleased], never_released: list[str]) -> str:
     return "\n".join(lines)
 
 
+def slack_escape(text: str) -> str:
+    """Escape the characters that have a special meaning in Slack messages."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _slack_subject(subject: str) -> str:
-    escaped = subject.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return _PR_NUMBER_REGEX.sub(lambda match: f"(<{REPO_URL}/pull/{match[1]}|#{match[1]}>)", escaped)
+    return _PR_NUMBER_REGEX.sub(lambda match: f"(<{REPO_URL}/pull/{match[1]}|#{match[1]}>)", slack_escape(subject))
 
 
 def _slack_entry(item: Unreleased) -> str:
