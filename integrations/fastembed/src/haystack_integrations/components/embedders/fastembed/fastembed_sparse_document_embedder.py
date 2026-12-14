@@ -28,7 +28,7 @@ class FastembedSparseDocumentEmbedder:
         batch_size=32,
     )
 
-    # Text taken from PubMed QA Dataset (https://huggingface.co/datasets/pubmed_qa)
+    # Text taken from PubMed QA Dataset (https://huggingface.co/datasets/qiaojin/PubMedQA)
     document_list = [
         Document(
             content=("Oxidative stress generated within inflammatory joints can produce autoimmune phenomena and joint "
