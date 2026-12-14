@@ -4,9 +4,9 @@
 
 | Name                                                 |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |----------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/tools/a2a/a2a\_tool.py    |      306 |        4 |       90 |        3 |     98% |311-314, 380-\>382, 416-\>446, 552-\>exit |
+| src/haystack\_integrations/tools/a2a/a2a\_tool.py    |      306 |        4 |       90 |        3 |     98% |310-313, 379-\>381, 415-\>445, 551-\>exit |
 | src/haystack\_integrations/tools/a2a/a2a\_toolset.py |       51 |        0 |       16 |        1 |     99% |  100-\>99 |
-| src/haystack\_integrations/tools/a2a/client.py       |      275 |        7 |       84 |        6 |     96% |156-157, 223, 277-\>268, 352-353, 369-\>exit, 433-\>435, 515-516 |
+| src/haystack\_integrations/tools/a2a/client.py       |      275 |        7 |       84 |        6 |     96% |155-156, 222, 276-\>267, 351-352, 368-\>exit, 432-\>434, 514-515 |
 | src/haystack\_integrations/tools/a2a/errors.py       |        4 |        0 |        0 |        0 |    100% |           |
 | **TOTAL**                                            |  **636** |   **11** |  **190** |   **10** | **97%** |           |
 
