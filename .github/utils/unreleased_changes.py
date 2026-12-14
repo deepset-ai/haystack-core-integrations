@@ -210,9 +210,13 @@ def unreleased_commits(name: str, *, tag: str, repo_root: Path, ref: str = "HEAD
 
 def published_versions(package: str) -> set[str]:
     """Return the versions of a package on PyPI. The set is empty if the package is not on PyPI."""
+    # PyPI's Index API; the `releases` key of the JSON API (https://pypi.org/pypi/<package>/json) is deprecated
+    request = urllib.request.Request(
+        f"https://pypi.org/simple/{package}/", headers={"Accept": "application/vnd.pypi.simple.v1+json"}
+    )
     try:
-        with urllib.request.urlopen(f"https://pypi.org/pypi/{package}/json", timeout=30) as response:
-            return set(json.load(response)["releases"])
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return set(json.load(response)["versions"])
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return set()
