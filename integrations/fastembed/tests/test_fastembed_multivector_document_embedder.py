@@ -61,11 +61,19 @@ def test_invalid_batch_size(batch_size):
 
 def test_warm_up_is_lazy_and_idempotent():
     with patch(f"{MODULE}.LateInteractionTextEmbedding") as model:
-        embedder = FastembedMultivectorDocumentEmbedder(model="custom", local_files_only=True)
+        embedder = FastembedMultivectorDocumentEmbedder(
+            model="custom", local_files_only=True, model_kwargs={"providers": ["CPUExecutionProvider"]}
+        )
         model.assert_not_called()
         embedder.warm_up()
         embedder.warm_up()
-    model.assert_called_once_with(model_name="custom", cache_dir=None, threads=None, local_files_only=True)
+    model.assert_called_once_with(
+        model_name="custom",
+        cache_dir=None,
+        threads=None,
+        local_files_only=True,
+        providers=["CPUExecutionProvider"],
+    )
 
 
 def test_run_embeds_metadata_and_returns_copies_in_input_order():

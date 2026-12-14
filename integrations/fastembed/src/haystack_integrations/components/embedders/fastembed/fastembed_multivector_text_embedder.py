@@ -100,7 +100,14 @@ class FastembedMultivectorTextEmbedder:
 
         :param text: Query text to embed.
         :returns: A dictionary containing `multivector_embedding` as a list of token vectors.
+        :raises TypeError: If the input is not a string.
         """
+        if not isinstance(text, str):
+            msg = (
+                "FastembedMultivectorTextEmbedder expects a string as input. "
+                "In case you want to embed a list of Documents, please use the FastembedMultivectorDocumentEmbedder."
+            )
+            raise TypeError(msg)
         self.warm_up()
         model = self._model
         assert model is not None  # noqa: S101

@@ -129,7 +129,15 @@ class FastembedMultivectorDocumentEmbedder:
 
         :param documents: Documents to embed.
         :returns: A dictionary containing copied `documents` with their `multivector_embedding` fields populated.
+        :raises TypeError: If the input is not a list of Documents.
         """
+        if not isinstance(documents, list) or (documents and not isinstance(documents[0], Document)):
+            msg = (
+                "FastembedMultivectorDocumentEmbedder expects a list of Documents as input. "
+                "In case you want to embed a string, please use the FastembedMultivectorTextEmbedder."
+            )
+            raise TypeError(msg)
+
         if not documents:
             return {"documents": []}
 
