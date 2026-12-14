@@ -62,20 +62,25 @@ jobs:
         run: python .github/utils/release_on_label.py plan --sha "$GITHUB_SHA" ${PR_NUMBER:+--pr "$PR_NUMBER"}
 
       - name: Notify Slack about the refused release
+        id: slack
         if: steps.plan.outputs.refused == 'true' && env.DRY_RUN != 'true'
         uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
           webhook-type: incoming-webhook
           payload-file-path: slack_payload.json
+          # fail the step if Slack rejects the message, so that the last step reports it
+          errors: true
 
       - name: Fail if the release was refused
         if: steps.plan.outputs.refused == 'true'
         run: exit 1
 
-      # If the step itself failed, a requested release may be lost without anyone noticing
+      # If the plan step failed or Slack rejected the message, a requested release may be lost without anyone noticing
       - name: Notify Slack about the failure
-        if: failure() && steps.plan.outcome == 'failure' && env.DRY_RUN != 'true'
+        if: >-
+          failure() && env.DRY_RUN != 'true'
+          && (steps.plan.outcome == 'failure' || steps.slack.outcome == 'failure')
         uses: deepset-ai/notify-slack-action@a65def0c8bf91d6520286ab34280151c76a5a008 # v1.1.0
         with:
           slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
@@ -172,9 +177,20 @@ jobs:
           --pr "$PR_NUMBER" --requester "$REQUESTER" --status "$JOB_STATUS"
 
       - name: Notify Slack
+        id: slack
         if: always() && env.DRY_RUN != 'true'
         uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
           webhook-type: incoming-webhook
           payload-file-path: slack_payload.json
+          # fail the step if Slack rejects the message, so that the next step reports it
+          errors: true
+
+      # Without this, the outcome of a release would be lost if Slack rejects the message above
+      - name: Notify Slack that the message was rejected
+        if: failure() && steps.slack.outcome == 'failure'
+        uses: deepset-ai/notify-slack-action@a65def0c8bf91d6520286ab34280151c76a5a008 # v1.1.0
+        with:
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
+          mention-channel: "false"
