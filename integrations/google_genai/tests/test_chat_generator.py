@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import base64
 import json
 import os
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -28,6 +29,9 @@ from pydantic import BaseModel
 
 from haystack_integrations.components.generators.google_genai.chat.chat_generator import (
     GoogleGenAIChatGenerator,
+)
+from haystack_integrations.components.generators.google_genai.chat.utils import (
+    _convert_message_to_google_genai_format,
 )
 
 
@@ -141,6 +145,65 @@ def _mixed_parts_stream_chunks():
             ]
         )
     ]
+
+
+def _stream_chunk(parts, finish_reason=None, usage_metadata=None):
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=types.Content(role="model", parts=parts), finish_reason=finish_reason)],
+        usage_metadata=usage_metadata,
+    )
+
+
+def _signed_parallel_calls_stream_chunks():
+    """
+    A Gemini 3 style stream: two mixed chunks in a row, parallel function calls where only the first one carries a
+    thought signature, and the terminal finish reason in a separate chunk without parts.
+    """
+    return [
+        _stream_chunk([types.Part(text="Two cities. ", thought=True), types.Part(text="Let me check ")]),
+        _stream_chunk(
+            [
+                types.Part(text="Weather and time.", thought=True),
+                types.Part(text="Paris and Berlin."),
+                types.Part(
+                    function_call=types.FunctionCall(id="c1", name="weather", args={"city": "Paris"}),
+                    thought_signature=b"sig-c1",
+                ),
+                types.Part(function_call=types.FunctionCall(id="c2", name="weather", args={"city": "Berlin"})),
+            ]
+        ),
+        _stream_chunk([types.Part(function_call=types.FunctionCall(id="c3", name="time", args={"city": "Berlin"}))]),
+        _stream_chunk(
+            [],
+            finish_reason=types.FinishReason.STOP,
+            usage_metadata=types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=10, candidates_token_count=20, total_token_count=35, thoughts_token_count=5
+            ),
+        ),
+    ]
+
+
+def _assert_signed_parallel_calls_reply(reply, callback_chunks):
+    assert reply.reasoning.reasoning_text == "Two cities. Weather and time."
+    assert reply.text == "Let me check Paris and Berlin."
+    assert [(tc.id, tc.tool_name, tc.arguments) for tc in reply.tool_calls] == [
+        ("c1", "weather", {"city": "Paris"}),
+        ("c2", "weather", {"city": "Berlin"}),
+        ("c3", "time", {"city": "Berlin"}),
+    ]
+    assert reply.meta["finish_reason"] == "tool_calls"
+    assert reply.meta["usage"]["thoughts_token_count"] == 5
+
+    # Streamed chunk indices are consecutive and tool call indices continue across Gemini chunks
+    assert [c.index for c in callback_chunks] == list(range(len(callback_chunks)))
+    assert [tc.index for c in callback_chunks for tc in c.tool_calls or []] == [0, 1, 2]
+    assert [c.finish_reason for c in callback_chunks] == [None] * (len(callback_chunks) - 1) + ["tool_calls"]
+
+    # The signature stays on the first parallel call
+    [signature] = reply.meta["thought_signatures"]
+    assert base64.b64decode(signature["signature"]) == b"sig-c1"
+    assert signature["has_function_call"] is True
+    assert not signature["is_thought"]
 
 
 class TestGoogleGenAIChatGeneratorInitSerDe:
@@ -558,6 +621,102 @@ class TestGoogleGenAIChatGeneratorRun:
         assert [c.index for c in callback_chunks] == [0, 1, 2]
         assert [c.finish_reason for c in callback_chunks] == [None, None, "tool_calls"]
 
+    def test_run_streaming_several_mixed_chunks_in_a_row(self):
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash")
+        component._client = MagicMock()
+        raw_chunks = [
+            _stream_chunk([types.Part(text="Think ", thought=True), types.Part(text="Hello ")]),
+            _stream_chunk([types.Part(text="more.", thought=True), types.Part(text="there.")]),
+            _stream_chunk(
+                [types.Part(text="Done.", thought=True), types.Part(text=" Bye.")],
+                finish_reason=types.FinishReason.STOP,
+            ),
+        ]
+        component._client.models.generate_content_stream = Mock(return_value=iter(raw_chunks))
+
+        callback_chunks = []
+        results = component.run([ChatMessage.from_user("Hi")], streaming_callback=callback_chunks.append)
+
+        reply = results["replies"][0]
+        assert reply.reasoning.reasoning_text == "Think more.Done."
+        assert reply.text == "Hello there. Bye."
+        assert reply.meta["finish_reason"] == "stop"
+        assert [c.reasoning.reasoning_text if c.reasoning else c.content for c in callback_chunks] == [
+            "Think ",
+            "Hello ",
+            "more.",
+            "there.",
+            "Done.",
+            " Bye.",
+        ]
+        assert [c.index for c in callback_chunks] == [0, 1, 2, 3, 4, 5]
+        assert [c.finish_reason for c in callback_chunks] == [None, None, None, None, None, "stop"]
+
+    def test_run_streaming_parallel_tool_calls_with_thought_signatures(self):
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash")
+        component._client = MagicMock()
+        component._client.models.generate_content_stream = Mock(
+            return_value=iter(_signed_parallel_calls_stream_chunks())
+        )
+
+        callback_chunks = []
+        results = component.run(
+            [ChatMessage.from_user("Weather in Paris and Berlin, and the time in Berlin?")],
+            streaming_callback=callback_chunks.append,
+        )
+
+        reply = results["replies"][0]
+        _assert_signed_parallel_calls_reply(reply, callback_chunks)
+
+        # Multi-turn: the reply sent back to Gemini keeps the signature on the first call and all the calls in order
+        content = _convert_message_to_google_genai_format(reply)
+        function_parts = [part for part in content.parts if part.function_call]
+        assert [(part.function_call.id, part.function_call.args) for part in function_parts] == [
+            ("c1", {"city": "Paris"}),
+            ("c2", {"city": "Berlin"}),
+            ("c3", {"city": "Berlin"}),
+        ]
+        assert [part.thought_signature for part in function_parts] == [b"sig-c1", None, None]
+        assert [part.text for part in content.parts if part.text] == ["Let me check Paris and Berlin."]
+
+    def test_run_streaming_separate_final_finish_reason_chunk(self):
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash")
+        component._client = MagicMock()
+        raw_chunks = [
+            _stream_chunk(
+                [
+                    types.Part(text="Need the weather.", thought=True),
+                    types.Part(
+                        function_call=types.FunctionCall(id="c1", name="weather", args={"city": "Paris"}),
+                        thought_signature=b"sig-c1",
+                    ),
+                ]
+            ),
+            _stream_chunk(
+                [],
+                finish_reason=types.FinishReason.STOP,
+                usage_metadata=types.GenerateContentResponseUsageMetadata(
+                    prompt_token_count=4, candidates_token_count=6, total_token_count=10
+                ),
+            ),
+        ]
+        component._client.models.generate_content_stream = Mock(return_value=iter(raw_chunks))
+
+        callback_chunks = []
+        results = component.run([ChatMessage.from_user("Weather in Paris?")], streaming_callback=callback_chunks.append)
+
+        reply = results["replies"][0]
+        assert reply.reasoning.reasoning_text == "Need the weather."
+        assert reply.tool_calls[0].id == "c1"
+        assert reply.meta["finish_reason"] == "tool_calls"
+        assert reply.meta["usage"]["total_tokens"] == 10
+        assert [base64.b64decode(sig["signature"]) for sig in reply.meta["thought_signatures"]] == [b"sig-c1"]
+        # The terminal chunk is its own empty StreamingChunk that carries the remapped finish reason
+        assert [c.index for c in callback_chunks] == [0, 1, 2]
+        assert [c.finish_reason for c in callback_chunks] == [None, None, "tool_calls"]
+        assert callback_chunks[-1].content == ""
+        assert not callback_chunks[-1].tool_calls
+
     def test_run_extracts_system_message(self, mock_response):
         component = GoogleGenAIChatGenerator()
         component._client = MagicMock()
@@ -866,6 +1025,29 @@ class TestGoogleGenAIChatGeneratorRun:
         ]
         assert reply.meta["finish_reason"] == "tool_calls"
         assert [c.index for c in callback_chunks] == [0, 1, 2]
+
+    @pytest.mark.asyncio
+    async def test_run_async_streaming_parallel_tool_calls_with_thought_signatures(self):
+        component = GoogleGenAIChatGenerator(model="gemini-3.8-flash")
+        component._async_client = MagicMock()
+
+        async def mock_stream():
+            for chunk in _signed_parallel_calls_stream_chunks():
+                yield chunk
+
+        component._async_client.models.generate_content_stream = AsyncMock(return_value=mock_stream())
+
+        callback_chunks = []
+
+        async def callback(c):
+            callback_chunks.append(c)
+
+        results = await component.run_async(
+            [ChatMessage.from_user("Weather in Paris and Berlin, and the time in Berlin?")],
+            streaming_callback=callback,
+        )
+
+        _assert_signed_parallel_calls_reply(results["replies"][0], callback_chunks)
 
     @pytest.mark.asyncio
     async def test_run_async_extracts_system_message(self, mock_response):
