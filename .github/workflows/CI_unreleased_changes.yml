@@ -42,3 +42,13 @@ jobs:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
           webhook-type: incoming-webhook
           payload-file-path: slack_payload.json
+
+  # Without this, a failing check would look the same as a week without unreleased changes
+  notify-slack-on-failure:
+    needs: check
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-slim
+    steps:
+      - uses: deepset-ai/notify-slack-action@a65def0c8bf91d6520286ab34280151c76a5a008 # v1.1.0
+        with:
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}

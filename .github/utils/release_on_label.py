@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2022-present deepset GmbH <info@deepset.ai>
+#
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Release the integrations touched by a merged pull request that carries a release label.
 
@@ -233,13 +237,17 @@ def check(name: str, *, bump: str, sha: str, repo_root: Path) -> None:
     if latest is None:
         msg = f"{package} is not on PyPI yet. The first release of an integration has to be done by hand."
         raise Refusal(msg)
+    if not re.fullmatch(r"\d+\.\d+\.\d+", latest):
+        # the release workflow only validates versions that follow X.Y.Z
+        msg = f"The latest version of {package} on PyPI is {latest}, which is not of the form X.Y.Z. Release by hand."
+        raise Refusal(msg)
 
     # Comparing the two rules out that a newer commit was released already,
     # and that an earlier release left a tag behind without publishing the package.
     last_tag = last_release_tag(name, repo_root=repo_root, ref=sha)
     if last_tag != f"integrations/{name}-v{latest}":
         msg = (
-            f"The latest version of {package} on PyPI is {latest}, but the last release tag before the merge "
+            f"The latest version of {package} on PyPI is {latest}, but the highest release tag at the merge "
             f"commit is {last_tag or 'missing'}. Either a newer commit was released already or an earlier "
             "release did not complete. Check and release by hand if needed."
         )
@@ -252,7 +260,7 @@ def check(name: str, *, bump: str, sha: str, repo_root: Path) -> None:
     too_big = [commit for commit in commits if BUMPS.index(commit.bump) > BUMPS.index(bump)]
     if too_big:
         needed = max((commit.bump for commit in too_big), key=BUMPS.index)
-        subjects = "\n".join(f"• {commit.subject}" for commit in too_big)
+        subjects = "\n".join(f"• {commit.subject.strip()}{commit.note}" for commit in too_big)
         msg = (
             f"`release:{bump}` is too low. The unreleased changes of {name} since {latest} call for at least a "
             f"{needed} release:\n{subjects}\n"
