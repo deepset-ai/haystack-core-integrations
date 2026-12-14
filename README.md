@@ -4,8 +4,8 @@
 
 | Name                                                                       |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |--------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/converters/minicpm\_ocr/converter.py |      106 |        4 |       32 |        2 |     96% |68-\>71, 73, 219-225 |
-| **TOTAL**                                                                  |  **106** |    **4** |   **32** |    **2** | **96%** |           |
+| src/haystack\_integrations/components/converters/minicpm\_ocr/converter.py |      124 |        4 |       36 |        2 |     96% |71-\>74, 76, 249-255 |
+| **TOTAL**                                                                  |  **124** |    **4** |   **36** |    **2** | **96%** |           |
 
 
 ## Setup coverage badge
