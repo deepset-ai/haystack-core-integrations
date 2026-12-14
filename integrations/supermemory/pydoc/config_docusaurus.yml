@@ -1,0 +1,22 @@
+loaders:
+  - modules:
+      - haystack_integrations.memory_stores.supermemory.memory_store
+      - haystack_integrations.memory_stores.supermemory.errors
+      - haystack_integrations.components.retrievers.supermemory.retriever
+      - haystack_integrations.components.writers.supermemory.writer
+      - haystack_integrations.tools.supermemory.retriever_tool
+      - haystack_integrations.tools.supermemory.writer_tool
+      - haystack_integrations.tools.supermemory.forget_tool
+      - haystack_integrations.tools.supermemory.document_list_tool
+      - haystack_integrations.tools.supermemory.document_delete_tool
+      - haystack_integrations.hooks.supermemory.memory_hooks
+    search_path: [../src]
+processors:
+  - type: filter
+    documented_only: true
+    skip_empty_modules: true
+renderer:
+  description: Supermemory integration for Haystack
+  id: integrations-supermemory
+  filename: supermemory.md
+  title: Supermemory
