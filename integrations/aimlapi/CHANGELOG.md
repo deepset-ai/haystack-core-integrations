@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/aimlapi-v4.0.0] - 2026-12-14
+
+### 🧹 Chores
+
+- [**breaking**] AIMLAPI - update default model to GPT-6.1 Sol and replace retired GPT-5 models (#4453)
+
+
 ## [integrations/aimlapi-v3.1.0] - 2026-11-17
 
 ### 🐛 Bug Fixes
