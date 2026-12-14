@@ -6,8 +6,8 @@
 |--------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/embedders/watsonx/document\_embedder.py    |       63 |        1 |       12 |        0 |     99% |       142 |
 | src/haystack\_integrations/components/embedders/watsonx/text\_embedder.py        |       49 |        1 |        8 |        0 |     98% |       124 |
-| src/haystack\_integrations/components/generators/watsonx/chat/chat\_generator.py |      183 |        5 |       58 |        7 |     95% |341, 400-\>397, 413, 539, 545-\>537, 576, 585 |
-| **TOTAL**                                                                        |  **295** |    **7** |   **78** |    **7** | **96%** |           |
+| src/haystack\_integrations/components/generators/watsonx/chat/chat\_generator.py |      187 |        6 |       62 |        8 |     94% |341, 400-\>397, 413, 500, 546, 552-\>544, 583, 592 |
+| **TOTAL**                                                                        |  **299** |    **8** |   **82** |    **8** | **96%** |           |
 
 
 ## Setup coverage badge
