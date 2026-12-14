@@ -431,8 +431,17 @@ class MCPClient(ABC):
             with auth_failure_scope:
                 await session.initialize()
 
-                # List available tools
+                # List available tools, following the cursor across tools/list pages
                 response = await session.list_tools()
+                tools = list(response.tools)
+                seen_cursors: set[str] = set()
+                while (cursor := mcp_field_value(model=response, name="next_cursor")) is not None:
+                    if cursor in seen_cursors:
+                        logger.warning("MCP server repeated tools/list cursor {cursor}", cursor=cursor)
+                        break
+                    seen_cursors.add(cursor)
+                    response = await session.list_tools(params=types.PaginatedRequestParams(cursor=cursor))
+                    tools.extend(response.tools)
 
         except Exception as e:
             # We'll clean up the session in the calling code, so we don't need to do it here.
@@ -444,7 +453,7 @@ class MCPClient(ABC):
             message = f"OAuth authentication failed for {connection_type}: {error}"
             raise MCPConnectionError(message=message, operation="connect") from error
 
-        return response.tools
+        return tools
 
 
 class StdioClient(MCPClient):

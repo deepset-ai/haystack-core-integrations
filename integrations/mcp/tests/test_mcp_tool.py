@@ -13,6 +13,7 @@ from haystack.core.pipeline import Pipeline
 from haystack.dataclasses import ChatMessage
 from haystack.tools.errors import ToolInvocationError
 from haystack.tools.from_function import tool
+from mcp import types
 
 from haystack_integrations.tools.mcp import (
     MCPTool,
@@ -638,3 +639,52 @@ class TestMCPTool:
         finally:
             if tool:
                 tool.close()
+
+
+class _PagedListToolsSession:
+    """A ClientSession stand-in whose tools/list answers come from `pages`, keyed by cursor."""
+
+    def __init__(self, pages: dict):
+        self.pages = pages
+        self.cursors: list = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+    async def initialize(self):
+        return None
+
+    async def list_tools(self, params=None):
+        cursor = params.cursor if params is not None else None
+        self.cursors.append(cursor)
+        names, next_cursor = self.pages[cursor]
+        payload = {"tools": [{"name": name, "inputSchema": {"type": "object"}} for name in names]}
+        if next_cursor is not None:
+            payload["nextCursor"] = next_cursor
+        return types.ListToolsResult.model_validate(payload)
+
+
+class TestMCPClientToolListPagination:
+    async def _connect(self, session: _PagedListToolsSession) -> list:
+        client = StdioClient(command="unused")
+        with patch("haystack_integrations.tools.mcp.mcp_tool.ClientSession", return_value=session):
+            return await client._initialize_session_with_transport(("read", "write"), "test")
+
+    @pytest.mark.asyncio
+    async def test_follows_next_cursor_across_pages(self):
+        session = _PagedListToolsSession(
+            {None: (["add"], "page-2"), "page-2": (["subtract"], "page-3"), "page-3": (["echo"], None)}
+        )
+        tools = await self._connect(session)
+        assert [tool.name for tool in tools] == ["add", "subtract", "echo"]
+        assert session.cursors == [None, "page-2", "page-3"]
+
+    @pytest.mark.asyncio
+    async def test_stops_when_the_server_repeats_a_cursor(self):
+        session = _PagedListToolsSession({None: (["add"], "page-2"), "page-2": (["subtract"], "page-2")})
+        tools = await self._connect(session)
+        assert [tool.name for tool in tools] == ["add", "subtract"]
+        assert session.cursors == [None, "page-2"]
