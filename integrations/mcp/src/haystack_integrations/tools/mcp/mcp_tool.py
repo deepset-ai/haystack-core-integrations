@@ -113,6 +113,24 @@ def _extract_first_text_element(tool_call_result: str) -> str | dict[str, Any]:
     return parsed
 
 
+def _is_resend_safe(tool: types.Tool) -> bool:
+    """
+    Whether a tool call can be sent again after its reply was lost.
+
+    Per the MCP spec, a tool without annotations is assumed to be neither read-only nor idempotent.
+
+    :param tool: The tool as listed by the server.
+    :returns: True if the server annotates the tool with readOnlyHint or idempotentHint.
+    """
+    annotations = tool.annotations
+    if annotations is None:
+        return False
+    return bool(
+        mcp_field_value(model=annotations, name="read_only_hint")
+        or mcp_field_value(model=annotations, name="idempotent_hint")
+    )
+
+
 class AsyncExecutor:
     """Thread-safe event loop executor for running async code from sync contexts."""
 
@@ -293,6 +311,10 @@ class MCPClient(ABC):
         self.max_delay = max_delay
         # OAuth for HTTP transports; created on first connect and reused on reconnects, so tokens are kept
         self._auth: _FailFastAuth | None = None
+        # Tool name -> whether the server marks it safe to call again (readOnlyHint or idempotentHint)
+        self._resend_safe: dict[str, bool] = {}
+        # Set when the reconnect after a lost call failed: the next call reconnects before it sends anything
+        self._needs_reconnect = False
 
     @abstractmethod
     async def connect(self) -> list[types.Tool]:
@@ -308,6 +330,10 @@ class MCPClient(ABC):
         """
         Call a tool on the connected MCP server.
 
+        If the connection drops during the call on SSE or streamable HTTP, the client reconnects and sends the call
+        again only for tools the server annotates `readOnlyHint` or `idempotentHint`. For any other tool the request
+        may already have run, so it is not resent: the client reconnects and raises `MCPInvocationError`.
+
         :param tool_name: Name of the tool to call
         :param tool_args: Arguments to pass to the tool
         :returns: JSON string representation of the tool invocation result
@@ -317,6 +343,14 @@ class MCPClient(ABC):
         if not self.session:
             message = "Not connected to an MCP server"
             raise MCPConnectionError(message=message, operation="call_tool")
+
+        if self._needs_reconnect:
+            try:
+                await self.connect()
+            except Exception as e:
+                message = f"Not connected to the MCP server; reconnecting before calling '{tool_name}' failed: {e}"
+                raise MCPConnectionError(message=message, operation="call_tool") from e
+            self._needs_reconnect = False
 
         # Implement retry logic with exponential backoff for connection-related errors
         for attempt in range(self.max_retries + 1):  # +1 for initial attempt
@@ -339,6 +373,23 @@ class MCPClient(ABC):
 
                 error_type = type(e).__name__
                 error_msg = str(e) if str(e) else "Connection closed unexpectedly"
+
+                # The request may have reached the server before the connection dropped. Sending it again is only
+                # safe for tools the server marks read-only or idempotent; for any other tool a resend can repeat a
+                # write (a second refund, a second email). Reconnect so later calls work, but do not resend this one.
+                if isinstance(self, SSEClient | StreamableHttpClient) and not self._resend_safe.get(tool_name, False):
+                    logger.warning(f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}")
+                    try:
+                        await self.connect()
+                    except Exception as reconnect_error:
+                        logger.warning(f"Reconnection after lost call to '{tool_name}' failed: {reconnect_error}")
+                        self._needs_reconnect = True
+                    message = (
+                        f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}. "
+                        f"The call may or may not have run on the server. It was not sent again because the "
+                        f"tool is not annotated readOnlyHint or idempotentHint; check its effect before retrying."
+                    )
+                    raise MCPInvocationError(message, tool_name, tool_args) from e
 
                 # Don't retry on the last attempt
                 if attempt >= self.max_retries:
@@ -444,6 +495,7 @@ class MCPClient(ABC):
             message = f"OAuth authentication failed for {connection_type}: {error}"
             raise MCPConnectionError(message=message, operation="connect") from error
 
+        self._resend_safe = {tool.name: _is_resend_safe(tool) for tool in response.tools}
         return response.tools
 
 
@@ -951,6 +1003,12 @@ class MCPTool(Tool):
     - Text and image content are supported and returned as JSON strings
     - The JSON contains the structured response from the MCP server
     - Use json.loads() to parse the response into a dictionary
+
+    Reconnection (SSE and streamable HTTP):
+    - If the connection drops during a call, the call is sent again only for tools the server annotates
+      `readOnlyHint` or `idempotentHint`
+    - For any other tool the call may already have run on the server, so it is not resent: an `MCPInvocationError`
+      says it may or may not have run, and the next call uses a fresh connection
 
     State-mapping support:
     - MCPTool supports state-mapping parameters (`outputs_to_string`, `inputs_from_state`, `outputs_to_state`)
