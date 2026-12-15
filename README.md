@@ -174,6 +174,11 @@ GitHub. The GitHub Actions workflow will take care of the rest.
 
    If the release is successful, the HaystackBot will push a commit on main to update the changelog.
 
+### Release on merge with a label
+
+Maintainers can also ask for a release while reviewing a pull request, by adding one of the labels `release:patch`,
+`release:minor` or `release:major` before merging it. Without such a label, nothing is released automatically.
+
 ### Reminder about unreleased changes
 
 Every Monday, the [Unreleased changes](.github/workflows/CI_unreleased_changes.yml) workflow looks for integrations
