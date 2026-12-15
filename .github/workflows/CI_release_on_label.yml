@@ -99,13 +99,13 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-    # One release at a time, also across workflow runs: each release ends with a changelog commit on main.
-    # With `queue: max`, releases wait for their turn. Without it, a waiting release would be cancelled by the next one.
-    concurrency:
-      group: release-on-label
-      queue: max
     strategy:
       fail-fast: false
+      # One release at a time: each release ends with a changelog commit on main.
+      # This only orders the releases of one PR. A concurrency group with `queue: max` would also order the releases
+      # of different PRs, but actionlint does not know that key yet (https://github.com/rhysd/actionlint/issues/654).
+      # A group without it is no option: a waiting release would be cancelled by the next one.
+      max-parallel: 1
       matrix:
         integration: ${{ fromJSON(needs.plan.outputs.integrations) }}
     env:
