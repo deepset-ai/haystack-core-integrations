@@ -1609,7 +1609,7 @@ class PgvectorDocumentStore:
         params = ()
         if filters:
             filters_where_clause, params = _convert_filters_to_where_clause_and_params(filters, operator="AND")
-            sql_where_clause = sql_where_clause + filters_where_clause
+            sql_where_clause += filters_where_clause
 
         sql_sort = SQL(" ORDER BY {order_by} ASC LIMIT {top_k}").format(
             top_k=SQLLiteral(top_k),
@@ -1630,6 +1630,8 @@ class PgvectorDocumentStore:
     ) -> list[Document]:
         """
         Retrieves documents that are most similar to the query embedding using a vector similarity metric.
+
+        Documents without an embedding are never returned, so the result can contain fewer than `top_k` documents.
 
         This method is not meant to be part of the public interface of
         `PgvectorDocumentStore` and it should not be called directly.
@@ -1666,6 +1668,8 @@ class PgvectorDocumentStore:
         Asynchronously retrieves documents that are most similar to the query embedding.
 
         Uses a vector similarity metric for comparison.
+
+        Documents without an embedding are never returned, so the result can contain fewer than `top_k` documents.
         """
 
         sql_query, params = self._check_and_build_embedding_retrieval_query(

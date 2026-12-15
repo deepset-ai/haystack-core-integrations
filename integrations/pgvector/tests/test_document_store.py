@@ -380,6 +380,30 @@ def test_check_and_build_embedding_retrieval_query_orders_by_distance_operator(
     assert params == ()
 
 
+@pytest.mark.parametrize(
+    ("filters", "expected_where", "expected_params"),
+    [
+        (None, "SQL(' WHERE embedding IS NOT NULL'), SQL(' ORDER BY ')", ()),
+        (
+            {"field": "meta.group", "operator": "==", "value": "a"},
+            "SQL(' WHERE embedding IS NOT NULL'), SQL(' AND '), Composed([SQL('meta->>'), Literal('group')])",
+            ("a",),
+        ),
+    ],
+)
+def test_check_and_build_embedding_retrieval_query_excludes_documents_without_embedding(
+    mock_store, filters, expected_where, expected_params
+):
+    mock_store.embedding_dimension = 2
+
+    sql_query, params = mock_store._check_and_build_embedding_retrieval_query(
+        query_embedding=[0.1, 2], vector_function="cosine_similarity", top_k=5, filters=filters
+    )
+
+    assert expected_where in repr(sql_query)
+    assert params == expected_params
+
+
 @pytest.mark.parametrize("bad_element", ["0.1]'); DROP TABLE haystack; --", None])
 def test_check_and_build_embedding_retrieval_query_rejects_non_numeric_elements(mock_store, bad_element):
     mock_store.embedding_dimension = 2

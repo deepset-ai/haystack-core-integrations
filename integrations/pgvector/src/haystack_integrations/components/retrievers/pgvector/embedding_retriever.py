@@ -159,6 +159,8 @@ class PgvectorEmbeddingRetriever:
         """
         Retrieve documents from the `PgvectorDocumentStore`, based on their embeddings.
 
+        Documents without an embedding are never returned, so the result can contain fewer than `top_k` documents.
+
         :param query_embedding: Embedding of the query.
         :param filters: Filters applied to the retrieved Documents. The way runtime filters are applied depends on
                         the `filter_policy` chosen at retriever initialization. See init method docstring for more
@@ -191,6 +193,8 @@ class PgvectorEmbeddingRetriever:
     ) -> dict[str, list[Document]]:
         """
         Asynchronously retrieve documents from the `PgvectorDocumentStore`, based on their embeddings.
+
+        Documents without an embedding are never returned, so the result can contain fewer than `top_k` documents.
 
         :param query_embedding: Embedding of the query.
         :param filters: Filters applied to the retrieved Documents. The way runtime filters are applied depends on

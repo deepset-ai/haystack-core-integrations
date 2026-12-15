@@ -80,8 +80,22 @@ class TestEmbeddingRetrieval:
         assert results[1].content == "2nd best document (l2 dist)"
         assert results[0].score < results[1].score
 
+    @pytest.mark.parametrize("document_store", ["document_store", "document_store_w_hnsw_index"], indirect=True)
     @pytest.mark.parametrize("vector_function", ["cosine_similarity", "inner_product", "l2_distance"])
-    @pytest.mark.parametrize("filters", [None, {"field": "meta.group", "operator": "==", "value": "a"}])
+    @pytest.mark.parametrize(
+        "filters",
+        [
+            None,
+            {"field": "meta.group", "operator": "==", "value": "a"},
+            {
+                "operator": "OR",
+                "conditions": [
+                    {"field": "meta.group", "operator": "==", "value": "a"},
+                    {"field": "meta.group", "operator": "==", "value": "b"},
+                ],
+            },
+        ],
+    )
     def test_embedding_retrieval_skips_documents_without_embedding(
         self, document_store: PgvectorDocumentStore, vector_function, filters
     ):
