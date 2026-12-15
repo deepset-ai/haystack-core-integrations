@@ -409,9 +409,7 @@ class ChromaDocumentStore:
         if not metadatas:
             return [], 0
 
-        # Values of different types can be equal in Python (`1 == True`, `1 == 1.0`), so a plain set
-        # would silently merge them. Dedupe by (type, value) instead to keep them distinct.
-        seen: set[tuple[type, Any]] = set()
+        seen: set[Any] = set()
         unique_values: list[Any] = []
         for meta in metadatas:
             if not meta or field_name not in meta:
