@@ -159,10 +159,12 @@ class FAISSDocumentStore:
         Writes documents to the store.
 
         :param documents: The list of documents to write.
-        :param policy: The policy to handle duplicate documents.
+        :param policy: The policy to handle duplicate documents. `DuplicatePolicy.NONE` resolves to
+            `DuplicatePolicy.FAIL`.
         :return: The number of documents written.
         :raises ValueError: If `documents` is not an iterable of `Document` objects.
-        :raises DuplicateDocumentError: If a duplicate document is found and `policy` is `DuplicatePolicy.FAIL`.
+        :raises DuplicateDocumentError: If a duplicate document is found and `policy` is `DuplicatePolicy.FAIL` or
+            `DuplicatePolicy.NONE`.
         :raises DocumentStoreError: If the FAISS index is unexpectedly unavailable when adding embeddings.
         """
         if not isinstance(documents, Iterable) or isinstance(documents, (str, bytes)):
@@ -175,6 +177,10 @@ class FAISSDocumentStore:
 
         if not documents:
             return 0
+
+        # DocumentWriter passes NONE by default; treat it as FAIL like the other document stores
+        if policy == DuplicatePolicy.NONE:
+            policy = DuplicatePolicy.FAIL
 
         # Check for duplicates first if policy is FAIL, including IDs repeated within this batch,
         # so that a failing batch is rejected before anything is written
