@@ -852,6 +852,21 @@ class TestMetadataOperations:
         assert values == ["active", "inactive"]
         assert total == 2
 
+    def test_unique_metadata_with_list_values(self):
+        document_store = ChromaDocumentStore(collection_name="unique_list_metadata")
+        document_store.write_documents(
+            [
+                Document(content="a", meta={"tags": ["x", "y"], "category": "A"}),
+                Document(content="b", meta={"tags": ["x", "y"], "category": "B"}),
+                Document(content="c", meta={"tags": ["z"], "category": "A"}),
+            ]
+        )
+
+        values, total = document_store.get_metadata_field_unique_values("tags", size=10)
+        assert total == 2
+        assert sorted(values, key=str) == [["x", "y"], ["z"]]
+        assert document_store.count_unique_metadata_by_filter({}, ["tags", "category"]) == {"tags": 2, "category": 2}
+
     def test_get_metadata_field_unique_values_beyond_offset(self, populated_store):
         """Test pagination beyond available results"""
         values, total = populated_store.get_metadata_field_unique_values("category", from_=10, size=10)
