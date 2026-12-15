@@ -175,9 +175,14 @@ def last_release_tag(
 
 
 def _requirements(name: str, *, revision: str, repo_root: Path) -> dict | None:
-    pyproject = _git("show", f"{revision}:integrations/{name}/pyproject.toml", repo_root=repo_root)
-    if pyproject.returncode != 0:
+    path = f"integrations/{name}/pyproject.toml"
+    # Not the exit code of `git show`: in a partial clone it is also non-zero if the file cannot be fetched
+    if not _git("ls-tree", "--name-only", revision, path, repo_root=repo_root).stdout.strip():
         return None
+    pyproject = _git("show", f"{revision}:{path}", repo_root=repo_root)
+    if pyproject.returncode != 0:
+        msg = f"git show failed for {revision}:{path}: {pyproject.stderr.strip()}"
+        raise RuntimeError(msg)
     project = tomllib.loads(pyproject.stdout).get("project", {})
     return {key: project.get(key) for key in _REQUIREMENT_KEYS}
 

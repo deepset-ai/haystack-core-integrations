@@ -170,14 +170,26 @@ def _check_roles(repo: str, *, pull: dict, requester: str | None) -> None:
         raise Refusal(msg)
 
 
-def _touched_integrations(repo: str, *, pr_number: int, sha: str, repo_root: Path) -> list[str]:
-    """Return the integrations whose packaged files are changed by the pull request and that exist at `sha`."""
-    files = _gh_api(f"repos/{repo}/pulls/{pr_number}/files?per_page=100", jq=".[].filename", paginate=True)
-    names = {match[1] for file in files.splitlines() if (match := _PACKAGED_FILE_REGEX.match(file))}
+def _touched_integrations(*, sha: str, repo_root: Path) -> list[str]:
+    """
+    Return the integrations whose packaged files are changed by the commit `sha` and that exist at `sha`.
+
+    The repository only allows squash merges, so the merge commit of a pull request holds all its changes.
+
+    :raises RuntimeError: If git cannot compare the commit with its parent.
+    """
+    # --no-renames: a file moved out of an integration changes that integration too
+    diff = _run("git", "diff", "--name-only", "--no-renames", f"{sha}^1", sha, repo_root=repo_root)
+    if diff.returncode != 0:
+        msg = f"git diff failed for {sha}: {diff.stderr.strip()}"
+        raise RuntimeError(msg)
+    names = {match[1] for file in diff.stdout.splitlines() if (match := _PACKAGED_FILE_REGEX.match(file))}
     existing = []
     for name in sorted(names):
-        pyproject = f"{sha}:integrations/{name}/pyproject.toml"
-        if _run("git", "cat-file", "-e", pyproject, repo_root=repo_root).returncode == 0:
+        # ls-tree only reads the tree. In a partial clone, a file that cannot be fetched must not look like a
+        # missing one
+        pyproject = f"integrations/{name}/pyproject.toml"
+        if _run("git", "ls-tree", "--name-only", sha, pyproject, repo_root=repo_root).stdout.strip():
             existing.append(name)
     return existing
 
@@ -265,7 +277,7 @@ def plan(repo: str, *, repo_root: Path, sha: str, pr_number: int | None) -> None
         label = labels[0]
         requester = _labeler(repo, pr_number=number, label=label)
         _check_roles(repo, pull=pull, requester=requester)
-        integrations = _touched_integrations(repo, pr_number=number, sha=merge_sha, repo_root=repo_root)
+        integrations = _touched_integrations(sha=merge_sha, repo_root=repo_root)
         if not integrations:
             msg = "It does not change the `src` folder or the `pyproject.toml` of any integration."
             raise Refusal(msg)
