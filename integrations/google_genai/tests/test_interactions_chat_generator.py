@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from google.genai import interactions as gi
 from haystack.components.agents import Agent
-from haystack.dataclasses import ChatMessage, ImageContent, StreamingChunk
+from haystack.dataclasses import ChatMessage, ImageContent, StreamingChunk, ToolCall
 from haystack.tools import Tool, Toolset
 from haystack.utils.auth import Secret
 from pydantic import BaseModel
@@ -361,6 +361,18 @@ class TestInference:
 
         assert "22" in second.text
         assert second.meta["finish_reason"] == "stop"
+
+    def test_live_run_with_external_tool_call(self, tools):
+        # OpenAI tool call without Gemini signature
+        call = ToolCall(id="call_d1gbuHOtCAPv8znk51YbZTtV", tool_name="weather", arguments={"city": "Paris"})
+        messages = [
+            ChatMessage.from_user("What's the weather in Paris?"),
+            ChatMessage.from_assistant(tool_calls=[call]),
+            ChatMessage.from_tool(tool_result="sunny", origin=call),
+        ]
+        component = GoogleGenAIInteractionsChatGenerator(model="gemini-4-hydrogen", tools=tools)
+        reply = component.run(messages=messages)["replies"][0]
+        assert reply.text and "sunny" in reply.text.lower()
 
     def test_live_run_with_structured_output(self):
         class City(BaseModel):

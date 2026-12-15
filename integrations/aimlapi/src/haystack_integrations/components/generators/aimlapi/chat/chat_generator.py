@@ -19,7 +19,7 @@ class AIMLAPIChatGenerator(OpenAIChatGenerator):
     """
     Enables text generation using AIMLAPI generative models.
 
-    For supported models, see AIMLAPI documentation.
+    See the [AIMLAPI model database](https://docs.aimlapi.com/api-references/model-database) for supported models.
 
     Users can pass any text generation parameters valid for the AIMLAPI chat completion API
     directly to this component using the `generation_kwargs` parameter in `__init__` or the `generation_kwargs`
@@ -38,22 +38,22 @@ class AIMLAPIChatGenerator(OpenAIChatGenerator):
     For more details on the parameters supported by the AIMLAPI API, refer to the
     AIMLAPI documentation.
 
-    Usage example:
+    ### Usage example
     ```python
     from haystack_integrations.components.generators.aimlapi import AIMLAPIChatGenerator
     from haystack.dataclasses import ChatMessage
 
     messages = [ChatMessage.from_user("What's Natural Language Processing?")]
 
-    client = AIMLAPIChatGenerator(model="openai/gpt-5-chat-latest")
+    client = AIMLAPIChatGenerator(model="openai/gpt-6.1-sol")
     response = client.run(messages)
     print(response)
 
-    >>{'replies': [ChatMessage(_content='Natural Language Processing (NLP) is a branch of artificial intelligence
-    >>that focuses on enabling computers to understand, interpret, and generate human language in a way that is
-    >>meaningful and useful.', _role=<ChatRole.ASSISTANT: 'assistant'>, _name=None,
-    >>_meta={'model': 'openai/gpt-5-chat-latest', 'index': 0, 'finish_reason': 'stop',
-    >>'usage': {'prompt_tokens': 15, 'completion_tokens': 36, 'total_tokens': 51}})]}
+    >>{'replies': [ChatMessage(_role=<ChatRole.ASSISTANT: 'assistant'>,
+    >>_content=[TextContent(text='**Natural Language Processing (NLP)** is a branch of artificial intelligence
+    >>that helps computers work with human language—both written and spoken. ...')], _name=None,
+    >>_meta={'model': 'gpt-6.1-sol', 'index': 0, 'finish_reason': 'stop',
+    >>'usage': {'prompt_tokens': 11, 'completion_tokens': 183, 'total_tokens': 194}})]}
     ```
     """
 
@@ -61,7 +61,7 @@ class AIMLAPIChatGenerator(OpenAIChatGenerator):
         self,
         *,
         api_key: Secret = Secret.from_env_var("AIMLAPI_API_KEY"),
-        model: str = "openai/gpt-5-chat-latest",
+        model: str = "openai/gpt-6.1-sol",
         streaming_callback: StreamingCallbackT | None = None,
         api_base_url: str | None = "https://api.aimlapi.com/v1",
         generation_kwargs: dict[str, Any] | None = None,
@@ -74,7 +74,7 @@ class AIMLAPIChatGenerator(OpenAIChatGenerator):
         """
         Creates an instance of AIMLAPIChatGenerator.
 
-        Unless specified otherwise, the default model is `openai/gpt-5-chat-latest`.
+        Unless specified otherwise, the default model is `openai/gpt-6.1-sol`.
 
         :param api_key:
             The AIMLAPI API key.

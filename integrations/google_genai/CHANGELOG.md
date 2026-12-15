@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/google_genai-v8.0.3] - 2026-12-11
+
+### 🐛 Bug Fixes
+
+- GoogleGenAIChatGenerator/GoogleGenAIInteractionsChatGenerator - support tool calls without Gemini thought signatures (#4425)
+
+
 ## [integrations/google_genai-v8.0.2] - 2026-12-09
 
 ### 🚀 Features
