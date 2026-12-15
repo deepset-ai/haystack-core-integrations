@@ -403,19 +403,6 @@ def check(name: str, *, repo: str, pr_number: int, bump: str, sha: str, repo_roo
     _set_outputs(version=version, tag=tag)
 
 
-def newest_run_id(repo: str, *, workflow: str) -> None:
-    """
-    Set the step output `run_id` to the ID of the newest run of a workflow, or to 0 if it never ran.
-
-    Runs with a higher ID were started later.
-
-    :param repo: The repository as `owner/name`.
-    :param workflow: File name of the workflow.
-    """
-    run_id = _gh_api(f"repos/{repo}/actions/workflows/{workflow}/runs?per_page=1", jq=".workflow_runs[0].id // 0")
-    _set_outputs(run_id=run_id.strip())
-
-
 def wait_run(
     repo: str,
     *,
@@ -423,7 +410,6 @@ def wait_run(
     head_sha: str,
     event: str | None,
     head_branch: str | None,
-    newer_than: int,
     timeout_minutes: int,
 ) -> None:
     """
@@ -434,7 +420,6 @@ def wait_run(
     :param head_sha: The commit that the run belongs to.
     :param event: If given, only runs that were triggered by this event count.
     :param head_branch: If given, only runs for this branch or tag count.
-    :param newer_than: Only runs with a higher ID count. This leaves out the runs of earlier attempts.
     :param timeout_minutes: How long to wait for the run to complete.
     :raises Refusal: If no run shows up within 10 minutes, if the run ends without success, or if it does not
         complete within `timeout_minutes`.
@@ -454,8 +439,7 @@ def wait_run(
             matching = [
                 candidate
                 for candidate in runs
-                if candidate["id"] > newer_than
-                and (event is None or candidate["event"] == event)
+                if (event is None or candidate["event"] == event)
                 and (head_branch is None or candidate["head_branch"] == head_branch)
             ]
             run = max(matching, key=lambda candidate: candidate["created_at"], default=None)
@@ -516,15 +500,11 @@ def main() -> None:
     check_parser.add_argument("--bump", required=True, choices=["patch", "minor", "major"])
     check_parser.add_argument("--sha", required=True)
 
-    newest_parser = subparsers.add_parser("newest-run-id", help="Get the ID of the newest run of a workflow")
-    newest_parser.add_argument("--workflow", required=True, help="File name of the workflow")
-
     wait_parser = subparsers.add_parser("wait-run", help="Wait for the run of a workflow for a commit")
     wait_parser.add_argument("--workflow", required=True, help="File name of the workflow")
     wait_parser.add_argument("--head-sha", required=True)
     wait_parser.add_argument("--event")
     wait_parser.add_argument("--head-branch")
-    wait_parser.add_argument("--newer-than", type=int, default=0, help="Only runs with a higher ID count")
     wait_parser.add_argument("--timeout-minutes", type=int, default=60)
 
     slack_parser = subparsers.add_parser("slack", help="Write the Slack message about the outcome of a release")
@@ -544,8 +524,6 @@ def main() -> None:
             plan(repo, repo_root=repo_root, sha=args.sha, pr_number=args.pr)
         elif args.command == "check":
             check(args.integration, repo=repo, pr_number=args.pr, bump=args.bump, sha=args.sha, repo_root=repo_root)
-        elif args.command == "newest-run-id":
-            newest_run_id(repo, workflow=args.workflow)
         elif args.command == "wait-run":
             wait_run(
                 repo,
@@ -553,7 +531,6 @@ def main() -> None:
                 head_sha=args.head_sha,
                 event=args.event,
                 head_branch=args.head_branch,
-                newer_than=args.newer_than,
                 timeout_minutes=args.timeout_minutes,
             )
         else:

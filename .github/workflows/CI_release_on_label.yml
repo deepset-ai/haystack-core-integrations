@@ -141,15 +141,13 @@ jobs:
           python .github/utils/release_on_label.py wait-run
           --workflow "${INTEGRATION}.yml" --head-sha "$SHA" --event push --timeout-minutes 60
 
-      # The label may have been removed and other releases may have happened while the tests were running.
-      # The ID of the newest release run tells the runs of earlier attempts with the same tag apart.
+      # The label may have been removed and other releases may have happened while the tests were running
       - name: Check the release again
         id: version
         run: |
           git fetch --quiet --tags origin
           python .github/utils/release_on_label.py check \
             --integration "$INTEGRATION" --pr "$PR_NUMBER" --bump "$BUMP" --sha "$SHA"
-          python .github/utils/release_on_label.py newest-run-id --workflow CI_pypi_release.yml
 
       - name: Create the release tag
         if: env.DRY_RUN != 'true'
@@ -168,11 +166,9 @@ jobs:
         if: env.DRY_RUN != 'true'
         env:
           TAG: ${{ steps.version.outputs.tag }}
-          NEWEST_RUN_ID: ${{ steps.version.outputs.run_id }}
         run: >
           python .github/utils/release_on_label.py wait-run
-          --workflow CI_pypi_release.yml --head-sha "$SHA" --head-branch "$TAG"
-          --newer-than "$NEWEST_RUN_ID" --timeout-minutes 30
+          --workflow CI_pypi_release.yml --head-sha "$SHA" --head-branch "$TAG" --timeout-minutes 30
 
       - name: Prepare the Slack message
         if: always()
