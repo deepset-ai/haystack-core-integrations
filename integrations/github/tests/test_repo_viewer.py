@@ -289,3 +289,41 @@ class TestGitHubRepoViewer:
         else:
             assert doc.meta["type"] == "error"
             assert error_substring in doc.content
+
+    @patch("requests.get")
+    def test_run_empty_file(self, mock_get, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+        mock_get.return_value.json.return_value = {
+            "name": "__init__.py",
+            "path": "pkg/__init__.py",
+            "size": 0,
+            "html_url": "https://x",
+            "content": "",
+            "encoding": "base64",
+        }
+        mock_get.return_value.raise_for_status.return_value = None
+
+        doc = GitHubRepoViewer().run(repo="owner/repo", path="pkg/__init__.py")["documents"][0]
+
+        assert doc.content == ""
+        assert doc.meta["type"] == "file_content"
+        assert doc.meta["path"] == "pkg/__init__.py"
+
+    @patch("requests.get")
+    def test_run_file_over_1mb_without_content(self, mock_get, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+        mock_get.return_value.json.return_value = {
+            "name": "big.txt",
+            "path": "big.txt",
+            "size": 2_000_000,
+            "html_url": "https://x",
+            "content": "",
+            "encoding": "none",
+        }
+        mock_get.return_value.raise_for_status.return_value = None
+
+        viewer = GitHubRepoViewer(raise_on_failure=False, max_file_size=5_000_000)
+        doc = viewer.run(repo="owner/repo", path="big.txt")["documents"][0]
+
+        assert doc.meta["type"] == "error"
+        assert "files over 1 MB are not supported" in doc.content
