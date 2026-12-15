@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/solr-v2.1.0] - 2026-12-15
+
+### 🚀 Features
+
+- SolrDocumentStore - allow choosing the content field type (#4443)
+
+
 ## [integrations/solr-v2.0.2] - 2026-12-09
 
 ### 🐛 Bug Fixes
