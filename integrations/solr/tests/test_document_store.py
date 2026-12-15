@@ -223,6 +223,13 @@ class TestCoreAndSchemaChecks:
     def test_absent_embedding_field_is_fine(self):
         SolrDocumentStore(auth=None)._verify_vector_field({"schema": {"fields": [], "fieldTypes": []}})
 
+    def test_pending_schema_payload_uses_content_field_type(self):
+        """Not tested end to end: test cores share one configset, so the first to create `content` fixes its type."""
+        store = SolrDocumentStore(content_field_type="text_it", auth=None)
+        payload = store._pending_schema_payload({"schema": {}})
+        content_field = next(field for field in payload["add-field"] if field["name"] == "content")
+        assert content_field["type"] == "text_it"
+
     @pytest.mark.parametrize(
         ("fields", "warns"),
         [
@@ -715,23 +722,6 @@ class TestBootstrap:
         store.count_documents()
         store.count_documents()
         assert sum(path.endswith("/admin/info/system") for path in paths) == 1
-
-    def test_content_field_is_created_with_the_configured_type(self):
-        """
-        Checked at the Schema API rather than end to end: the test cores share one configset, and with it
-        one managed schema, so whichever core creates `content` first decides its type for all of them.
-        """
-        posted: list[dict] = []
-        recording_handler = self._recording_handler([])
-
-        def handler(request: httpx.Request) -> httpx.Response:
-            if request.method == "POST" and request.url.path.endswith("/schema"):
-                posted.append(json.loads(request.content))
-            return recording_handler(request)
-
-        _mock_store(handler, content_field_type="text_it").count_documents()
-        content_field = next(field for field in posted[0]["add-field"] if field["name"] == "content")
-        assert content_field["type"] == "text_it"
 
 
 class TestInputValidation:
