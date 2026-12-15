@@ -126,6 +126,16 @@ class TestChromaQueryTextRetriever:
         ds.search.assert_called_once_with(["q"], 5, {})
         assert result == {"documents": expected}
 
+    def test_run_with_top_k_zero_returns_no_documents(self):
+        """``top_k=0`` asks for no documents; it must not fall back to the init default."""
+        ds = mock.Mock(spec=ChromaDocumentStore)
+        retriever = ChromaQueryTextRetriever(ds, top_k=10)
+
+        result = retriever.run(query="q", top_k=0)
+
+        assert result == {"documents": []}
+        ds.search.assert_not_called()
+
     @pytest.mark.asyncio
     async def test_run_async_delegates_to_document_store_search_async(self):
         ds = mock.Mock(spec=ChromaDocumentStore)
@@ -137,6 +147,18 @@ class TestChromaQueryTextRetriever:
 
         ds.search_async.assert_awaited_once_with(["q"], 3, {})
         assert result == {"documents": expected}
+
+    @pytest.mark.asyncio
+    async def test_run_async_with_top_k_zero_returns_no_documents(self):
+        """``top_k=0`` asks for no documents; it must not fall back to the init default."""
+        ds = mock.Mock(spec=ChromaDocumentStore)
+        ds.search_async = mock.AsyncMock()
+        retriever = ChromaQueryTextRetriever(ds, top_k=10)
+
+        result = await retriever.run_async(query="q", top_k=0)
+
+        assert result == {"documents": []}
+        ds.search_async.assert_not_awaited()
 
 
 class TestChromaEmbeddingRetriever:
@@ -244,6 +266,16 @@ class TestChromaEmbeddingRetriever:
         ds.search_embeddings.assert_called_once_with([[0.1, 0.2]], 7, {})
         assert result == {"documents": expected}
 
+    def test_run_with_top_k_zero_returns_no_documents(self):
+        """``top_k=0`` asks for no documents; it must not fall back to the init default."""
+        ds = mock.Mock(spec=ChromaDocumentStore)
+        retriever = ChromaEmbeddingRetriever(ds, top_k=10)
+
+        result = retriever.run(query_embedding=[0.1, 0.2], top_k=0)
+
+        assert result == {"documents": []}
+        ds.search_embeddings.assert_not_called()
+
     @pytest.mark.asyncio
     async def test_run_async_delegates_to_document_store_search_embeddings_async(self):
         ds = mock.Mock(spec=ChromaDocumentStore)
@@ -255,3 +287,15 @@ class TestChromaEmbeddingRetriever:
 
         ds.search_embeddings_async.assert_awaited_once_with([[0.5]], 4, {})
         assert result == {"documents": expected}
+
+    @pytest.mark.asyncio
+    async def test_run_async_with_top_k_zero_returns_no_documents(self):
+        """``top_k=0`` asks for no documents; it must not fall back to the init default."""
+        ds = mock.Mock(spec=ChromaDocumentStore)
+        ds.search_embeddings_async = mock.AsyncMock()
+        retriever = ChromaEmbeddingRetriever(ds, top_k=10)
+
+        result = await retriever.run_async(query_embedding=[0.5], top_k=0)
+
+        assert result == {"documents": []}
+        ds.search_embeddings_async.assert_not_awaited()

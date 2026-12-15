@@ -89,7 +89,10 @@ class ChromaQueryTextRetriever:
         :raises ValueError: If the specified document store is not found or is not a MemoryDocumentStore instance.
         """
         filters = apply_filter_policy(self.filter_policy, self.filters, filters)
-        top_k = top_k or self.top_k
+        if top_k is None:
+            top_k = self.top_k
+        if top_k == 0:
+            return {"documents": []}
         return {"documents": self.document_store.search([query], top_k, filters)[0]}
 
     @component.output_types(documents=list[Document])
@@ -116,7 +119,10 @@ class ChromaQueryTextRetriever:
         :raises ValueError: If the specified document store is not found or is not a MemoryDocumentStore instance.
         """
         filters = apply_filter_policy(self.filter_policy, self.filters, filters)
-        top_k = top_k or self.top_k
+        if top_k is None:
+            top_k = self.top_k
+        if top_k == 0:
+            return {"documents": []}
         return {"documents": (await self.document_store.search_async([query], top_k, filters))[0]}
 
     def close(self) -> None:
@@ -209,8 +215,10 @@ class ChromaEmbeddingRetriever:
             - `documents`: List of documents returned by the search engine.
         """
         filters = apply_filter_policy(self.filter_policy, self.filters, filters)
-
-        top_k = top_k or self.top_k
+        if top_k is None:
+            top_k = self.top_k
+        if top_k == 0:
+            return {"documents": []}
 
         query_embeddings = [query_embedding]
         return {"documents": self.document_store.search_embeddings(query_embeddings, top_k, filters)[0]}
@@ -238,8 +246,10 @@ class ChromaEmbeddingRetriever:
             - `documents`: List of documents returned by the search engine.
         """
         filters = apply_filter_policy(self.filter_policy, self.filters, filters)
-
-        top_k = top_k or self.top_k
+        if top_k is None:
+            top_k = self.top_k
+        if top_k == 0:
+            return {"documents": []}
 
         query_embeddings = [query_embedding]
         return {"documents": (await self.document_store.search_embeddings_async(query_embeddings, top_k, filters))[0]}
