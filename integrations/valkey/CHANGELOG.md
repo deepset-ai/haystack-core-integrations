@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/valkey-v1.1.2] - 2026-12-15
+
+### 🐛 Bug Fixes
+
+- *(valkey)* Preserve vector scores on Dragonfly (#4470)
+
+
 ## [integrations/valkey-v1.1.1] - 2026-11-26
 
 ### 🐛 Bug Fixes
