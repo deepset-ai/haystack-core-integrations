@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/chroma-v5.1.4] - 2026-12-15
+
+### 🐛 Bug Fixes
+
+- *(chroma)* Support list metadata in unique value methods (#4442)
+
+
 ## [integrations/chroma-v5.1.3] - 2026-12-04
 
 ### 🐛 Bug Fixes
