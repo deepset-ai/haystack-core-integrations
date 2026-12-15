@@ -231,6 +231,22 @@ class TestSchemaPayload:
         )
         assert tuned["add-field-type"]["hnswM"] == 32
 
+    @pytest.mark.parametrize(
+        ("kwargs", "expected"),
+        [({}, "text_general"), ({"content_field_type": "text_it"}, "text_it")],
+    )
+    def test_content_field_type(self, kwargs, expected):
+        payload = schema_payload(
+            embedding_dim=4,
+            similarity_function="cosine",
+            existing_field_types=set(),
+            existing_fields=set(),
+            existing_dynamic_fields=set(),
+            **kwargs,
+        )
+        content_field = next(field for field in payload["add-field"] if field["name"] == "content")
+        assert content_field["type"] == expected
+
     def test_json_dynamic_field_is_not_indexed(self):
         payload = schema_payload(
             embedding_dim=4,
