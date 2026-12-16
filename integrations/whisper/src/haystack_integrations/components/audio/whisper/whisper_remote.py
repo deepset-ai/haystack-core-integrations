@@ -170,6 +170,20 @@ class RemoteWhisperTranscriber:
         """
         return default_from_dict(cls, data)
 
+    @staticmethod
+    def _prepare_audio(source: str | Path | ByteStream) -> tuple[io.BytesIO, dict[str, Any]]:
+        """
+        Returns the named audio file to send to the API and the metadata of the resulting document.
+        """
+        byte_stream = get_bytestream_from_source(source)
+        meta = dict(byte_stream.meta)
+        if meta.get("file_path") is not None:
+            meta["file_path"] = str(meta["file_path"])
+
+        file = io.BytesIO(byte_stream.data)
+        file.name = meta.get("file_path") or "__fallback__.wav"
+        return file, meta
+
     @component.output_types(documents=list[Document])
     def run(self, sources: list[str | Path | ByteStream]) -> dict[str, Any]:
         """
@@ -188,13 +202,10 @@ class RemoteWhisperTranscriber:
         documents = []
 
         for source in sources:
-            byte_stream = get_bytestream_from_source(source)
-
-            file = io.BytesIO(byte_stream.data)
-            file.name = str(byte_stream.meta["file_path"]) if "file_path" in byte_stream.meta else "__fallback__.wav"
+            file, meta = self._prepare_audio(source)
 
             content = self.client.audio.transcriptions.create(file=file, model=self.model, **self.whisper_params)
-            doc = Document(content=content.text, meta=byte_stream.meta)
+            doc = Document(content=content.text, meta=meta)
             documents.append(doc)
 
         return {"documents": documents}
@@ -220,15 +231,12 @@ class RemoteWhisperTranscriber:
         documents = []
 
         for source in sources:
-            byte_stream = get_bytestream_from_source(source)
-
-            file = io.BytesIO(byte_stream.data)
-            file.name = str(byte_stream.meta["file_path"]) if "file_path" in byte_stream.meta else "__fallback__.wav"
+            file, meta = self._prepare_audio(source)
 
             content = await self.async_client.audio.transcriptions.create(
                 file=file, model=self.model, **self.whisper_params
             )
-            doc = Document(content=content.text, meta=byte_stream.meta)
+            doc = Document(content=content.text, meta=meta)
             documents.append(doc)
 
         return {"documents": documents}

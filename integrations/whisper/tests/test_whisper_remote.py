@@ -297,6 +297,21 @@ class TestRun:
         assert docs[0].meta["file_path"] == "answer.wav"
         mock_client.audio.transcriptions.create.assert_called_once()
 
+    def test_run_with_bytestream_path_in_meta(self):
+        transcriber = RemoteWhisperTranscriber()
+
+        mock_client = Mock()
+        mock_client.audio.transcriptions.create = Mock(return_value=Mock(text="answer."))
+        transcriber.client = mock_client
+
+        source = ByteStream(data=b"fake audio bytes", meta={"file_path": Path("answer.wav"), "speaker": "Jane"})
+        output = transcriber.run(sources=[source])
+
+        assert output["documents"][0].meta == {"file_path": "answer.wav", "speaker": "Jane"}
+        # the caller's ByteStream is left untouched
+        assert source.meta == {"file_path": Path("answer.wav"), "speaker": "Jane"}
+        assert mock_client.audio.transcriptions.create.call_args.kwargs["file"].name == "answer.wav"
+
 
 class TestRunAsync:
     @pytest.mark.asyncio
@@ -336,6 +351,22 @@ class TestRunAsync:
         assert docs[0].content == "answer."
         assert docs[0].meta["file_path"] == "answer.wav"
         mock_client.audio.transcriptions.create.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_run_async_with_bytestream_path_in_meta(self):
+        transcriber = RemoteWhisperTranscriber()
+
+        mock_client = Mock()
+        mock_client.audio.transcriptions.create = AsyncMock(return_value=Mock(text="answer."))
+        transcriber.async_client = mock_client
+
+        source = ByteStream(data=b"fake audio bytes", meta={"file_path": Path("answer.wav"), "speaker": "Jane"})
+        output = await transcriber.run_async(sources=[source])
+
+        assert output["documents"][0].meta == {"file_path": "answer.wav", "speaker": "Jane"}
+        # the caller's ByteStream is left untouched
+        assert source.meta == {"file_path": Path("answer.wav"), "speaker": "Jane"}
+        assert mock_client.audio.transcriptions.create.call_args.kwargs["file"].name == "answer.wav"
 
 
 @pytest.mark.integration
