@@ -47,6 +47,9 @@ _AGENT_STEP_LLM_INPUT_KEY = "haystack.agent.step.llm.input"
 _AGENT_STEP_LLM_OUTPUT_KEY = "haystack.agent.step.llm.output"
 _TOOL_NAME_KEY = "haystack.tool.name"
 
+# Key in a ChatMessage's meta that links the generation to a prompt in Langfuse Prompt Management
+LANGFUSE_PROMPT_META_KEY = "langfuse_prompt"
+
 # Type alias for observation span types
 ObservationSpanType = Literal["tool", "agent", "chain", "retriever", "embedding", "generation"]
 
@@ -380,8 +383,66 @@ def _format_chat_output(value: Any) -> Any:
         return tracing_utils.coerce_tag_value(replies)
 
 
+def _find_langfuse_prompt_reference(messages: Any) -> dict[str, Any] | None:
+    """
+    Find the Langfuse prompt reference in the meta of the input messages of a ChatGenerator.
+
+    The first message whose meta has the `langfuse_prompt` key wins. The reference must have a `name` and can have a
+    `version` or a `label`.
+
+    :param messages: The input messages of the ChatGenerator.
+    :returns: The prompt reference, or None if no message has one.
+    """
+    if not isinstance(messages, list):
+        return None
+    for message in messages:
+        if not isinstance(message, ChatMessage):
+            continue
+        reference = message.meta.get(LANGFUSE_PROMPT_META_KEY)
+        if reference is None:
+            continue
+        if isinstance(reference, dict) and isinstance(reference.get("name"), str) and reference["name"]:
+            return reference
+        logger.warning(
+            "Ignoring '{key}' in ChatMessage meta: expected a dict with a 'name' and an optional 'version' or "
+            "'label', got {reference}",
+            key=LANGFUSE_PROMPT_META_KEY,
+            reference=reference,
+        )
+        return None
+    return None
+
+
+def _resolve_langfuse_prompt(langfuse_client: langfuse.Langfuse | None, reference: dict[str, Any]) -> Any | None:
+    """
+    Fetch the Langfuse prompt named in a prompt reference.
+
+    The Langfuse client caches prompts, so this does not call the Langfuse API for every generation.
+
+    :param langfuse_client: The Langfuse client used by the tracer.
+    :param reference: The prompt reference with a `name` and an optional `version` or `label`.
+    :returns: The Langfuse prompt client, or None if the prompt could not be fetched.
+    """
+    if langfuse_client is None:
+        return None
+    try:
+        return langfuse_client.get_prompt(
+            reference["name"], version=reference.get("version"), label=reference.get("label")
+        )
+    except Exception as error:
+        logger.warning(
+            "Failed to fetch Langfuse prompt '{prompt_name}', the generation is traced without a prompt link: {error}",
+            prompt_name=reference["name"],
+            error=error,
+        )
+        return None
+
+
 def _update_generation_details(
-    span: LangfuseSpan, chat_generator_inputs: dict[str, Any], chat_generator_output: dict[str, Any]
+    span: LangfuseSpan,
+    chat_generator_inputs: dict[str, Any],
+    chat_generator_output: dict[str, Any],
+    langfuse_client: langfuse.Langfuse | None = None,
 ) -> None:
     """
     Add the model details of a ChatGenerator call to the span.
@@ -389,9 +450,13 @@ def _update_generation_details(
     The model, token usage and completion start time come from the first reply, the model parameters from the
     `generation_kwargs` passed to the ChatGenerator.
 
+    If an input message has a `langfuse_prompt` reference in its meta, for example
+    `{"langfuse_prompt": {"name": "my-prompt", "version": 3}}`, the generation is linked to that prompt in Langfuse.
+
     :param span: The generation span.
     :param chat_generator_inputs: The inputs of the ChatGenerator.
     :param chat_generator_output: The outputs of the ChatGenerator.
+    :param langfuse_client: The Langfuse client used to fetch linked prompts.
     """
     update_kwargs: dict[str, Any] = {}
     if replies := chat_generator_output.get("replies"):
@@ -415,6 +480,9 @@ def _update_generation_details(
             else tracing_utils.coerce_tag_value(value)
             for key, value in generation_kwargs.items()
         }
+    if reference := _find_langfuse_prompt_reference(chat_generator_inputs.get("messages")):
+        if prompt := _resolve_langfuse_prompt(langfuse_client, reference):
+            update_kwargs["prompt"] = prompt
     if update_kwargs:
         span.raw_span().update(**update_kwargs)
 
@@ -498,12 +566,14 @@ class DefaultSpanHandler(SpanHandler):
                 span=span,
                 chat_generator_inputs=span.get_data().get(_AGENT_STEP_LLM_INPUT_KEY, {}),
                 chat_generator_output=span.get_data()[_AGENT_STEP_LLM_OUTPUT_KEY],
+                langfuse_client=self.tracer,
             )
         elif component_type and component_type.endswith("ChatGenerator"):
             _update_generation_details(
                 span=span,
                 chat_generator_inputs=span.get_data().get(_COMPONENT_INPUT_KEY, {}),
                 chat_generator_output=span.get_data().get(_COMPONENT_OUTPUT_KEY, {}),
+                langfuse_client=self.tracer,
             )
         elif component_type and component_type.endswith("Generator"):
             meta = span.get_data().get(_COMPONENT_OUTPUT_KEY, {}).get("meta")
