@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import os
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -262,7 +263,8 @@ class TestComponentLifecycle:
 
 
 class TestRun:
-    def test_run_with_path(self, test_files_path):
+    @pytest.mark.parametrize("path_type", [str, Path])
+    def test_run_with_path(self, test_files_path, path_type):
         transcriber = RemoteWhisperTranscriber()
 
         mock_client = Mock()
@@ -270,7 +272,7 @@ class TestRun:
         transcriber.client = mock_client
 
         audio_path = str(test_files_path / "audio" / "this is the content of the document.wav")
-        output = transcriber.run(sources=[audio_path])
+        output = transcriber.run(sources=[path_type(audio_path)])
 
         docs = output["documents"]
         assert len(docs) == 1
@@ -298,7 +300,8 @@ class TestRun:
 
 class TestRunAsync:
     @pytest.mark.asyncio
-    async def test_run_async_with_path(self, test_files_path):
+    @pytest.mark.parametrize("path_type", [str, Path])
+    async def test_run_async_with_path(self, test_files_path, path_type):
         transcriber = RemoteWhisperTranscriber()
 
         mock_client = Mock()
@@ -308,7 +311,7 @@ class TestRunAsync:
         transcriber.async_client = mock_client
 
         audio_path = str(test_files_path / "audio" / "this is the content of the document.wav")
-        output = await transcriber.run_async(sources=[audio_path])
+        output = await transcriber.run_async(sources=[path_type(audio_path)])
 
         docs = output["documents"]
         assert len(docs) == 1
@@ -355,7 +358,7 @@ class TestIntegration:
         docs = output["documents"]
         assert len(docs) == 3
         assert docs[0].content.strip().lower() == "this is the content of the document."
-        assert test_files_path / "audio" / "this is the content of the document.wav" == docs[0].meta["file_path"]
+        assert str(test_files_path / "audio" / "this is the content of the document.wav") == docs[0].meta["file_path"]
 
         assert docs[1].content.strip().lower() == "the context for this answer is here."
         assert str(test_files_path / "audio" / "the context for this answer is here.wav") == docs[1].meta["file_path"]
@@ -384,7 +387,7 @@ class TestAsyncIntegration:
         docs = output["documents"]
         assert len(docs) == 3
         assert docs[0].content.strip().lower() == "this is the content of the document."
-        assert test_files_path / "audio" / "this is the content of the document.wav" == docs[0].meta["file_path"]
+        assert str(test_files_path / "audio" / "this is the content of the document.wav") == docs[0].meta["file_path"]
 
         assert docs[1].content.strip().lower() == "the context for this answer is here."
         assert str(test_files_path / "audio" / "the context for this answer is here.wav") == docs[1].meta["file_path"]

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from haystack import Document, component, default_from_dict, default_to_dict, logging
+from haystack.components.converters.utils import get_bytestream_from_source
 from haystack.dataclasses import ByteStream
 from haystack.utils import Secret
 from haystack.utils.http_client import init_http_client
@@ -187,11 +188,7 @@ class RemoteWhisperTranscriber:
         documents = []
 
         for source in sources:
-            if isinstance(source, ByteStream):
-                byte_stream = source
-            else:
-                byte_stream = ByteStream.from_file_path(Path(source))
-                byte_stream.meta["file_path"] = source
+            byte_stream = get_bytestream_from_source(source)
 
             file = io.BytesIO(byte_stream.data)
             file.name = str(byte_stream.meta["file_path"]) if "file_path" in byte_stream.meta else "__fallback__.wav"
@@ -223,11 +220,7 @@ class RemoteWhisperTranscriber:
         documents = []
 
         for source in sources:
-            if isinstance(source, ByteStream):
-                byte_stream = source
-            else:
-                byte_stream = ByteStream.from_file_path(Path(source))
-                byte_stream.meta["file_path"] = source
+            byte_stream = get_bytestream_from_source(source)
 
             file = io.BytesIO(byte_stream.data)
             file.name = str(byte_stream.meta["file_path"]) if "file_path" in byte_stream.meta else "__fallback__.wav"
