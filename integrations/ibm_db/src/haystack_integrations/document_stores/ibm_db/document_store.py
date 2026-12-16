@@ -83,7 +83,7 @@ def _row_to_document(row: tuple) -> Document:
 
 # Subset of VALID_DISTANCE_METRICS that Db2 CREATE VECTOR INDEX (12.1.5+) accepts.
 # MANHATTAN, DOT, and HAMMING are valid for VECTOR_DISTANCE but are NOT supported
-# by CREATE VECTOR INDEX — the connector warns and skips index creation for those.
+# by CREATE VECTOR INDEX — __init__ raises a ValueError for those when create_vector_index=True.
 _VECTOR_INDEX_SUPPORTED_METRICS: frozenset[str] = VALID_DISTANCE_METRICS & frozenset(
     {"COSINE", "EUCLIDEAN", "EUCLIDEAN_SQUARED"}
 )
@@ -657,11 +657,7 @@ class IBMDb2DocumentStore:
 
             if recreate_index:
                 # Drop and recreate the table (and the vector index if enabled).
-                # Reset the flag so _ensure_table_exists runs the full creation path
-                # rather than treating the table as already initialized.
-                self._table_initialized = False
                 self._ensure_table_exists(recreate=True)
-                self._table_initialized = True
             else:
                 # Just delete all rows
                 cur.execute(f"DELETE FROM {self.table_name}")
