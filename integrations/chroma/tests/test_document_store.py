@@ -286,7 +286,37 @@ class TestDocumentStoreUnit:
         ids=["documents_none", "metadata_index_error", "no_embeddings_no_distances"],
     )
     def test_query_result_to_documents_edge_cases(self, result, check):
-        assert check(ChromaDocumentStore._query_result_to_documents(result))  # type: ignore[arg-type]
+        assert check(ChromaDocumentStore._query_result_to_documents(result, distance_function="l2"))  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        ("distance_function", "expected_scores"), [("l2", [0.5, 1 / 3]), ("cosine", [1.0, 0.0]), ("ip", [2.0, 0.0])]
+    )
+    def test_search_scores_closer_documents_higher(self, fixed_embedding_function, distance_function, expected_scores):
+        with mock.patch(
+            "haystack_integrations.document_stores.chroma.document_store.get_embedding_function"
+        ) as get_func:
+            get_func.return_value = fixed_embedding_function
+            store = ChromaDocumentStore(collection_name=str(uuid.uuid1()), distance_function=distance_function)
+        store.write_documents([Document(id="near", content="near"), Document(id="far", content="far")])
+
+        results = store.search_embeddings([[1.0, 0.0, 0.0]], top_k=2)[0]
+
+        assert [doc.id for doc in results] == ["near", "far"]
+        assert [doc.score for doc in results] == pytest.approx(expected_scores)
+        assert store.search(["query"], top_k=2)[0] == results
+
+    def test_search_scores_with_the_distance_function_of_an_existing_collection(self, tmp_path):
+        documents = [
+            Document(id="near", content="near", embedding=[1.0, 0.0, 0.0]),
+            Document(id="far", content="far", embedding=[0.0, 0.0, 1.0]),
+        ]
+        ChromaDocumentStore(persist_path=str(tmp_path), distance_function="cosine").write_documents(documents)
+
+        # the collection keeps its "cosine" distance function, the default "l2" is ignored
+        store = ChromaDocumentStore(persist_path=str(tmp_path))
+        results = store.search_embeddings([[1.0, 0.0, 0.0]], top_k=2)[0]
+
+        assert [doc.score for doc in results] == pytest.approx([1.0, 0.0])
 
 
 @pytest.mark.integration
