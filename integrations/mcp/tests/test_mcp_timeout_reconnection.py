@@ -87,7 +87,7 @@ class TestMCPTimeoutReconnection:
         bad_result = types.CallToolResult(content=[types.TextContent(type="text", text="server said no")], isError=True)
         client.session.call_tool = AsyncMock(return_value=bad_result)
 
-        with pytest.raises(MCPInvocationError, match="server said no"):
+        with pytest.raises(MCPInvocationError, match=r"^Tool 'x' returned an error: .*server said no"):
             await client.call_tool("x", {})
 
     @pytest.mark.asyncio

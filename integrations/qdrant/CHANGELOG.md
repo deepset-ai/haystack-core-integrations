@@ -1,5 +1,33 @@
 # Changelog
 
+## [integrations/qdrant-v15.0.1] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Respect zero top_k in the Qdrant dense, sparse and hybrid retrievers (#4349)
+
+
+## [integrations/qdrant-v15.0.0] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Qdrant - scale l2 and sparse scores by the metric actually used (#4411)
+
+
+## [integrations/qdrant-v14.0.2] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Qdrant - match no documents for an empty `in` filter (#4346)
+
+
+## [integrations/qdrant-v14.0.1] - 2026-12-04
+
+### 🐛 Bug Fixes
+
+- Qdrant - warn when an in-memory store mixes sync and async clients (#4347)
+
+
 ## [integrations/qdrant-v14.0.0] - 2026-11-25
 
 ### 🚀 Features

@@ -3,6 +3,7 @@ name: Core / Add comment about test coverage to PRs
 on:
   workflow_run:
     workflows:
+      - "Test / a2a"
       - "Test / agent_pack"
       - "Test / aimlapi"
       - "Test / alloydb"
@@ -110,6 +111,7 @@ on:
       - "Test / watsonx"
       - "Test / weave"
       - "Test / weaviate"
+      - "Test / webrouter"
       - "Test / whisper"
       - "Test / youcom"
     types: [completed]

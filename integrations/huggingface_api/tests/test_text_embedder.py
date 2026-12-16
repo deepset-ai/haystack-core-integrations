@@ -53,7 +53,7 @@ class TestInitializationAndSerialization:
         assert embedder._async_grpc_client is None
 
     def test_init_serverless_rejects_grpc(self):
-        with pytest.raises(ValueError, match="gRPC is not supported by the Serverless Inference API"):
+        with pytest.raises(ValueError, match="gRPC is not supported by Hugging Face Inference Providers"):
             HuggingFaceAPITextEmbedder(
                 api_type="serverless_inference_api",
                 api_params={"model": "sentence-transformers/all-MiniLM-L6-v2"},

@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/watsonx-v3.2.1] - 2026-12-14
+
+### 🐛 Bug Fixes
+
+- Watsonx - report token usage for streaming responses (#4399)
+
+
 ## [integrations/watsonx-v3.2.0] - 2026-11-25
 
 ### 🐛 Bug Fixes

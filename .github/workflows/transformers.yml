@@ -123,6 +123,8 @@ jobs:
         run: |
           hatch run uv pip compile pyproject.toml --resolution lowest-direct --output-file requirements_lowest_direct.txt
           hatch -e test env run -- uv pip install -r requirements_lowest_direct.txt
+          # transformers>=5.25.1 pulls in kernels>=0.19.1, which transformers 5.0.0 can't import
+          hatch -e test env run -- uv pip uninstall kernels
           hatch run test:unit
 
       - name: Nightly - run unit tests with Haystack main branch

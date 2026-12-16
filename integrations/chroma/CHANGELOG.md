@@ -1,5 +1,26 @@
 # Changelog
 
+## [integrations/chroma-v5.1.4] - 2026-12-15
+
+### 🐛 Bug Fixes
+
+- *(chroma)* Support list metadata in unique value methods (#4442)
+
+
+## [integrations/chroma-v5.1.3] - 2026-12-04
+
+### 🐛 Bug Fixes
+
+- Chroma - OVERWRITE fully replaces the document metadata (#4396)
+
+
+## [integrations/chroma-v5.1.2] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- Chroma - keep list metadata values in update_by_filter (#4386)
+
+
 ## [integrations/chroma-v5.1.1] - 2026-11-19
 
 ### 🐛 Bug Fixes

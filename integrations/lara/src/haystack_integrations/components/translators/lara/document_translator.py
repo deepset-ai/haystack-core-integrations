@@ -26,7 +26,7 @@ class LaraDocumentTranslator:
     ```python
     from haystack import Document
     from haystack.utils import Secret
-    from haystack_integrations.components.lara import LaraDocumentTranslator
+    from haystack_integrations.components.translators.lara import LaraDocumentTranslator
 
     translator = LaraDocumentTranslator(
         access_key_id=Secret.from_env_var("LARA_ACCESS_KEY_ID"),
@@ -55,7 +55,7 @@ class LaraDocumentTranslator:
         reasoning: bool = False,
     ) -> None:
         """
-        Creats an instance of the LaraDocumentTranslator component.
+        Creates an instance of the LaraDocumentTranslator component.
 
         :param access_key_id:
             Lara API access key ID. Defaults to the `LARA_ACCESS_KEY_ID` environment variable.

@@ -272,17 +272,23 @@ def _list_param(value: list) -> list:
     return value
 
 
-def _not_in(field: Composable, value: Any) -> tuple[Composed, list]:
+def _not_in(field: Composable, value: Any) -> tuple[Composed, Any]:
     if not isinstance(value, list):
         msg = f"{field}'s value must be a list when using 'not in' comparator in PgVector"
         raise FilterError(msg)
+    if not value:
+        # psycopg can't adapt an empty list to a typed array parameter: nothing is excluded, so match everything
+        return Composed([SQL("TRUE")]), NO_VALUE
     return SQL("({} IS NULL OR {} != ALL(%s))").format(field, field), [_list_param(value)]
 
 
-def _in(field: Composable, value: Any) -> tuple[Composed, list]:
+def _in(field: Composable, value: Any) -> tuple[Composed, Any]:
     if not isinstance(value, list):
         msg = f"{field}'s value must be a list when using 'in' comparator in PgVector"
         raise FilterError(msg)
+    if not value:
+        # psycopg can't adapt an empty list to a typed array parameter: nothing can match
+        return Composed([SQL("FALSE")]), NO_VALUE
 
     # see https://www.psycopg.org/psycopg3/docs/basic/adapt.html#lists-adaptation
     return SQL("{} = ANY(%s)").format(field), [_list_param(value)]

@@ -207,8 +207,8 @@ class OllamaDocumentEmbedder:
 
         for idx, res in enumerate(results):
             if isinstance(res, BaseException):
-                err_msg = f"Embedding batch {idx} raised an exception."
-                raise RuntimeError(err_msg)
+                err_msg = f"Embedding batch {idx} raised an exception: {res}"
+                raise RuntimeError(err_msg) from res
             all_embeddings.extend(res["embeddings"])
 
         return all_embeddings
@@ -223,8 +223,8 @@ class OllamaDocumentEmbedder:
         :param documents:
             Documents to be converted to an embedding.
         :param generation_kwargs:
-            Optional arguments to pass to the Ollama generation endpoint, such as temperature,
-            top_p, etc. See the
+            Per-call overrides for Ollama inference options, merged on top of the `generation_kwargs` passed at
+            initialization. See the
             [Ollama docs](https://github.com/jmorganca/ollama/blob/main/docs/modelfile.md#valid-parameters-and-values).
         :returns: A dictionary with the following keys:
             - `documents`: Documents with embedding information attached
@@ -239,7 +239,7 @@ class OllamaDocumentEmbedder:
             # return early if we were passed an empty list
             return {"documents": [], "meta": {}}
 
-        generation_kwargs = generation_kwargs or self.generation_kwargs
+        generation_kwargs = {**self.generation_kwargs, **(generation_kwargs or {})}
 
         texts_to_embed = self._prepare_texts_to_embed(documents=documents)
         embeddings = self._embed_batch(
@@ -260,8 +260,8 @@ class OllamaDocumentEmbedder:
         :param documents:
             Documents to be converted to an embedding.
         :param generation_kwargs:
-            Optional arguments to pass to the Ollama generation endpoint, such as temperature,
-            top_p, etc. See the
+            Per-call overrides for Ollama inference options, merged on top of the `generation_kwargs` passed at
+            initialization. See the
             [Ollama docs](https://github.com/jmorganca/ollama/blob/main/docs/modelfile.md#valid-parameters-and-values).
         :returns: A dictionary with the following keys:
             - `documents`: Documents with embedding information attached
@@ -277,7 +277,7 @@ class OllamaDocumentEmbedder:
             # return early if we were passed an empty list
             return {"documents": [], "meta": {}}
 
-        generation_kwargs = generation_kwargs or self.generation_kwargs
+        generation_kwargs = {**self.generation_kwargs, **(generation_kwargs or {})}
 
         texts_to_embed = self._prepare_texts_to_embed(documents=documents)
         embeddings = await self._embed_batch_async(

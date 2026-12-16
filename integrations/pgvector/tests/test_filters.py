@@ -180,6 +180,14 @@ class TestFilters(FilterDocumentsTest):
         result = document_store.filter_documents(filters={"field": "meta.number", "operator": "==", "value": 2**31})
         assert {doc.content for doc in result} == {"big"}
 
+    @pytest.mark.parametrize("field", ["meta.number", "meta.name", "content", "id"])
+    @pytest.mark.parametrize("operator, expected", [("in", set()), ("not in", {"a", "b"})])
+    def test_in_and_not_in_with_empty_list(self, document_store, field, operator, expected):
+        document_store.write_documents([Document(content="a", meta={"number": 1}), Document(content="b")])
+
+        result = document_store.filter_documents(filters={"field": field, "operator": operator, "value": []})
+        assert {doc.content for doc in result} == expected
+
     @pytest.mark.parametrize(
         "operator, expected",
         [("in", {"float", "int"}), ("not in", {"other", "no number"})],
@@ -506,6 +514,22 @@ def test_convert_filters_to_where_clause_and_params():
     expected_sql = " WHERE ((meta->>'number')::numeric = %s AND meta->>'chapter' = %s)"
     assert _render(where_clause) == expected_sql
     assert params == (100, "intro")
+
+
+@pytest.mark.parametrize("operator, expected_sql", [("in", "FALSE"), ("not in", "TRUE")])
+def test_convert_filters_to_where_clause_and_params_empty_list(operator, expected_sql):
+    # psycopg can't adapt an empty list to a typed array parameter, so the condition is folded into a constant
+    filters = {
+        "operator": "AND",
+        "conditions": [
+            {"field": "meta.number", "operator": operator, "value": []},
+            {"field": "meta.chapter", "operator": "==", "value": "intro"},
+        ],
+    }
+    where_clause, params = _convert_filters_to_where_clause_and_params(filters)
+
+    assert _render(where_clause) == f" WHERE ({expected_sql} AND meta->>'chapter' = %s)"
+    assert params == ("intro",)
 
 
 def test_convert_filters_to_where_clause_and_params_handle_null():

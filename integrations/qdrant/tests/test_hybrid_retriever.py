@@ -221,6 +221,14 @@ class TestQdrantHybridRetriever:
         assert res["documents"][0].embedding == [0.1, 0.2]
         assert res["documents"][0].sparse_embedding == sparse_embedding
 
+        zero_top_k = retriever.run(
+            query_embedding=[0.5, 0.7],
+            query_sparse_embedding=SparseEmbedding(indices=[0, 5], values=[0.1, 0.7]),
+            top_k=0,
+        )
+        assert zero_top_k == {"documents": []}
+        mock_store._query_hybrid.assert_called_once()
+
         # rrf params are forwarded when set at init
         mock_store._query_hybrid.return_value = []
         retriever_rrf = QdrantHybridRetriever(document_store=mock_store, rrf_k=20, rrf_weights=[2.0, 1.0])
@@ -367,6 +375,14 @@ class TestQdrantHybridRetriever:
         assert result["documents"][0].content == "Test doc"
         assert result["documents"][0].embedding == [0.1, 0.2]
         assert result["documents"][0].sparse_embedding == sparse_embedding
+
+        zero_top_k = await retriever.run_async(
+            query_embedding=[0.5, 0.7],
+            query_sparse_embedding=SparseEmbedding(indices=[0, 5], values=[0.1, 0.7]),
+            top_k=0,
+        )
+        assert zero_top_k == {"documents": []}
+        mock_store._query_hybrid_async.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_run_with_group_by_async(self):

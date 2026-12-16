@@ -18,7 +18,8 @@ from haystack_integrations.tools.mirage._async import AsyncExecutor
 from haystack_integrations.tools.mirage.errors import MirageConfigError
 from mirage import MountMode
 from mirage import Workspace as _MirageWorkspace
-from mirage.resource.registry import REGISTRY, build_resource
+from mirage.cache.file.config import CacheConfig
+from mirage.vfs.registry import build_vfs, known_vfs_names
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +139,7 @@ class MirageMount:
 
     :param path: Mount point in the virtual filesystem, e.g. `"/s3"`.
     :param resource: Mirage registry name of the backend, e.g. `"ram"`, `"disk"`, `"s3"`, `"gdrive"`.
-        See `mirage.resource.registry.REGISTRY` or `MirageMount.available_resources()` for the full list.
+        See `mirage.vfs.registry.known_vfs_names()` or `MirageMount.available_resources()` for the full list.
     :param config: Keyword arguments passed to the backend's Mirage config. Values may be `Secret`s, or
         an OAuth token source that is turned into a token-provider callable when the workspace is built.
     :param read_only: If True, the mount is mounted in Mirage's READ mode and writes are rejected by
@@ -159,7 +160,7 @@ class MirageMount:
         `MirageMount(resource=...)`; the config keys each backend expects come from its Mirage
         config class.
         """
-        return sorted(REGISTRY)
+        return known_vfs_names()
 
 
 class MirageWorkspace:
@@ -168,7 +169,7 @@ class MirageWorkspace:
 
     `MirageWorkspace` is the shared backend behind the Mirage tools and components: it holds the list of
     :class:`MirageMount`s and the cache configuration, serializes cleanly (resolving `Secret`s only at
-    build time), and constructs the live workspace on first use via Mirage's resource registry.
+    build time), and constructs the live workspace on first use via Mirage's VFS registry.
 
     ### Usage example
     ```python
@@ -223,20 +224,22 @@ class MirageWorkspace:
             if self._live is not None:
                 return self._live
 
+            known = set(known_vfs_names())
             resources: dict[str, Any] = {}
             for mount in self.mounts:
-                try:
-                    resource = build_resource(mount.resource, _resolve_config(mount.config))
-                except KeyError as e:
+                # build_vfs also loads a "module:Class" reference; only registry names are accepted here
+                if mount.resource not in known:
                     msg = f"Unknown Mirage resource '{mount.resource}' for mount '{mount.path}'."
-                    raise MirageConfigError(msg) from e
+                    raise MirageConfigError(msg)
+                try:
+                    resource = build_vfs(mount.resource, _resolve_config(mount.config))
                 except Exception as e:
                     msg = f"Failed to build Mirage resource '{mount.resource}' for mount '{mount.path}': {e}"
                     raise MirageConfigError(msg) from e
                 mode = MountMode.READ if mount.read_only else MountMode.WRITE
                 resources[mount.path] = (resource, mode)
 
-            self._live = _MirageWorkspace(resources, cache_limit=self.cache_limit)
+            self._live = _MirageWorkspace(resources, cache=CacheConfig(limit=self.cache_limit))
             return self._live
 
     def close(self) -> None:
@@ -266,13 +269,14 @@ class MirageWorkspace:
         :returns: Combined stdout (plus a trailing error note on non-zero exit) as a string.
         """
         live = self._ensure_live()
-        result = AsyncExecutor.get_instance().run(live.execute(command), timeout=timeout)
+        result = AsyncExecutor.get_instance().run(live.shell(command), timeout=timeout)
         return _to_text(result, max_chars=max_chars)
 
     async def run_async(self, command: str, *, timeout: float = 60.0, max_chars: int | None = None) -> str:
         """Async counterpart of :meth:`run`."""
         live = self._ensure_live()
-        result = await asyncio.wait_for(live.execute(command), timeout=timeout)
+        # Run on the background loop too: Mirage ties a workspace to the loop that first drives it.
+        result = await AsyncExecutor.get_instance().run_async(live.shell(command), timeout=timeout)
         return _to_text(result, max_chars=max_chars)
 
     # --- serialization -----------------------------------------------------------------------

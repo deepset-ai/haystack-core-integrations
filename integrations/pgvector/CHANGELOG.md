@@ -1,5 +1,19 @@
 # Changelog
 
+## [integrations/pgvector-v8.2.3] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- *(pgvector)* Handle empty lists in 'in' and 'not in' filters (#4414)
+
+
+## [integrations/pgvector-v8.2.2] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Pgvector - match search_term literally in get_metadata_field_unique_values (#4316)
+
+
 ## [integrations/pgvector-v8.2.1] - 2026-11-13
 
 ### 🐛 Bug Fixes

@@ -19,7 +19,7 @@ def _command_names_in(command: str) -> list[str]:
     """
     Return the literal name of every command Mirage would run in `command`.
 
-    Walks the full tree-sitter AST, so command names nested inside command substitutions `$(...)`,
+    Walks Mirage's full bash syntax tree, so command names nested inside command substitutions `$(...)`,
     backticks, process substitutions `<(...)`, subshells, pipelines, and control flow are all
     surfaced - not only the leading command of each top-level segment. Names that cannot be resolved
     statically (built from a variable or another substitution, e.g. `$X`, or a quoted `"rm"`) are
@@ -57,7 +57,7 @@ class MirageShellTool(Tool):
     A Haystack `Tool` that lets an `Agent` run bash commands across a Mirage virtual filesystem.
 
     Mirage mounts heterogeneous backends (object storage, databases, SaaS apps, local disk) as one
-    filesystem; this tool exposes Mirage's single `execute` surface to an Agent as one well-described
+    filesystem; this tool exposes Mirage's single `shell` surface to an Agent as one well-described
     tool with a `command` parameter. Output is normalized to text and truncated before it reaches the
     model.
 

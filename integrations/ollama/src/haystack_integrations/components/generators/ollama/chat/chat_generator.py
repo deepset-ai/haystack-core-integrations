@@ -92,6 +92,8 @@ def _convert_chatmessage_to_ollama_format(message: ChatMessage) -> dict[str, Any
     if tool_call_results:
         # Ollama does not provide a way to communicate errors in tool invocations, so we ignore the error field
         ollama_msg["content"] = tool_call_results[0].result
+        # `tool_name` tells the model which tool produced the result
+        ollama_msg["tool_name"] = tool_call_results[0].origin.tool_name
         return ollama_msg
 
     if text_contents:
@@ -228,10 +230,11 @@ def _build_chunk(
     reasoning = ReasoningContent(reasoning_text=thinking) if thinking else None
 
     if tool_calls := chunk_response_dict["message"].get("tool_calls"):
-        for tool_call in tool_calls:
+        # one chunk can carry several tool calls, each needs its own index
+        for offset, tool_call in enumerate(tool_calls):
             tool_calls_list.append(
                 ToolCallDelta(
-                    index=tool_call_index,
+                    index=tool_call_index + offset,
                     id=tool_call.get("id"),
                     tool_name=tool_call["function"]["name"],
                     # a tool without parameters is called with `{}`, which must stay valid JSON
@@ -259,7 +262,7 @@ class OllamaChatGenerator:
 
     Usage example:
     ```python
-    from haystack_integrations.components.generators.ollama.chat import OllamaChatGenerator
+    from haystack_integrations.components.generators.ollama import OllamaChatGenerator
     from haystack.dataclasses import ChatMessage
 
     llm = OllamaChatGenerator(model="qwen3:0.6b")
@@ -430,11 +433,10 @@ class OllamaChatGenerator:
 
         # Stream
         for index, raw in enumerate(response_iter):
-            if raw.message.tool_calls:
-                tool_call_index += 1
             chunk = _build_chunk(
-                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index
+                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index + 1
             )
+            tool_call_index += len(raw.message.tool_calls or [])
 
             if chunk.reasoning:
                 start = not reasoning_started or bool(chunk.tool_calls)
@@ -512,11 +514,10 @@ class OllamaChatGenerator:
         # Stream
         index = 0
         async for raw in response_iter:
-            if raw.message.tool_calls:
-                tool_call_index += 1
             chunk = _build_chunk(
-                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index
+                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index + 1
             )
+            tool_call_index += len(raw.message.tool_calls or [])
 
             if chunk.reasoning:
                 start = not reasoning_started or bool(chunk.tool_calls)

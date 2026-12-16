@@ -1,5 +1,31 @@
 # Changelog
 
+## [integrations/mcp-v3.0.1] - 2026-12-11
+
+### 🐛 Bug Fixes
+
+- MCP - do not wrap MCPInvocationError a second time in MCPTool (#4435)
+
+### 📚 Documentation
+
+- Fix import paths in docstring usage examples (#4394)
+
+### 🧪 Testing
+
+- *(mcp)* Clean up workers after simulated shutdown failures (#4381)
+
+
+## [integrations/mcp-v3.0.0] - 2026-12-08
+
+### 🚀 Features
+
+- Feat!MCP - require issuer in OAuthConfig to pin the authorization server (#4407)
+
+### 🧪 Testing
+
+- *(mcp)* Improve HTTP connection error diagnostic coverage (#4333)
+
+
 ## [integrations/mcp-v2.2.0] - 2026-11-25
 
 ### 🚀 Features

@@ -239,6 +239,11 @@ class TestDocumentStoreUnit:
         assert result == {"ok": "x", "also_ok": None}
         assert "bad" in caplog.text and "worse" in caplog.text
 
+    def test_filter_metadata_keeps_list_values(self):
+        meta = {"tags": ["a", "b"], "pages": [1, 2], "mixed": ["a", 1], "empty": []}
+        result = ChromaDocumentStore._filter_metadata(meta)
+        assert result == {"tags": ["a", "b"], "pages": [1, 2]}
+
     def test_convert_document_to_chroma_rejects_non_document(self):
         with pytest.raises(ValueError, match="must contain a list of objects of type Document"):
             ChromaDocumentStore._convert_document_to_chroma("not a document")  # type: ignore[arg-type]
@@ -336,6 +341,24 @@ class TestDocumentStore(
         )
 
         assert [document.id for document in document_store.filter_documents(filters=filters)] == expected_ids
+
+    def test_update_by_filter_with_list_metadata(self, document_store: ChromaDocumentStore):
+        document_store.write_documents(
+            [
+                Document(id="1", content="first", meta={"lang": "en", "tags": ["draft"]}),
+                Document(id="2", content="second", meta={"lang": "de", "tags": ["draft"]}),
+            ]
+        )
+
+        updated = document_store.update_by_filter(
+            filters={"field": "meta.lang", "operator": "==", "value": "en"},
+            meta={"tags": ["draft", "reviewed"]},
+        )
+
+        assert updated == 1
+        documents = {document.id: document for document in document_store.filter_documents()}
+        assert documents["1"].meta["tags"] == ["draft", "reviewed"]
+        assert documents["2"].meta["tags"] == ["draft"]
 
     def test_delete_by_filter_metadata_id(self, document_store: ChromaDocumentStore):
         document_store.write_documents(
@@ -716,6 +739,17 @@ class TestDocumentStore(
         assert len(result_empty_filters) == 1
         assert len(result_empty_filters[0]) == 2
 
+    @pytest.mark.parametrize("new_meta", [{"lang": "de"}, {}], ids=["replace-one-key", "clear-all-keys"])
+    def test_write_documents_overwrite_replaces_meta(self, document_store: ChromaDocumentStore, new_meta):
+        original = Document(id="1", content="old", meta={"lang": "en", "draft": True})
+        replacement = Document(id="1", content="new", meta=new_meta)
+        document_store.write_documents([original])
+        document_store.write_documents([replacement], policy=DuplicatePolicy.OVERWRITE)
+
+        [stored] = document_store.filter_documents()
+        assert stored.content == replacement.content
+        assert stored.meta == new_meta
+
     def test_write_documents_skip_drops_ids_repeated_in_the_batch(self, document_store: ChromaDocumentStore):
         docs = [Document(content="refund policy"), Document(content="shipping"), Document(content="refund policy")]
 
@@ -817,6 +851,21 @@ class TestMetadataOperations:
         assert values == sorted(values)  # Should be sorted
         assert values == ["active", "inactive"]
         assert total == 2
+
+    def test_unique_metadata_with_list_values(self):
+        document_store = ChromaDocumentStore(collection_name="unique_list_metadata")
+        document_store.write_documents(
+            [
+                Document(content="a", meta={"tags": ["x", "y"], "category": "A"}),
+                Document(content="b", meta={"tags": ["x", "y"], "category": "B"}),
+                Document(content="c", meta={"tags": ["z"], "category": "A"}),
+            ]
+        )
+
+        values, total = document_store.get_metadata_field_unique_values("tags", size=10)
+        assert total == 2
+        assert sorted(values, key=str) == [["x", "y"], ["z"]]
+        assert document_store.count_unique_metadata_by_filter({}, ["tags", "category"]) == {"tags": 2, "category": 2}
 
     def test_get_metadata_field_unique_values_beyond_offset(self, populated_store):
         """Test pagination beyond available results"""

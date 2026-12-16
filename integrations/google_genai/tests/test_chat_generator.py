@@ -1134,6 +1134,18 @@ class TestGoogleGenAIChatGeneratorInference:
         # The model should maintain context from previous turns
         assert "22" in second_response.text or "sunny" in second_response.text.lower()
 
+    def test_live_run_with_external_tool_call(self, tools):
+        # OpenAI tool call without Gemini signature
+        call = ToolCall(id="call_d1gbuHOtCAPv8znk51YbZTtV", tool_name="weather", arguments={"city": "Paris"})
+        messages = [
+            ChatMessage.from_user("What's the weather in Paris?"),
+            ChatMessage.from_assistant(tool_calls=[call]),
+            ChatMessage.from_tool(tool_result="sunny", origin=call),
+        ]
+        component = GoogleGenAIChatGenerator(model="gemini-4-hydrogen", tools=tools)
+        reply = component.run(messages=messages)["replies"][0]
+        assert reply.text and "sunny" in reply.text.lower()
+
     def test_live_run_with_structured_output_pydantic(self):
         """Test that response_format with a Pydantic model returns valid structured JSON output."""
 

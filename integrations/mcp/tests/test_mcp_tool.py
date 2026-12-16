@@ -508,13 +508,47 @@ class TestMCPTool:
         with pytest.raises(MCPInvocationError, match="kaboom"):
             await tool.ainvoke(a=1, b=2)
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_mcp_tool_invoke_passes_through_invocation_errors(self, mcp_tool_cleanup, use_async):
+        server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
+        tool = MCPTool(name="add", server_info=server_info, eager_connect=True)
+        mcp_tool_cleanup(tool)
+
+        error = MCPInvocationError("Connection lost during tool call 'add'", "add")
+
+        async def fail(*_args, **_kwargs):
+            raise error
+
+        tool._client.call_tool = fail
+
+        with pytest.raises(MCPInvocationError) as exc_info:
+            if use_async:
+                await tool.ainvoke(a=1, b=2)
+            else:
+                tool._invoke_tool(a=1, b=2)
+
+        assert exc_info.value is error
+
     def test_mcp_tool_close_swallows_worker_stop_exceptions(self, mcp_tool_cleanup):
         server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
         tool = MCPTool(name="add", server_info=server_info, eager_connect=True)
         mcp_tool_cleanup(tool)
 
-        with patch.object(tool._worker, "stop", side_effect=RuntimeError("stop failed")):
-            tool.close()
+        # Preserve the real worker for cleanup after the simulated failure.
+        worker = tool._worker
+        assert worker is not None
+
+        try:
+            with patch.object(worker, "stop", side_effect=RuntimeError("stop failed")) as mocked_stop:
+                tool.close()
+                mocked_stop.assert_called_once_with()
+
+            assert tool._worker is None
+        finally:
+            # Stop the original worker after the simulated failure.
+            worker.stop()
+        assert worker._worker_future.done(), "Background worker was not terminated"
 
     def test_session_manager_propagates_connect_failures(self):
         class BrokenClient(MCPClient):

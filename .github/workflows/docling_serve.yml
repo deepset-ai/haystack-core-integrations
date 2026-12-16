@@ -21,7 +21,7 @@ defaults:
     working-directory: integrations/docling_serve
 
 concurrency:
-  group: docling_serve-${{ github.head_ref }}
+  group: docling_serve-${{ github.head_ref || github.sha }}
   cancel-in-progress: true
 
 env:

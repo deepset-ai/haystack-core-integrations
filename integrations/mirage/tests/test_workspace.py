@@ -2,7 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import logging
 import threading
+from typing import Any
 
 import pytest
 from haystack import default_from_dict, default_to_dict
@@ -109,10 +111,26 @@ class TestMirageWorkspaceConfig:
                 ]
             )
 
-    def test_unknown_resource_raises_on_build(self):
-        ws = MirageWorkspace(mounts=[MirageMount(path="/x", resource="does_not_exist")])
-        with pytest.raises(MirageConfigError):
+    @pytest.mark.parametrize("resource", ["does_not_exist", "os:getcwd"])
+    def test_unknown_resource_raises_on_build(self, resource):
+        ws = MirageWorkspace(mounts=[MirageMount(path="/x", resource=resource)])
+        with pytest.raises(MirageConfigError, match="Unknown Mirage resource"):
             ws.warm_up()
+
+    @pytest.mark.parametrize("cache_limit", ["256MB", 1024])
+    def test_cache_limit_reaches_mirage(self, monkeypatch, cache_limit):
+        real_cls = workspace_module._MirageWorkspace
+        seen: dict[str, Any] = {}
+
+        def capturing_ctor(*args, **kwargs):
+            seen.update(kwargs)
+            return real_cls(*args, **kwargs)
+
+        monkeypatch.setattr(workspace_module, "_MirageWorkspace", capturing_ctor)
+        ws = MirageWorkspace(mounts=[MirageMount(path="/data", resource="ram")], cache_limit=cache_limit)
+        ws.warm_up()
+        assert seen["cache"].limit == cache_limit
+        ws.close()
 
 
 class TestSerialization:
@@ -174,16 +192,19 @@ class TestExecution:
     def test_read_only_mount_rejects_writes(self):
         ws = MirageWorkspace(mounts=[MirageMount(path="/ro", resource="ram", read_only=True)])
         out = ws.run('echo "nope" > /ro/x.txt')
-        assert "read-only" in out
+        assert "Read-only file system" in out
         ws.close()
 
     @pytest.mark.asyncio
-    async def test_run_async(self):
+    async def test_run_async(self, caplog):
         ws = MirageWorkspace(mounts=[MirageMount(path="/data", resource="ram")])
         await ws.run_async('echo "async hi" > /data/b.txt')
         out = await ws.run_async("cat /data/b.txt")
         assert "async hi" in out
-        ws.close()
+        # A sync close() on the caller's loop must not wait on that same loop
+        with caplog.at_level(logging.DEBUG):
+            ws.close()
+        assert "Error while closing Mirage workspace" not in caplog.text
 
 
 class TestConcurrentBuild:

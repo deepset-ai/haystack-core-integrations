@@ -125,6 +125,17 @@ class TestDocumentStoreAsync(
 
     # ── Chroma-specific tests (not covered by mixins) ──────────────────────
 
+    @pytest.mark.parametrize("new_meta", [{"lang": "de"}, {}], ids=["replace-one-key", "clear-all-keys"])
+    async def test_write_documents_async_overwrite_replaces_meta(self, document_store: ChromaDocumentStore, new_meta):
+        original = Document(id="1", content="old", meta={"lang": "en", "draft": True})
+        replacement = Document(id="1", content="new", meta=new_meta)
+        await document_store.write_documents_async([original])
+        await document_store.write_documents_async([replacement], policy=DuplicatePolicy.OVERWRITE)
+
+        [stored] = await document_store.filter_documents_async()
+        assert stored.content == replacement.content
+        assert stored.meta == new_meta
+
     async def test_client_settings_applied_async(self):
         store = ChromaDocumentStore(
             host="localhost",

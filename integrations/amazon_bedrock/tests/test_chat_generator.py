@@ -469,6 +469,19 @@ class TestAmazonBedrockChatGenerator:
         assert request_params["toolConfig"]["tools"][-1] == {"cachePoint": {"type": "default", "ttl": "5m"}}
         assert request_params["system"][-1] == {"cachePoint": {"type": "default", "ttl": "1h"}}
 
+    def test_prepare_request_params_model_override(self):
+        generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
+        messages = [ChatMessage.from_user("What's the capital of France?")]
+
+        override_params, _ = generator._prepare_request_params(
+            messages=messages, generation_kwargs={"model": "amazon.nova-pro-v1:0"}
+        )
+        assert override_params["modelId"] == "amazon.nova-pro-v1:0"
+        assert "additionalModelRequestFields" not in override_params
+
+        default_params, _ = generator._prepare_request_params(messages=messages)
+        assert default_params["modelId"] == "global.anthropic.claude-sonnet-4-6"
+
     def test_prepare_request_params_guardrail_config(self):
         generator = AmazonBedrockChatGenerator(
             model="global.anthropic.claude-sonnet-4-6",
@@ -1001,10 +1014,14 @@ class TestAmazonBedrockChatGenerator:
             "usage": {"inputTokens": 10, "outputTokens": 5},
             "metrics": {"latencyMs": 100},
         }
-        generator.run([ChatMessage.from_user("Hello")], generation_kwargs={"temperature": 0.9})
+        result = generator.run(
+            [ChatMessage.from_user("Hello")], generation_kwargs={"temperature": 0.9, "model": "amazon.nova-pro-v1:0"}
+        )
 
         _, kwargs = generator.client.converse.call_args
         assert kwargs["inferenceConfig"] == {"maxTokens": 100, "temperature": 0.9}
+        assert kwargs["modelId"] == "amazon.nova-pro-v1:0"
+        assert result["replies"][0].meta["model"] == "amazon.nova-pro-v1:0"
 
     def test_run_client_error(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")
@@ -1092,10 +1109,14 @@ class TestAmazonBedrockChatGenerator:
 
         generator.async_session = mock_session
 
-        await generator.run_async([ChatMessage.from_user("Hello")], generation_kwargs={"temperature": 0.9})
+        result = await generator.run_async(
+            [ChatMessage.from_user("Hello")], generation_kwargs={"temperature": 0.9, "model": "amazon.nova-pro-v1:0"}
+        )
 
         _, kwargs = mock_async_client.converse.call_args
         assert kwargs["inferenceConfig"] == {"maxTokens": 100, "temperature": 0.9}
+        assert kwargs["modelId"] == "amazon.nova-pro-v1:0"
+        assert result["replies"][0].meta["model"] == "amazon.nova-pro-v1:0"
 
     def test_run_with_string_input(self):
         generator = AmazonBedrockChatGenerator(model="global.anthropic.claude-sonnet-4-6")

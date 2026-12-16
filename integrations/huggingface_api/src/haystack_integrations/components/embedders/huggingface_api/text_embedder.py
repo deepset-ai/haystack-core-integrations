@@ -36,13 +36,13 @@ class HuggingFaceAPITextEmbedder:
     Embeds strings using Hugging Face APIs.
 
     Use it with the following Hugging Face APIs:
-    - [Free Serverless Inference API](https://huggingface.co/inference-api)
-    - [Paid Inference Endpoints](https://huggingface.co/inference-endpoints)
+    - [Inference Providers](https://huggingface.co/docs/inference-providers/index)
+    - [Inference Endpoints](https://huggingface.co/inference-endpoints)
     - [Self-hosted Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference)
 
     ### Usage examples
 
-    #### With free serverless inference API
+    #### With Inference Providers
 
     ```python
     from haystack_integrations.components.embedders.huggingface_api import HuggingFaceAPITextEmbedder
@@ -57,7 +57,7 @@ class HuggingFaceAPITextEmbedder:
     # {'embedding': [0.017020374536514282, -0.023255806416273117, ...],
     ```
 
-    #### With paid inference endpoints
+    #### With Inference Endpoints
 
     ```python
     from haystack_integrations.components.embedders.huggingface_api import HuggingFaceAPITextEmbedder
@@ -133,13 +133,16 @@ class HuggingFaceAPITextEmbedder:
             api_type = HFEmbeddingAPIType.from_str(api_type)
 
         if use_grpc and api_type == HFEmbeddingAPIType.SERVERLESS_INFERENCE_API:
-            msg = "gRPC is not supported by the Serverless Inference API."
+            msg = "gRPC is not supported by Hugging Face Inference Providers."
             raise ValueError(msg)
 
         if api_type == HFEmbeddingAPIType.SERVERLESS_INFERENCE_API:
             model = api_params.get("model")
             if model is None:
-                msg = "To use the Serverless Inference API, you need to specify the `model` parameter in `api_params`."
+                msg = (
+                    "To use Hugging Face Inference Providers, you need to specify the `model` parameter "
+                    "in `api_params`."
+                )
                 raise ValueError(msg)
             model_or_url = model
         elif api_type in [HFEmbeddingAPIType.INFERENCE_ENDPOINTS, HFEmbeddingAPIType.TEXT_EMBEDDINGS_INFERENCE]:
@@ -234,11 +237,11 @@ class HuggingFaceAPITextEmbedder:
 
         if self.api_type == HFEmbeddingAPIType.SERVERLESS_INFERENCE_API:
             if truncate is not None:
-                msg = "`truncate` parameter is not supported for Serverless Inference API. It will be ignored."
+                msg = "`truncate` parameter is not supported for Hugging Face Inference Providers. It will be ignored."
                 logger.warning(msg)
                 truncate = None
             if normalize is not None:
-                msg = "`normalize` parameter is not supported for Serverless Inference API. It will be ignored."
+                msg = "`normalize` parameter is not supported for Hugging Face Inference Providers. It will be ignored."
                 logger.warning(msg)
                 normalize = None
 

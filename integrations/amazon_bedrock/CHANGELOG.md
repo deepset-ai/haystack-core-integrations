@@ -1,5 +1,26 @@
 # Changelog
 
+## [integrations/amazon_bedrock-v9.2.0] - 2026-12-11
+
+### 🚀 Features
+
+- Allow per-request model override in AmazonBedrockChatGenerator (#4438)
+
+
+## [integrations/amazon_bedrock-v9.1.5] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Amazon Bedrock - keep a tool result cache point in its own turn (#4416)
+
+
+## [integrations/amazon_bedrock-v9.1.4] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Amazon Bedrock - use the client region in AmazonBedrockRanker model ARN (#4409)
+
+
 ## [integrations/amazon_bedrock-v9.1.3] - 2026-12-01
 
 ### 🐛 Bug Fixes
