@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/mistral-v3.1.1] - 2026-12-11
+
+### 🐛 Bug Fixes
+
+- MistralResponsesChatGenerator - serialize only init parameters (#4437)
+
+
 ## [integrations/mistral-v3.1.0] - 2026-12-07
 
 ### 🚀 Features

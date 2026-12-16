@@ -78,7 +78,7 @@ class TavilyWebSearchTool(ComponentTool):
             Maximum number of results to return. If unset, the `TavilyWebSearch` default applies.
         :param search_params:
             Additional parameters passed to the Tavily search API.
-            See the [Tavily API reference](https://docs.tavily.com/docs/tavily-api/rest_api)
+            See the [Tavily API reference](https://docs.tavily.com/documentation/api-reference/endpoint/search)
             for available options. Supported keys include: `search_depth`, `include_answer`,
             `include_raw_content`, `include_domains`, `exclude_domains`.
         :param name: Tool name exposed to the LLM.

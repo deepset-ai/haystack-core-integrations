@@ -36,7 +36,7 @@ def main() -> None:
     )
 
     agent = Agent(
-        chat_generator=AIMLAPIChatGenerator(model="openai/gpt-5-mini-2025-08-07"),
+        chat_generator=AIMLAPIChatGenerator(model="openai/gpt-6.1-terra"),
         system_prompt="You help users by calling the provided tools when they are relevant.",
         tools=[weather_tool],
     )

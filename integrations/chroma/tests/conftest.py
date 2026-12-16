@@ -30,6 +30,23 @@ def embedding_function():
     return _TestEmbeddingFunction()
 
 
+_FIXED_EMBEDDINGS = {"query": [1.0, 0.0, 0.0], "near": [2.0, 0.0, 0.0], "far": [0.0, 0.0, 1.0]}
+
+
+class _FixedEmbeddingFunction(EmbeddingFunction):
+    """
+    Embeds a few known texts with fixed vectors, so that the distances between them are known.
+    """
+
+    def __call__(self, input: Documents) -> Embeddings:  # noqa - chroma will inspect the signature, it must match
+        return [_FIXED_EMBEDDINGS[text] for text in input]
+
+
+@pytest.fixture
+def fixed_embedding_function():
+    return _FixedEmbeddingFunction()
+
+
 @pytest.fixture
 def filterable_docs() -> list[Document]:
     """

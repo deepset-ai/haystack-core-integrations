@@ -208,6 +208,46 @@ class TestDocumentStoreAsync(
         assert len(result_empty_filters) == 1
         assert len(result_empty_filters[0]) == 2
 
+    @pytest.mark.parametrize(
+        ("distance_function", "expected_scores"), [("l2", [0.5, 1 / 3]), ("cosine", [1.0, 0.0]), ("ip", [2.0, 0.0])]
+    )
+    async def test_search_async_scores_closer_documents_higher(
+        self, fixed_embedding_function, distance_function, expected_scores
+    ):
+        with mock.patch(
+            "haystack_integrations.document_stores.chroma.document_store.get_embedding_function"
+        ) as get_func:
+            get_func.return_value = fixed_embedding_function
+            store = ChromaDocumentStore(
+                collection_name=f"{uuid.uuid1()}-async",
+                distance_function=distance_function,
+                host="localhost",
+                port=8000,
+            )
+        await store.write_documents_async([Document(id="near", content="near"), Document(id="far", content="far")])
+
+        results = (await store.search_embeddings_async([[1.0, 0.0, 0.0]], top_k=2))[0]
+
+        assert [doc.id for doc in results] == ["near", "far"]
+        assert [doc.score for doc in results] == pytest.approx(expected_scores)
+        assert (await store.search_async(["query"], top_k=2))[0] == results
+
+    async def test_search_async_scores_with_the_distance_function_of_an_existing_collection(self):
+        collection_name = f"{uuid.uuid1()}-async"
+        documents = [
+            Document(id="near", content="near", embedding=[1.0, 0.0, 0.0]),
+            Document(id="far", content="far", embedding=[0.0, 0.0, 1.0]),
+        ]
+        await ChromaDocumentStore(
+            collection_name=collection_name, distance_function="cosine", host="localhost", port=8000
+        ).write_documents_async(documents)
+
+        # the collection keeps its "cosine" distance function, the default "l2" is ignored
+        store = ChromaDocumentStore(collection_name=collection_name, host="localhost", port=8000)
+        results = (await store.search_embeddings_async([[1.0, 0.0, 0.0]], top_k=2))[0]
+
+        assert [doc.score for doc in results] == pytest.approx([1.0, 0.0])
+
     # ── Chroma-specific error cases for metadata operations ─────────────────
 
     async def test_get_metadata_field_min_max_async_string(self, document_store: ChromaDocumentStore):

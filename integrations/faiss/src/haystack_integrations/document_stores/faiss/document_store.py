@@ -154,15 +154,15 @@ class FAISSDocumentStore:
             value = value.get(key)
         return value
 
-    def write_documents(self, documents: list[Document], policy: DuplicatePolicy = DuplicatePolicy.FAIL) -> int:
+    def write_documents(self, documents: list[Document], policy: DuplicatePolicy = DuplicatePolicy.NONE) -> int:
         """
         Writes documents to the store.
 
         :param documents: The list of documents to write.
-        :param policy: The policy to handle duplicate documents.
+        :param policy: The policy to handle duplicate documents. The default `NONE` behaves like `FAIL`.
         :return: The number of documents written.
         :raises ValueError: If `documents` is not an iterable of `Document` objects.
-        :raises DuplicateDocumentError: If a duplicate document is found and `policy` is `DuplicatePolicy.FAIL`.
+        :raises DuplicateDocumentError: If a duplicate document is found and `policy` is `FAIL` or `NONE`.
         :raises DocumentStoreError: If the FAISS index is unexpectedly unavailable, or if the documents to overwrite
             have embeddings that the index cannot remove (for example an HNSW index). In the second case nothing is
             written.
@@ -177,6 +177,9 @@ class FAISSDocumentStore:
 
         if not documents:
             return 0
+
+        if policy == DuplicatePolicy.NONE:
+            policy = DuplicatePolicy.FAIL
 
         # Check for duplicates first if policy is FAIL, including IDs repeated within this batch,
         # so that a failing batch is rejected before anything is written
