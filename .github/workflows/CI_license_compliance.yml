@@ -12,21 +12,17 @@ on:
 
 env:
   PYTHON_VERSION: "3.11"
-  EXCLUDE_PACKAGES: "(?i)^(azure-identity|azure-search-documents|fastembed|llama-cpp-python|tqdm|psycopg|mistralai|pgvector|twelvelabs|mariadb).*"
+  EXCLUDE_PACKAGES: "(?i)^(mistralai|tokenizers|twelvelabs|mariadb|psycopg|tqdm).*"
 
   # Exclusions must be explicitly motivated
   #
-  # - azure-identity is MIT but the license is not available on PyPI
-  # - azure-search-documents is MIT but the license is not available on PyPI
-  # - fastembed is Apache 2.0 but the license on PyPI is unclear ("Other/Proprietary License (Apache License)")
-  # - llama-cpp-python is MIT but exposes no license classifier on PyPI (only a bare "MIT" string), so the checker errors
   # - mistralai is Apache 2.0 but the license is not available on PyPI
-  # - pgvector is MIT but the license is not available on PyPI
+  # - tokenizers is Apache 2.0 but 1.0.0 publishes no license metadata on PyPI, so the checker errors
   # - twelvelabs (the official TwelveLabs SDK) publishes no license metadata on PyPI, so the checker errors
 
-  # - tqdm is MLP but there are no better alternatives
-  # - psycopg is LGPL-3.0 but FOSSA is fine with it
   # - mariadb (MariaDB Connector/Python) is LGPL-2.1 but FOSSA is fine with it
+  # - psycopg is LGPL-3.0 but FOSSA is fine with it
+  # - tqdm is MLP but there are no better alternatives
 
 jobs:
   license_check_direct:
