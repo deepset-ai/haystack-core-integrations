@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/chroma-v6.0.0] - 2026-12-16
+
+### 🐛 Bug Fixes
+
+- [**breaking**] Chroma - score closer documents higher for all distance functions (#4433)
+
+
 ## [integrations/chroma-v5.1.4] - 2026-12-15
 
 ### 🐛 Bug Fixes
