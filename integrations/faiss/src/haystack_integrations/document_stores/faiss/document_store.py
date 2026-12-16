@@ -10,10 +10,11 @@ from typing import Any
 
 import numpy as np
 from haystack import default_from_dict, default_to_dict, logging
-from haystack.dataclasses import Document
+from haystack.dataclasses import ByteStream, Document
 from haystack.document_stores.errors import DocumentStoreError, DuplicateDocumentError
 from haystack.document_stores.types import DuplicatePolicy
 from haystack.errors import FilterError
+from haystack.utils.filters import document_matches_filter
 
 import faiss
 
@@ -377,6 +378,13 @@ class FAISSDocumentStore:
                 # Comparing anything with None using inequalities is invalid,
                 # but tests expect efficient handling (no match)
                 return False
+
+            if isinstance(doc_val, str) and isinstance(value, str):
+                # Use Haystack's own filter logic, which compares ISO 8601 dates as points in time and not as text
+                return document_matches_filter(
+                    {"field": "meta.value", "operator": operator, "value": value},
+                    ByteStream(data=b"", meta={"value": doc_val}),
+                )
 
             # Check for compatibility
             # We allow int/float comparison

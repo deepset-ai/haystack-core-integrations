@@ -98,6 +98,27 @@ class TestFAISSDocumentStoreUnit:
         with pytest.raises(FilterError, match=error_match):
             ds.filter_documents(filters=filters)
 
+    @pytest.mark.parametrize(
+        ("operator", "expected_ids"), [(">", ["late"]), (">=", ["late"]), ("<", ["early"]), ("<=", ["early"])]
+    )
+    def test_filter_documents_compares_iso_dates_as_points_in_time(self, operator, expected_ids):
+        ds = FAISSDocumentStore(embedding_dim=2)
+        ds.write_documents(
+            [
+                # 05:00 UTC, so before 06:00 UTC, although "10:00" sorts after "06:00" as text
+                Document(id="early", content="early", meta={"date": "2024-01-01T10:00:00+05:00"}),
+                Document(id="late", content="late", meta={"date": "2024-01-01T12:00:00+00:00"}),
+            ]
+        )
+        filters = {"field": "meta.date", "operator": operator, "value": "2024-01-01T06:00:00+00:00"}
+        assert [doc.id for doc in ds.filter_documents(filters=filters)] == expected_ids
+
+    def test_filter_documents_ordering_strings_that_are_not_dates_raises_filter_error(self):
+        ds = FAISSDocumentStore(embedding_dim=2)
+        ds.write_documents([Document(content="test", meta={"name": "banana"})])
+        with pytest.raises(FilterError, match="Strings are only comparable if they are ISO formatted dates"):
+            ds.filter_documents(filters={"field": "meta.name", "operator": ">", "value": "apple"})
+
     def test_search_with_filters_finds_match_outside_first_candidates(self):
         # The only matching document is the farthest one, outside the first `top_k * 10` neighbours.
         ds = FAISSDocumentStore(embedding_dim=2)
