@@ -927,6 +927,7 @@ class TestValkeyDocumentStoreStaticMethods:
         assert "KNN 10" in query
         assert "query_vector" in query
         assert "query_vector" in options.params
+        assert any(field.to_args() == ["__vector_score"] for field in options.return_fields)
 
     def test_build_search_query_and_options_with_filters(self):
         """Test _build_search_query_and_options static method with filters."""

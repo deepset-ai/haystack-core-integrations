@@ -19,7 +19,7 @@ class PresidioEntityExtractor:
     """
     Detects PII entities in Haystack Documents using Microsoft Presidio Analyzer.
 
-    See [Presidio Analyzer](https://microsoft.github.io/presidio/) for details.
+    See [Presidio Analyzer](https://presidio.dataprivacystack.org/) for details.
 
     Accepts a list of Documents and returns new Documents with detected PII entities stored
     in each Document's metadata under the key `"entities"`. Each entry in the list contains
@@ -67,14 +67,14 @@ class PresidioEntityExtractor:
             For languages in the built-in mapping (e.g. `"de"`, `"fr"`, `"es"`), the appropriate
             spaCy model is loaded automatically at warm-up time — no need to set `models`.
             For unsupported languages, use the `models` parameter to configure a custom model.
-            See [Presidio supported languages](https://microsoft.github.io/presidio/analyzer/languages/).
+            See [Presidio supported languages](https://presidio.dataprivacystack.org/analyzer/languages/).
         :param entities:
             List of PII entity types to detect (e.g. `["PERSON", "EMAIL_ADDRESS"]`).
             If `None`, all supported entity types are detected.
-            See [Presidio supported entities](https://microsoft.github.io/presidio/supported_entities/).
+            See [Presidio supported entities](https://presidio.dataprivacystack.org/supported_entities/).
         :param score_threshold:
             Minimum confidence score (0-1) for a detected entity to be included. Defaults to `0.35`.
-            See [Presidio analyzer documentation](https://microsoft.github.io/presidio/analyzer/).
+            See [Presidio analyzer documentation](https://presidio.dataprivacystack.org/analyzer/).
         :param models:
             Advanced override: list of spaCy model configurations.
             Each entry must contain `"lang_code"` and `"model_name"` keys,

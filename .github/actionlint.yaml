@@ -1,0 +1,6 @@
+paths:
+  .github/workflows/CI_release_on_label.yml:
+    ignore:
+      # actionlint does not know the `queue` key of concurrency groups yet:
+      # https://github.com/rhysd/actionlint/issues/654
+      - 'unexpected key "queue" for "concurrency" section'

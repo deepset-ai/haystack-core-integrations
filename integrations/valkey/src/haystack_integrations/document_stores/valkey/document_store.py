@@ -1524,7 +1524,8 @@ class ValkeyDocumentStore(DocumentStore):
         return_fields = [
             ReturnField("$.id", alias="id"),
             ReturnField("$.payload", alias="payload"),
-            ReturnField("__vector_score", alias="score"),
+            # Dragonfly omits the computed score when it is aliased in RETURN.
+            ReturnField("__vector_score"),
         ]
         if with_embedding:
             return_fields.append(ReturnField("$.vector", alias="vector"))
