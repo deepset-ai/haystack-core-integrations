@@ -129,6 +129,22 @@ class TestSTACKITChatGenerator:
         reason="Export an env var called STACKIT_API_KEY containing the STACKIT API key to run this test.",
     )
     @pytest.mark.integration
+    @pytest.mark.parametrize(
+        "model", ["Qwen/Qwen3-VL-235B-A22B-Instruct-FP8", "cortecs/Llama-3.3-70B-Instruct-FP8-Dynamic"]
+    )
+    def test_live_run_non_reasoning_model(self, model: str) -> None:
+        component = STACKITChatGenerator(model=model)
+        message: ChatMessage = component.run([ChatMessage.from_user("What is 17 * 23? Answer with the number only.")])[
+            "replies"
+        ][0]
+        assert "391" in message.text
+        assert message.reasoning is None
+
+    @pytest.mark.skipif(
+        not os.environ.get("STACKIT_API_KEY", None),
+        reason="Export an env var called STACKIT_API_KEY containing the STACKIT API key to run this test.",
+    )
+    @pytest.mark.integration
     def test_live_run_wrong_model(self):
         chat_messages = [
             ChatMessage.from_system("You are a helpful assistant"),
@@ -209,12 +225,23 @@ class TestSTACKITChatGenerator:
         reason="Export an env var called STACKIT_API_KEY containing the STACKIT API key to run this test.",
     )
     @pytest.mark.integration
+    # every reasoning model STACKIT serves returns the vLLM `reasoning` field
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "openai/gpt-oss-20b",
+            "openai/gpt-oss-120b",
+            "Qwen/Qwen3.8-27B",
+            "google/gemma-4-31B-it",
+            "public-preview--Aleph-Alpha/Bienenelfe-1.1",
+        ],
+    )
     @pytest.mark.parametrize("streaming", [False, True])
-    def test_live_run_with_reasoning(self, streaming):
+    def test_live_run_with_reasoning(self, model, streaming):
         chunks = []
         component = STACKITChatGenerator(
-            model="openai/gpt-oss-20b",
-            generation_kwargs={"max_completion_tokens": 256, "reasoning_effort": "low"},
+            model=model,
+            generation_kwargs={"max_completion_tokens": 1024, "reasoning_effort": "low"},
             streaming_callback=chunks.append if streaming else None,
         )
         message = component.run([ChatMessage.from_user("What is 2 + 2? Reply briefly.")])["replies"][0]

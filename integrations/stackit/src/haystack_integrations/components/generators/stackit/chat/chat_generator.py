@@ -36,15 +36,29 @@ class STACKITChatGenerator(VLLMChatGenerator):
     result = generator.run([ChatMessage.from_user("Tell me a joke.")])
     print(result)
     ```
+
+    ### Usage example with reasoning models
+
+    Reasoning models, such as `openai/gpt-oss-120b`, return their reasoning in `ChatMessage.reasoning`, also when
+    streaming. Models without reasoning leave it `None`.
+    ```python
+    generator = STACKITChatGenerator(model="openai/gpt-oss-120b")
+
+    reply = generator.run([ChatMessage.from_user("What is 17 * 23?")])["replies"][0]
+    if reply.reasoning:
+        print("Reasoning:", reply.reasoning.reasoning_text)
+    print("Answer:", reply.text)
+    ```
     """
 
     SUPPORTED_MODELS: ClassVar[list[str]] = [
         "Qwen/Qwen3-VL-235B-A22B-Instruct-FP8",
-        "Qwen/Qwen3.6-27B",
+        "Qwen/Qwen3.8-27B",
         "cortecs/Llama-3.3-70B-Instruct-FP8-Dynamic",
         "openai/gpt-oss-120b",
         "google/gemma-4-31B-it",
         "openai/gpt-oss-20b",
+        "public-preview--Aleph-Alpha/Bienenelfe-1.1",
     ]
     """A non-exhaustive list of chat models supported by this component.
     See https://docs.stackit.cloud/products/data-and-ai/ai-model-serving/basics/available-shared-models
