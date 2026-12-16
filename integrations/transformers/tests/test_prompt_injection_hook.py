@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import copy
 import json
 import logging
 from unittest.mock import MagicMock, patch
@@ -11,13 +12,17 @@ from haystack import component
 from haystack.components.agents import Agent
 from haystack.components.agents.state import State
 from haystack.dataclasses import ChatMessage, TextContent, ToolCall
+from haystack.hooks.prompt_injection import PromptInjectionHook
 from haystack.tools import tool
 from haystack.utils import ComponentDevice, Secret
 
+from haystack_integrations.components.routers.transformers import TransformersPromptInjectionRouter
 from haystack_integrations.hooks.transformers import TransformersPromptInjectionHook
 
 ROUTER_MODULE = "haystack_integrations.components.routers.transformers.prompt_injection_router"
 HOOK_MODULE = "haystack_integrations.hooks.transformers.prompt_injection_hook"
+# The tracing and blocking logic lives in the core hook this hook extends
+CORE_HOOK_MODULE = "haystack.hooks.prompt_injection.hooks"
 
 
 @pytest.fixture
@@ -93,8 +98,37 @@ class TestInit:
         restored = TransformersPromptInjectionHook.from_dict(data)
 
         assert restored.to_dict() == data
-        assert restored._router.token.resolve_value() == "secret-token"
-        assert restored._router.huggingface_pipeline_kwargs["device"] == ComponentDevice.from_str("cpu").to_hf()
+        assert restored.router.token.resolve_value() == "secret-token"
+        assert restored.router.huggingface_pipeline_kwargs["device"] == ComponentDevice.from_str("cpu").to_hf()
+
+    def test_loads_dict_from_previous_release(self):
+        # Written by the release before the hook became a `PromptInjectionHook`, so saved pipelines keep loading
+        data = {
+            "type": f"{HOOK_MODULE}.TransformersPromptInjectionHook",
+            "init_parameters": {
+                "model": "meta-llama/Llama-Prompt-Guard-2-86M",
+                "injection_labels": ["LABEL_1"],
+                "threshold": 0.8,
+                "token": {"type": "env_var", "env_vars": ["HF_API_TOKEN", "HF_TOKEN"], "strict": False},
+                "huggingface_pipeline_kwargs": {
+                    "model": "meta-llama/Llama-Prompt-Guard-2-86M",
+                    "device": "cpu",
+                    "task": "text-classification",
+                },
+                "max_length": 256,
+                "window_overlap": 32,
+                "action": "stop",
+                "on_error": "pass",
+                "block_message": "[removed]",
+            },
+        }
+
+        hook = TransformersPromptInjectionHook.from_dict(copy.deepcopy(data))
+
+        assert isinstance(hook, PromptInjectionHook)
+        assert isinstance(hook.router, TransformersPromptInjectionRouter)
+        assert hook.router.threshold == 0.8
+        assert hook.to_dict() == data
 
     def test_warm_up_loads_model_once_and_not_in_init(self, hf_pipeline):
         with patch(f"{ROUTER_MODULE}.pipeline", return_value=hf_pipeline) as load_pipeline:
@@ -117,7 +151,7 @@ class TestRun:
         state = State(schema={"stop_run": {"type": str}})
         state.set("messages", messages)
         span = MagicMock()
-        with patch(f"{HOOK_MODULE}.tracing.tracer.current_span", return_value=span):
+        with patch(f"{CORE_HOOK_MODULE}.tracing.tracer.current_span", return_value=span):
             hook.run(state)
         return state, span
 

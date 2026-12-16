@@ -9,6 +9,7 @@ import pytest
 import torch
 from haystack import Pipeline
 from haystack.dataclasses import ChatMessage, ChatRole, TextContent, ToolCall
+from haystack.testing.prompt_injection import PromptInjectionRouterTest
 from haystack.utils import ComponentDevice, Secret
 
 from haystack_integrations.components.routers.transformers import TransformersPromptInjectionRouter
@@ -371,6 +372,25 @@ class TestRun:
         assert list(result) == ["injection"]
         assert result["injection"][0] is messages[0]
         assert result["injection"][1].meta == {"prompt_injection_error": "boom"}
+
+    def test_model_load_errors_are_raised_with_on_error_injection(self):
+        with patch(f"{MODULE}.pipeline", side_effect=OSError("model not found")):
+            router = TransformersPromptInjectionRouter(on_error="injection")
+            with pytest.raises(OSError, match="model not found"):
+                router.run([ChatMessage.from_user("hello")])
+
+
+class TestPromptInjectionRouterContract(PromptInjectionRouterTest):
+    @pytest.fixture
+    def make_router(self, monkeypatch):
+        def factory(*, fail=False, **init_kwargs):
+            hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9})
+            if fail:
+                hf_pipeline.side_effect = RuntimeError("boom")
+            monkeypatch.setattr(f"{MODULE}.pipeline", lambda **_: hf_pipeline)
+            return TransformersPromptInjectionRouter(**init_kwargs)
+
+        return factory
 
 
 @pytest.mark.integration

@@ -6,8 +6,9 @@ import copy
 from dataclasses import replace
 from typing import Any, Literal
 
-from haystack import component, default_from_dict, default_to_dict, logging
+from haystack import component, default_from_dict, default_to_dict
 from haystack.dataclasses import ChatMessage, ChatRole, TextContent
+from haystack.hooks.prompt_injection import route_prompt_injection
 from haystack.utils import ComponentDevice, Secret
 from haystack.utils.hf import deserialize_hf_model_kwargs, serialize_hf_model_kwargs
 
@@ -15,8 +16,6 @@ from haystack_integrations.common.transformers.utils import _resolve_hf_pipeline
 from transformers import Pipeline as HfPipeline
 from transformers import pipeline
 from transformers.tokenization_utils_base import VERY_LARGE_INTEGER
-
-logger = logging.getLogger(__name__)
 
 # Re-tokenizing a decoded window can add tokens (e.g. "ignore" cut mid-word as "ore"), so windows leave room
 _DECODE_MARGIN = 8
@@ -45,6 +44,10 @@ class TransformersPromptInjectionRouter:
 
     To use another model, set `injection_labels` to the labels that model uses for attacks.
     For example, `meta-llama/Llama-Prompt-Guard-2-86M` uses `["LABEL_1"]`.
+
+    The router implements the `PromptInjectionRouter` protocol, so it can also be passed to an Agent's
+    `PromptInjectionHook` (from `haystack.hooks.prompt_injection`), as in
+    `PromptInjectionHook(router=TransformersPromptInjectionRouter())`.
 
     ### Usage example
 
@@ -303,38 +306,38 @@ class TransformersPromptInjectionRouter:
             )
             raise TypeError(msg)
 
+        # Outside the helper, so errors loading the model are raised whatever `on_error` is
         self.warm_up()
+        return route_prompt_injection(
+            router=self,
+            messages=messages,
+            roles=self.roles,
+            last_message_only=self.last_message_only,
+            on_error=self.on_error,
+        )
 
-        checked_indices = [i for i, message in enumerate(messages) if message.role in self.roles]
-        if self.last_message_only and checked_indices:
-            last = checked_indices[-1]
-            first = last
-            # Parallel tool calls: an Agent adds one tool message per call, so check every tool result of the last
-            # step, not only the last one, otherwise an injection in an earlier result would go unchecked
-            if messages[last].role == ChatRole.TOOL:
-                while first > 0 and messages[first - 1].role == ChatRole.TOOL:
-                    first -= 1
-            checked_indices = [i for i in checked_indices if first <= i <= last]
+    def classify(self, messages: list[ChatMessage]) -> list[ChatMessage]:
+        """
+        Scores every message for prompt injection, without selecting or routing them.
 
-        try:
-            scores = {i: self._score(_message_texts(messages[i])) for i in checked_indices}
-        except Exception as error:
-            if self.on_error == "raise":
-                raise
-            logger.error("Error classifying messages, routing to `injection`: {error}", error=error)
-            error_meta = {"prompt_injection_error": str(error)}
-            return {"injection": _with_meta(messages, dict.fromkeys(checked_indices, error_meta))}
+        Loads the model first if `warm_up()` has not been called.
 
-        metas = {
-            i: {
+        :param messages:
+            The messages to score. They are not modified.
+        :returns:
+            Copies of `messages`, in the same order, with `prompt_injection_detected`, `prompt_injection_score` and
+            `prompt_injection_label` added to their metadata. A message without text scores 0.0.
+        """
+        self.warm_up()
+        metas = {}
+        for i, message in enumerate(messages):
+            score = self._score(_message_texts(message))
+            metas[i] = {
                 "prompt_injection_detected": score >= self.threshold,
                 "prompt_injection_score": score,
                 "prompt_injection_label": "injection" if score >= self.threshold else "benign",
             }
-            for i, score in scores.items()
-        }
-        route = "injection" if any(score >= self.threshold for score in scores.values()) else "benign"
-        return {route: _with_meta(messages, metas)}
+        return _with_meta(messages, metas)
 
     def _score(self, texts: list[str]) -> float:
         """
