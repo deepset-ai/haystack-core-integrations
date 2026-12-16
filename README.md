@@ -5,9 +5,9 @@
 | Name                                                                             |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |--------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/retrievers/ibm\_db/embedding\_retriever.py |       33 |        0 |        6 |        2 |     95% |111-\>113, 113-\>115 |
-| src/haystack\_integrations/document\_stores/ibm\_db/document\_store.py           |      434 |       35 |      132 |       16 |     91% |170-\>206, 177-\>181, 199-202, 265, 270-\>exit, 344, 374, 385-387, 426, 509, 524, 562-563, 566, 690, 693-694, 725-741, 763, 768, 776-778, 793, 822-\>820 |
+| src/haystack\_integrations/document\_stores/ibm\_db/document\_store.py           |      475 |       37 |      146 |       16 |     91% |200-\>236, 207-\>211, 229-232, 355-356, 367, 447, 477, 499-501, 540, 623, 638, 676-677, 680, 804, 807-808, 839-855, 877, 882, 890-892, 907, 936-\>934 |
 | src/haystack\_integrations/document\_stores/ibm\_db/filters.py                   |       87 |        0 |       40 |        0 |    100% |           |
-| **TOTAL**                                                                        |  **554** |   **35** |  **178** |   **18** | **92%** |           |
+| **TOTAL**                                                                        |  **595** |   **37** |  **192** |   **18** | **93%** |           |
 
 
 ## Setup coverage badge
