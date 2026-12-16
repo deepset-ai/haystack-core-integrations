@@ -49,7 +49,6 @@ class TestFAISSDocumentStoreUnit:
         with pytest.raises(ValueError, match="iterable of objects of type Document"):
             ds.write_documents(bad_input)
 
-    # NONE is what DocumentWriter passes by default, so it must not silently overwrite
     @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.NONE])
     def test_write_documents_fail_policy_raises_on_duplicate(self, policy):
         ds = FAISSDocumentStore(embedding_dim=3)
