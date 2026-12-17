@@ -4,6 +4,7 @@ loaders:
       - haystack_integrations.components.embedders.otari.text_embedder
       - haystack_integrations.components.embedders.otari.document_embedder
       - haystack_integrations.components.rankers.otari.ranker
+      - haystack_integrations.components.websearch.otari.websearch
       - haystack_integrations.common.otari.catalog
       - haystack_integrations.common.otari.utils
       - haystack_integrations.tools.otari.web_tools
