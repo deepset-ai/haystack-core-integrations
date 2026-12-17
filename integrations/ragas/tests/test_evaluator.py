@@ -445,6 +445,18 @@ class TestStandaloneEvaluationIntegration:
             assert isinstance(metric_result, MetricResult)
             assert 0.0 <= metric_result.value <= 1.0
 
+    def test_deserialized_evaluator_can_run_twice(self):
+        """Each run() scores in a new event loop, so clients must not reuse connections from a closed one."""
+        metric = AnswerRelevancy(llm=self.make_llm(), embeddings=self.make_embeddings())
+        evaluator = RagasEvaluator.from_dict(RagasEvaluator(ragas_metrics=[metric]).to_dict())
+
+        for _ in range(2):
+            output = evaluator.run(
+                query="What makes Meta AI's LLaMA models stand out?",
+                response="They are open-source and freely available to researchers.",
+            )
+            assert isinstance(output["result"]["answer_relevancy"], MetricResult)
+
 
 @pytest.mark.skipif(not os.environ.get("OPENAI_API_KEY"), reason="Set OPENAI_API_KEY to run integration tests.")
 @pytest.mark.integration
@@ -553,9 +565,7 @@ class TestPipelineIntegration:
         document_embedder = OpenAIDocumentEmbedder(model="text-embedding-3-small")
         document_store.write_documents(document_embedder.run(docs)["documents"])
 
-        ragas_evaluator = RagasEvaluator(
-            ragas_metrics=[Faithfulness(llm=llm_factory("gpt-4o-mini", client=AsyncOpenAI()))]
-        )
+        ragas_evaluator = RagasEvaluator(ragas_metrics=[Faithfulness(llm=llm_factory("gpt-4o-mini", client=OpenAI()))])
 
         template = [
             ChatMessage.from_user(

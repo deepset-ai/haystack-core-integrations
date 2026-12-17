@@ -22,7 +22,12 @@ class RagasEvaluator:
     This component supports the modern Ragas metrics API (`ragas.metrics.collections`).
     Each metric must be a `SimpleBaseMetric` instance with its LLM configured at construction time.
 
-    Use `OpenAI` for the LLM with `run()` or share `AsyncOpenAI` with `run_async()` on the same event loop.
+    Use a sync `OpenAI` client for the LLM: it works with both `run()` and `run_async()`. An `AsyncOpenAI` client is
+    bound to one event loop, while `run()` scores each metric in a new one, so reusing the client fails with
+    "Event loop is closed".
+
+    Metrics such as `AnswerRelevancy` require an `AsyncOpenAI` client for their embeddings. To call `run()` more than
+    once with these metrics, disable connection reuse: `AsyncOpenAI(default_headers={"Connection": "close"})`.
 
     Usage example:
     ```python
