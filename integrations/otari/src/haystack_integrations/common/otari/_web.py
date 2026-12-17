@@ -8,9 +8,12 @@ from contextlib import contextmanager
 from typing import Any
 
 import httpx
+from haystack import logging
 from haystack.utils import Secret
 
 from .utils import _request_kwargs
+
+logger = logging.getLogger(__name__)
 
 _MAX_USER_LENGTH = 256
 
@@ -59,12 +62,19 @@ def _web_request_kwargs(
 
 @contextmanager
 def _web_request_errors(endpoint: str) -> Iterator[None]:
-    # Tool errors can be sent back to the model. Never include request headers or gateway response bodies.
+    # Tool errors can be sent back to the model, so gateway response bodies only go to the log.
+    # Some transport errors quote the Authorization header, so only their type is reported.
     try:
         yield
     except httpx.HTTPStatusError as exc:
+        logger.warning(
+            "Otari {endpoint} failed (HTTP {status}): {detail}",
+            endpoint=endpoint,
+            status=exc.response.status_code,
+            detail=exc.response.text[:500],
+        )
         msg = f"Otari {endpoint} failed (HTTP {exc.response.status_code})."
         raise RuntimeError(msg) from None
-    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, ValueError):
-        msg = f"Otari {endpoint} request failed."
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, UnicodeError) as exc:
+        msg = f"Otari {endpoint} request failed ({type(exc).__name__})."
         raise RuntimeError(msg) from None

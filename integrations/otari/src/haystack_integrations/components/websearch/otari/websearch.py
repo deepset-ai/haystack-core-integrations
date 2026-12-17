@@ -90,6 +90,7 @@ class OtariWebSearch:
             - `documents`: Documents with the result's snippet as content, and its `title` and `url` in `meta`.
             - `links`: URLs of the results.
 
+        :raises ValueError: If the API key is missing.
         :raises RuntimeError: If the request fails or the gateway returns an invalid response.
         """
         with _web_request_errors("search"):
@@ -106,6 +107,7 @@ class OtariWebSearch:
             - `documents`: Documents with the result's snippet as content, and its `title` and `url` in `meta`.
             - `links`: URLs of the results.
 
+        :raises ValueError: If the API key is missing.
         :raises RuntimeError: If the request fails or the gateway returns an invalid response.
         """
         with _web_request_errors("search"):

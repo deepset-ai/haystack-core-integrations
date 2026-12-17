@@ -52,7 +52,7 @@ async def test_fetch_rejects_options_from_the_model(request_mock):
         with pytest.raises(ToolInvocationError):
             await invoke(tool, request_mock, url="https://example.com", **{extra: "override"})
     for invalid in ("", None, 123):
-        with pytest.raises(ToolInvocationError):
+        with pytest.raises(ToolInvocationError, match="Expected only a non-empty url string"):
             await invoke(tool, request_mock, url=invalid)
     request_mock.assert_not_called()
 
@@ -168,11 +168,11 @@ async def test_fetch_from_chat(monkeypatch, request_mock, text, truncated):
 
 
 @pytest.mark.asyncio
-async def test_errors_do_not_expose_private_data(monkeypatch, request_mock):
+async def test_errors_do_not_expose_private_data(monkeypatch, request_mock, caplog):
     monkeypatch.setenv("OPENAI_API_KEY", "wrong")
     monkeypatch.delenv("OTARI_API_KEY", raising=False)
     tool = OtariWebSearchTool()
-    with pytest.raises(ToolInvocationError):
+    with pytest.raises(ToolInvocationError, match="OTARI_API_KEY"):
         await invoke(tool, request_mock, query="test")
     request_mock.assert_not_called()
     monkeypatch.setenv("OTARI_API_KEY", "project-secret")
@@ -182,8 +182,9 @@ async def test_errors_do_not_expose_private_data(monkeypatch, request_mock):
         httpx.ReadTimeout("private"),
         httpx.Response(200, json={"error": "private"}),
     ]
-    for message in ("HTTP 403", "request failed", "Invalid Otari search response"):
+    for message in ("HTTP 403", r"request failed \(ReadTimeout\)", "Invalid Otari search response"):
         with pytest.raises(ToolInvocationError, match=message) as exc:
             await invoke(tool, request_mock, query="test")
         assert "project-secret" not in str(exc.value)
         assert "private" not in str(exc.value)
+    assert f"Otari search failed (HTTP 403): {response.text}" in caplog.text
