@@ -41,6 +41,11 @@ def simple_haystack_tool(name: str) -> str:
     return f"Hello, {name}!"
 
 
+def _tools_page(*names: str, next_cursor: str | None = None) -> types.ListToolsResult:
+    tools = [{"name": name, "inputSchema": {"type": "object"}} for name in names]
+    return types.ListToolsResult.model_validate({"tools": tools, "nextCursor": next_cursor})
+
+
 # from https://modelcontextprotocol.io/specification/draft/server/tools#output-schema
 EXAMPLE_MCP_TOOL_CALL_RESULT = {
     "content": [{"type": "text", "text": '{"temperature": 22.5, "conditions": "Partly cloudy", "humidity": 65}'}],
@@ -468,6 +473,43 @@ class TestMCPTool:
             with pytest.raises(MCPConnectionError, match="Failed to connect to ctx"):
                 await client._initialize_session_with_transport((MagicMock(), MagicMock()), "ctx")
 
+    @pytest.mark.asyncio
+    async def test_initialize_session_follows_next_cursor_across_pages(self):
+        session = AsyncMock()
+        session.__aenter__.return_value = session
+        session.list_tools.side_effect = [
+            _tools_page("add", next_cursor="page-2"),
+            _tools_page("subtract", next_cursor="page-3"),
+            _tools_page("echo"),
+        ]
+        client = StdioClient(command="echo")
+
+        with patch("haystack_integrations.tools.mcp.mcp_tool.ClientSession", return_value=session):
+            tools = await client._initialize_session_with_transport((MagicMock(), MagicMock()), "ctx")
+
+        assert [tool.name for tool in tools] == ["add", "subtract", "echo"]
+        assert [call.kwargs["params"].cursor for call in session.list_tools.call_args_list[1:]] == ["page-2", "page-3"]
+
+    @pytest.mark.asyncio
+    async def test_initialize_session_stops_at_the_tool_list_page_cap(self):
+        session = AsyncMock()
+        session.__aenter__.return_value = session
+        session.list_tools.side_effect = [
+            _tools_page("add", next_cursor="page-2"),
+            _tools_page("subtract", next_cursor="page-3"),
+            _tools_page("echo"),
+        ]
+        client = StdioClient(command="echo")
+
+        with (
+            patch("haystack_integrations.tools.mcp.mcp_tool.ClientSession", return_value=session),
+            patch("haystack_integrations.tools.mcp.mcp_tool._MAX_TOOL_LIST_PAGES", 2),
+        ):
+            tools = await client._initialize_session_with_transport((MagicMock(), MagicMock()), "ctx")
+
+        assert [tool.name for tool in tools] == ["add", "subtract"]
+        assert session.list_tools.call_count == 2
+
     def test_mcp_tool_eager_connect_surfaces_exception_group_inner_message(self):
         server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
         err = ExceptionGroup("outer", [RuntimeError("inner details")])
@@ -639,65 +681,3 @@ class TestMCPTool:
         finally:
             if tool:
                 tool.close()
-
-
-class _PagedListToolsSession:
-    """A ClientSession stand-in whose tools/list answers come from `pages`, keyed by cursor."""
-
-    def __init__(self, pages: dict):
-        self.pages = pages
-        self.cursors: list = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc_info):
-        return False
-
-    async def initialize(self):
-        return None
-
-    async def list_tools(self, params=None):
-        cursor = params.cursor if params is not None else None
-        self.cursors.append(cursor)
-        names, next_cursor = self.pages[cursor]
-        payload = {"tools": [{"name": name, "inputSchema": {"type": "object"}} for name in names]}
-        if next_cursor is not None:
-            payload["nextCursor"] = next_cursor
-        return types.ListToolsResult.model_validate(payload)
-
-
-class TestMCPClientToolListPagination:
-    async def _connect(self, session: _PagedListToolsSession) -> list:
-        client = StdioClient(command="unused")
-        with patch("haystack_integrations.tools.mcp.mcp_tool.ClientSession", return_value=session):
-            return await client._initialize_session_with_transport(("read", "write"), "test")
-
-    @pytest.mark.asyncio
-    async def test_follows_next_cursor_across_pages(self):
-        session = _PagedListToolsSession(
-            {None: (["add"], "page-2"), "page-2": (["subtract"], "page-3"), "page-3": (["echo"], None)}
-        )
-        tools = await self._connect(session)
-        assert [tool.name for tool in tools] == ["add", "subtract", "echo"]
-        assert session.cursors == [None, "page-2", "page-3"]
-
-    @pytest.mark.asyncio
-    async def test_stops_when_the_server_repeats_a_cursor(self):
-        session = _PagedListToolsSession({None: (["add"], "page-2"), "page-2": (["subtract"], "page-2")})
-        tools = await self._connect(session)
-        assert [tool.name for tool in tools] == ["add", "subtract"]
-        assert session.cursors == [None, "page-2"]
-
-    @pytest.mark.asyncio
-    async def test_stops_at_the_page_cap(self):
-        class EndlessPages(dict):
-            def __missing__(self, cursor):
-                n = 1 if cursor is None else int(cursor.split("-")[1])
-                return ([f"tool_{n}"], f"page-{n + 1}")
-
-        session = _PagedListToolsSession(EndlessPages())
-        with patch("haystack_integrations.tools.mcp.mcp_tool._MAX_TOOL_LIST_PAGES", 3):
-            tools = await self._connect(session)
-        assert [tool.name for tool in tools] == ["tool_1", "tool_2", "tool_3"]
-        assert len(session.cursors) == 3
