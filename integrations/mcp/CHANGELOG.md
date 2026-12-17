@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/mcp-v3.1.0] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- MCP - follow next_cursor when listing tools (#4455)
+
+
 ## [integrations/mcp-v3.0.1] - 2026-12-11
 
 ### 🐛 Bug Fixes
