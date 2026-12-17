@@ -244,11 +244,14 @@ class WeaviateDocumentStore:
 
         Weaviate 1.40+ only creates a vector index when the collection asks for one, so documents with embeddings
         can't be written to a collection created from settings without any vector configuration. In that case
-        we ask for the HNSW index that older Weaviate versions created by default.
+        we set `vectorizer` to `none`, which is enough for Weaviate to create the index and matches how the
+        store works, as the embeddings come from Haystack. Naming an index type instead would override the
+        server's default one and fail on servers that don't allow it.
         """
-        if any(key in self._collection_settings for key in ("vectorizer", "vectorIndexType", "vectorConfig")):
+        vector_keys = ("vectorizer", "vectorIndexType", "vectorIndexConfig", "vectorConfig")
+        if any(key in self._collection_settings for key in vector_keys):
             return self._collection_settings
-        return {**self._collection_settings, "vectorIndexType": "hnsw"}
+        return {**self._collection_settings, "vectorizer": "none"}
 
     def _connection_params(self) -> weaviate.connect.base.ConnectionParams | None:
         """

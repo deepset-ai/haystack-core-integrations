@@ -509,7 +509,24 @@ class TestWeaviateDocumentStoreSerde:
         # Verify collection is created
         mock_client.collections.exists.assert_called_once_with("My_collection")
         mock_client.collections.create_from_dict.assert_called_once_with(
-            {"class": "My_collection", "properties": DOCUMENT_COLLECTION_PROPERTIES, "vectorIndexType": "hnsw"}
+            {"class": "My_collection", "properties": DOCUMENT_COLLECTION_PROPERTIES, "vectorizer": "none"}
+        )
+
+    @pytest.mark.asyncio
+    @patch("haystack_integrations.document_stores.weaviate.document_store.weaviate.WeaviateAsyncClient")
+    async def test_connection_async(self, mock_weaviate_async_client_class):
+        mock_client = MagicMock()
+        mock_client.connect = AsyncMock()
+        mock_client.collections.exists = AsyncMock(return_value=False)
+        mock_client.collections.create_from_dict = AsyncMock()
+        mock_weaviate_async_client_class.return_value = mock_client
+        ds = WeaviateDocumentStore(url="http://localhost:8080", collection_settings={"class": "My_collection"})
+
+        await ds.async_client
+
+        mock_client.collections.exists.assert_awaited_once_with("My_collection")
+        mock_client.collections.create_from_dict.assert_awaited_once_with(
+            {"class": "My_collection", "properties": DOCUMENT_COLLECTION_PROPERTIES, "vectorizer": "none"}
         )
 
     @pytest.mark.parametrize(
@@ -517,6 +534,7 @@ class TestWeaviateDocumentStoreSerde:
         [
             {"vectorizer": "text2vec-openai"},
             {"vectorIndexType": "flat"},
+            {"vectorIndexConfig": {"distance": "dot"}},
             {"vectorConfig": {"default": {"vectorizer": {"none": {}}, "vectorIndexType": "hnsw"}}},
         ],
     )
