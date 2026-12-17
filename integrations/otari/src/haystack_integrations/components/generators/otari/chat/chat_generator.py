@@ -118,6 +118,9 @@ class OtariChatGenerator(OpenAIChatGenerator):
     or in the `run` method. Request headers, such as Otari's `Idempotency-Key`, go into
     `generation_kwargs["extra_headers"]`.
 
+    `Agent.run` doesn't pass `conversation_id` and `otari_tags` on to the generator. To set them for one agent run, use
+    `generation_kwargs={"extra_headers": {"Otari-Conversation-Id": "run-42", "Otari-Tags": "team=docs"}}`.
+
     The reply's `meta["otari"]` contains the gateway's routing details when available: `provider`, `model`,
     `request_id`, `attempt_count`, and `fallback`. It also includes any `cost_usd`, `tool_cost_usd`, and
     `pricing_source` strings from usage. While streaming, the first chunk carries routing details and chunks
@@ -378,11 +381,13 @@ class OtariChatGenerator(OpenAIChatGenerator):
         # setdefault keeps a reasoning_effort the user set explicitly
         if "tools" in api_args and model_id.startswith(_NO_REASONING_TOOL_CALL_MODEL_PREFIXES):
             api_args.setdefault("reasoning_effort", "none")
-        _add_attribution(
-            api_args,
-            self.conversation_id if conversation_id is None else conversation_id,
-            self.otari_tags if otari_tags is None else otari_tags,
-        )
+        # The configured attribution is only a default, so headers passed for this run take precedence over it.
+        run_headers = {name.lower() for name in (generation_kwargs or {}).get("extra_headers") or {}}
+        if conversation_id is None and "otari-conversation-id" not in run_headers:
+            conversation_id = self.conversation_id
+        if otari_tags is None and "otari-tags" not in run_headers:
+            otari_tags = self.otari_tags
+        _add_attribution(api_args, conversation_id, otari_tags)
         return api_args
 
     @component.output_types(replies=list[ChatMessage])

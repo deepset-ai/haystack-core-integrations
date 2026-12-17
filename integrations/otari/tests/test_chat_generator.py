@@ -390,6 +390,12 @@ def test_attribution_round_trip_and_per_call_overrides():
     }
     assert not {"conversation_id", "otari_tags"} & args.keys()
     assert headers["otari-tags"] == "stale"
+    for run_headers, kept in (
+        ({"otari-tags": "team=run"}, "Otari-Conversation-Id"),
+        ({"OTARI-CONVERSATION-ID": "run"}, "Otari-Tags"),
+    ):
+        args = restored._prepare_api_call(messages=messages, generation_kwargs={"extra_headers": run_headers})
+        assert args["extra_headers"] == {**run_headers, kept: defaults[kept]}
     assert "Otari-Tags" not in restored._prepare_api_call(messages=messages, otari_tags={})["extra_headers"]
     assert restored._prepare_api_call(messages=messages)["extra_headers"] == defaults
 
