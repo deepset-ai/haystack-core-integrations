@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import re
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -35,6 +37,7 @@ from openai.types.chat.chat_completion import Choice
 from pydantic import BaseModel
 
 from haystack_integrations.common.otari.utils import _resolve_api_base_url, _validate_api_key
+from haystack_integrations.components.generators.otari.chat._headers import _add_attribution, _validate_attribution
 
 # These models accept function tools over Chat Completions only with `reasoning_effort="none"` and return HTTP 400
 # otherwise. Haystack's OpenAIChatGenerator applies this default for its own list of models, but matches the start of
@@ -72,6 +75,31 @@ def _merge_extra_content(total: dict[str, Any], extra_content: dict[str, Any]) -
             total[namespace] = values
 
 
+def _routing_metadata(headers: Mapping[str, str]) -> dict[str, str | int]:
+    """Read only the gateway's routing fields from the SDK's case-insensitive response headers."""
+    route: dict[str, str | int] = {}
+    for field in ("provider", "model", "request_id"):
+        if value := headers.get("otari-" + field.replace("_", "-")):
+            route[field] = value
+    attempts = headers.get("otari-attempt-count", "")
+    if re.fullmatch(r"[0-9]{1,9}", attempts):
+        route["attempt_count"] = int(attempts)
+    fallback = headers.get("otari-fallback", "").lower()
+    if fallback in ("true", "false"):
+        route["fallback"] = fallback == "true"
+    return route
+
+
+def _record_metadata(meta: dict[str, Any], route: dict[str, str | int] | None) -> None:
+    otari = dict(route or {})
+    usage = meta.get("usage") or {}
+    for field in ("cost_usd", "tool_cost_usd", "pricing_source"):
+        if isinstance(usage.get(field), str):
+            otari[field] = usage[field]
+    if otari:
+        meta["otari"] = otari
+
+
 @component
 class OtariChatGenerator(OpenAIChatGenerator):
     """
@@ -89,6 +117,11 @@ class OtariChatGenerator(OpenAIChatGenerator):
     You can pass any parameter of the Otari chat completions endpoint through `generation_kwargs`, at initialization
     or in the `run` method. Request headers, such as Otari's `Idempotency-Key`, go into
     `generation_kwargs["extra_headers"]`.
+
+    The reply's `meta["otari"]` contains the gateway's routing details when available: `provider`, `model`,
+    `request_id`, `attempt_count`, and `fallback`. It also includes any `cost_usd`, `tool_cost_usd`, and
+    `pricing_source` strings from usage. While streaming, the first chunk carries routing details and chunks
+    with usage carry pricing.
 
     When the gateway prices a request, `meta["usage"]` of the reply contains its cost in US dollars as `cost_usd`,
     and `pricing_source`. Streaming requests include usage by default. To opt out, pass
@@ -128,6 +161,8 @@ class OtariChatGenerator(OpenAIChatGenerator):
         timeout: float | None = None,
         max_retries: int | None = None,
         http_client_kwargs: dict[str, Any] | None = None,
+        conversation_id: str | None = None,
+        otari_tags: dict[str, str] | None = None,
     ) -> None:
         """
         Creates an instance of OtariChatGenerator.
@@ -165,6 +200,11 @@ class OtariChatGenerator(OpenAIChatGenerator):
         :param tools:
             A list of Tool and/or Toolset objects, or a single Toolset for which the model can prepare calls.
             Each tool should have a unique name.
+        :param conversation_id:
+            Group calls under this Otari session ID. A run can override the configured ID.
+        :param otari_tags:
+            Non-sensitive spend tags. A run replaces the configured tags, with an empty dictionary clearing them.
+            Up to 16 distinct keys including request metadata are allowed. The key `session_id` is reserved.
         :param tools_strict:
             Whether to enable strict schema adherence for tool calls. If set to `True`, the model will follow exactly
             the schema provided in the `parameters` field of the tool definition, but this may increase latency.
@@ -177,6 +217,9 @@ class OtariChatGenerator(OpenAIChatGenerator):
             A dictionary of keyword arguments to configure a custom `httpx.Client`or `httpx.AsyncClient`.
             For more information, see the [HTTPX documentation](https://www.python-httpx.org/api/#client).
         """
+        _validate_attribution(conversation_id, otari_tags)
+        self.conversation_id = conversation_id
+        self.otari_tags = otari_tags.copy() if otari_tags is not None else None
         # the @component decorator recreates the class, so the zero-argument form of super() cannot be used
         super(OtariChatGenerator, self).__init__(  # noqa: UP008
             api_key=api_key,
@@ -233,6 +276,8 @@ class OtariChatGenerator(OpenAIChatGenerator):
             api_key=self.api_key.to_dict(),
             tools=serialize_tools_or_toolset(self.tools),
             tools_strict=self.tools_strict,
+            conversation_id=self.conversation_id,
+            otari_tags=self.otari_tags,
             timeout=self.timeout,
             max_retries=self.max_retries,
             http_client_kwargs=self.http_client_kwargs,
@@ -312,6 +357,8 @@ class OtariChatGenerator(OpenAIChatGenerator):
         generation_kwargs: dict[str, Any] | None = None,
         tools: ToolsType | None = None,
         tools_strict: bool | None = None,
+        conversation_id: str | None = None,
+        otari_tags: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         api_args = super(OtariChatGenerator, self)._prepare_api_call(  # noqa: UP008
             messages=messages,
@@ -331,6 +378,11 @@ class OtariChatGenerator(OpenAIChatGenerator):
         # setdefault keeps a reasoning_effort the user set explicitly
         if "tools" in api_args and model_id.startswith(_NO_REASONING_TOOL_CALL_MODEL_PREFIXES):
             api_args.setdefault("reasoning_effort", "none")
+        _add_attribution(
+            api_args,
+            self.conversation_id if conversation_id is None else conversation_id,
+            self.otari_tags if otari_tags is None else otari_tags,
+        )
         return api_args
 
     @component.output_types(replies=list[ChatMessage])
@@ -342,6 +394,8 @@ class OtariChatGenerator(OpenAIChatGenerator):
         *,
         tools: ToolsType | None = None,
         tools_strict: bool | None = None,
+        conversation_id: str | None = None,
+        otari_tags: dict[str, str] | None = None,
     ) -> dict[str, list[ChatMessage]]:
         """
         Invokes chat completion based on the provided messages and generation parameters.
@@ -358,6 +412,11 @@ class OtariChatGenerator(OpenAIChatGenerator):
         :param tools:
             A list of Tool and/or Toolset objects, or a single Toolset for which the model can prepare calls.
             If set, it will override the `tools` parameter provided during initialization.
+        :param conversation_id:
+            Group calls under this Otari session ID. A run can override the configured ID.
+        :param otari_tags:
+            Non-sensitive spend tags. A run replaces the configured tags, with an empty dictionary clearing them.
+            Up to 16 distinct keys including request metadata are allowed. The key `session_id` is reserved.
         :param tools_strict:
             Whether to enable strict schema adherence for tool calls. If set to `True`, the model will follow exactly
             the schema provided in the `parameters` field of the tool definition, but this may increase latency.
@@ -381,6 +440,8 @@ class OtariChatGenerator(OpenAIChatGenerator):
         chat_completion: Stream[ChatCompletionChunk] | ChatCompletion | ParsedChatCompletion
 
         api_args = self._prepare_api_call(
+            conversation_id=conversation_id,
+            otari_tags=otari_tags,
             messages=messages,
             streaming_callback=streaming_callback,
             generation_kwargs=generation_kwargs,
@@ -389,8 +450,10 @@ class OtariChatGenerator(OpenAIChatGenerator):
         )
         openai_endpoint = api_args.pop("openai_endpoint")
         assert self.client is not None  # noqa: S101 # mypy: client is built by warm_up above
-        openai_endpoint_method = getattr(self.client.chat.completions, openai_endpoint)
-        chat_completion = openai_endpoint_method(**api_args)
+        openai_endpoint_method = getattr(self.client.chat.completions.with_raw_response, openai_endpoint)
+        response = openai_endpoint_method(**api_args)
+        route = _routing_metadata(response.headers)
+        chat_completion = response.parse()
 
         if streaming_callback is not None:
             completions = self._handle_stream_response(
@@ -398,6 +461,7 @@ class OtariChatGenerator(OpenAIChatGenerator):
                 # and return a different type. See https://github.com/deepset-ai/haystack/issues/9014.
                 chat_completion,  # type: ignore[arg-type]
                 streaming_callback,
+                route=route,
             )
 
         else:
@@ -409,6 +473,7 @@ class OtariChatGenerator(OpenAIChatGenerator):
 
         # before returning, do post-processing of the completions
         for message in completions:
+            _record_metadata(message.meta, route)
             _check_finish_reason(message.meta)
 
         return {"replies": completions}
@@ -422,6 +487,8 @@ class OtariChatGenerator(OpenAIChatGenerator):
         *,
         tools: ToolsType | None = None,
         tools_strict: bool | None = None,
+        conversation_id: str | None = None,
+        otari_tags: dict[str, str] | None = None,
     ) -> dict[str, list[ChatMessage]]:
         """
         Asynchronously invokes chat completion based on the provided messages and generation parameters.
@@ -441,6 +508,11 @@ class OtariChatGenerator(OpenAIChatGenerator):
             only at initialization are kept.
         :param tools: A list of Tool and/or Toolset objects, or a single Toolset for which the model can prepare calls.
             If set, it will override the `tools` parameter provided during initialization.
+        :param conversation_id:
+            Group calls under this Otari session ID. A run can override the configured ID.
+        :param otari_tags:
+            Non-sensitive spend tags. A run replaces the configured tags, with an empty dictionary clearing them.
+            Up to 16 distinct keys including request metadata are allowed. The key `session_id` is reserved.
         :param tools_strict:
             Whether to enable strict schema adherence for tool calls. If set to `True`, the model will follow exactly
             the schema provided in the `parameters` field of the tool definition, but this may increase latency.
@@ -465,6 +537,8 @@ class OtariChatGenerator(OpenAIChatGenerator):
             return {"replies": []}
 
         api_args = self._prepare_api_call(
+            conversation_id=conversation_id,
+            otari_tags=otari_tags,
             messages=messages,
             streaming_callback=streaming_callback,
             generation_kwargs=generation_kwargs,
@@ -474,8 +548,10 @@ class OtariChatGenerator(OpenAIChatGenerator):
 
         openai_endpoint = api_args.pop("openai_endpoint")
         assert self.async_client is not None  # noqa: S101 # mypy: async_client is built by warm_up_async above
-        openai_endpoint_method = getattr(self.async_client.chat.completions, openai_endpoint)
-        chat_completion = await openai_endpoint_method(**api_args)
+        openai_endpoint_method = getattr(self.async_client.chat.completions.with_raw_response, openai_endpoint)
+        response = await openai_endpoint_method(**api_args)
+        route = _routing_metadata(response.headers)
+        chat_completion = response.parse()
 
         if streaming_callback is not None:
             completions = await self._handle_async_stream_response(
@@ -483,6 +559,7 @@ class OtariChatGenerator(OpenAIChatGenerator):
                 # AsyncStream and return a different type. See https://github.com/deepset-ai/haystack/issues/9014.
                 chat_completion,  # type: ignore[arg-type]
                 streaming_callback,
+                route=route,
             )
 
         else:
@@ -494,11 +571,14 @@ class OtariChatGenerator(OpenAIChatGenerator):
 
         # before returning, do post-processing of the completions
         for message in completions:
+            _record_metadata(message.meta, route)
             _check_finish_reason(message.meta)
 
         return {"replies": completions}
 
-    def _handle_stream_response(self, chat_completion: Stream, callback: SyncStreamingCallbackT) -> list[ChatMessage]:
+    def _handle_stream_response(
+        self, chat_completion: Stream, callback: SyncStreamingCallbackT, *, route: dict[str, str | int] | None = None
+    ) -> list[ChatMessage]:
         component_info = ComponentInfo.from_component(self)
         chunks: list[StreamingChunk] = []
         for chunk in chat_completion:
@@ -506,12 +586,13 @@ class OtariChatGenerator(OpenAIChatGenerator):
             chunk_delta = self._convert_chat_completion_chunk_to_streaming_chunk(
                 chunk=chunk, previous_chunks=chunks, component_info=component_info
             )
+            _record_metadata(chunk_delta.meta, None if chunks else route)
             chunks.append(chunk_delta)
             callback(chunk_delta)
         return [self._convert_streaming_chunks_to_chat_message(chunks=chunks)]
 
     async def _handle_async_stream_response(
-        self, chat_completion: AsyncStream, callback: StreamingCallbackT
+        self, chat_completion: AsyncStream, callback: StreamingCallbackT, *, route: dict[str, str | int] | None = None
     ) -> list[ChatMessage]:
         component_info = ComponentInfo.from_component(self)
         chunks: list[StreamingChunk] = []
@@ -521,6 +602,7 @@ class OtariChatGenerator(OpenAIChatGenerator):
                 chunk_delta = self._convert_chat_completion_chunk_to_streaming_chunk(
                     chunk=chunk, previous_chunks=chunks, component_info=component_info
                 )
+                _record_metadata(chunk_delta.meta, None if chunks else route)
                 chunks.append(chunk_delta)
                 await _invoke_streaming_callback(callback, chunk_delta)
 

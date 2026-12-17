@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from haystack.dataclasses import ChatMessage, ChatRole, StreamingChunk
@@ -24,7 +24,10 @@ def mock_async_chat_completion():
     with patch(
         "openai.resources.chat.completions.AsyncCompletions.create", new_callable=AsyncMock
     ) as mock_chat_completion_create:
-        mock_chat_completion_create.return_value = ChatCompletion(
+        response = Mock()
+        mock_chat_completion_create.return_value = response
+        response.headers = {}
+        response.parse.return_value = ChatCompletion(
             id="foo",
             model="gpt-6.1-terra",
             object="chat.completion",

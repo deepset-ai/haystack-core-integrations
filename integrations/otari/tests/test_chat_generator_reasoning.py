@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from copy import deepcopy
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from haystack.components.agents import Agent
@@ -24,6 +24,10 @@ COHERE_REASONING_MODEL = "cohere:command-a-reasoning-08-2025"
 ANTHROPIC_REASONING_MODEL = "anthropic:claude-sonnet-4-6"
 # with a low effort, Claude often answers simple prompts without reasoning
 ANTHROPIC_GENERATION_KWARGS = {"reasoning_effort": "high", "max_tokens": 8000}
+
+
+def _raw_response(parsed):
+    return Mock(headers={}, parse=Mock(return_value=parsed))
 
 
 def _completion(message: ChatCompletionMessage) -> ChatCompletion:
@@ -99,11 +103,13 @@ async def test_stream_options(generator, use_async, kwargs, expected):
         with patch(
             "openai.resources.chat.completions.AsyncCompletions.create",
             new_callable=AsyncMock,
-            return_value=AsyncStreamStub(STREAM),
+            return_value=_raw_response(AsyncStreamStub(STREAM)),
         ) as create:
             await generator.run_async("Hello", streaming_callback=AsyncMock(), generation_kwargs=kwargs)
     else:
-        with patch("openai.resources.chat.completions.Completions.create", return_value=iter(STREAM)) as create:
+        with patch(
+            "openai.resources.chat.completions.Completions.create", return_value=_raw_response(iter(STREAM))
+        ) as create:
             generator.run("Hello", streaming_callback=chunks.append, generation_kwargs=kwargs)
 
     assert create.call_args.kwargs["stream_options"] == expected
@@ -115,7 +121,9 @@ class TestReasoning:
         message = ChatCompletionMessage(
             role="assistant", content="Paris.", reasoning="Paris is the capital.", extra_content=SIGNATURE
         )
-        with patch("openai.resources.chat.completions.Completions.create", return_value=_completion(message)):
+        with patch(
+            "openai.resources.chat.completions.Completions.create", return_value=_raw_response(_completion(message))
+        ):
             reply = generator.run([ChatMessage.from_user("What's the capital of France?")])["replies"][0]
 
         assert reply.text == "Paris."
@@ -126,7 +134,9 @@ class TestReasoning:
 
     def test_run_without_reasoning_is_unchanged(self, generator):
         message = ChatCompletionMessage(role="assistant", content="Paris.")
-        with patch("openai.resources.chat.completions.Completions.create", return_value=_completion(message)):
+        with patch(
+            "openai.resources.chat.completions.Completions.create", return_value=_raw_response(_completion(message))
+        ):
             reply = generator.run([ChatMessage.from_user("What's the capital of France?")])["replies"][0]
 
         assert reply.text == "Paris."
@@ -134,7 +144,7 @@ class TestReasoning:
 
     def test_run_streaming_reads_reasoning_and_signature(self, generator):
         chunks: list[StreamingChunk] = []
-        with patch("openai.resources.chat.completions.Completions.create", return_value=iter(STREAM)):
+        with patch("openai.resources.chat.completions.Completions.create", return_value=_raw_response(iter(STREAM))):
             reply = generator.run(
                 [ChatMessage.from_user("What's the capital of France?")], streaming_callback=chunks.append
             )["replies"][0]
@@ -160,7 +170,7 @@ class TestReasoning:
         with patch(
             "openai.resources.chat.completions.AsyncCompletions.create",
             new_callable=AsyncMock,
-            return_value=AsyncStreamStub(STREAM),
+            return_value=_raw_response(AsyncStreamStub(STREAM)),
         ):
             result = await generator.run_async(
                 [ChatMessage.from_user("What's the capital of France?")], streaming_callback=callback
@@ -193,7 +203,7 @@ class TestReasoning:
         ]
         reply = ChatCompletionMessage(role="assistant", content="Probably sunny too.")
         with patch(
-            "openai.resources.chat.completions.Completions.create", return_value=_completion(reply)
+            "openai.resources.chat.completions.Completions.create", return_value=_raw_response(_completion(reply))
         ) as mock_create:
             generator.run(messages)
 
@@ -214,7 +224,7 @@ class TestReasoning:
         ]
         reply = ChatCompletionMessage(role="assistant", content="400")
         with patch(
-            "openai.resources.chat.completions.Completions.create", return_value=_completion(reply)
+            "openai.resources.chat.completions.Completions.create", return_value=_raw_response(_completion(reply))
         ) as mock_create:
             generator.run(messages)
 

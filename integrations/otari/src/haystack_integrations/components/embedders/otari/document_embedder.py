@@ -83,6 +83,7 @@ class OtariDocumentEmbedder(OpenAIDocumentEmbedder):
         max_retries: int | None = None,
         http_client_kwargs: dict[str, Any] | None = None,
         raise_on_failure: bool = False,
+        input_type: str | None = None,
     ) -> None:
         """
         Creates an OtariDocumentEmbedder component.
@@ -93,6 +94,8 @@ class OtariDocumentEmbedder(OpenAIDocumentEmbedder):
         :param model:
             The embedding model selector, for example `"openai:text-embedding-3-small"`.
             The gateway must have the provider configured.
+        :param input_type:
+            Provider-specific embedding purpose, for example `"search_document"` for Cohere. Omit for OpenAI.
         :param dimensions:
             The number of dimensions of the resulting embeddings. Only some models support this parameter.
         :param api_base_url:
@@ -125,6 +128,7 @@ class OtariDocumentEmbedder(OpenAIDocumentEmbedder):
             Whether to raise an exception if the embedding request fails. If `False`, the component logs the error
             and continues processing the remaining documents. If `True`, it raises an exception on failure.
         """
+        self.input_type = input_type
         super(OtariDocumentEmbedder, self).__init__(  # noqa: UP008
             api_key=api_key,
             model=model,
@@ -151,6 +155,8 @@ class OtariDocumentEmbedder(OpenAIDocumentEmbedder):
         args: dict[str, Any] = {"model": self.model, "input": [b[1] for b in batch], "encoding_format": "float"}
         if self.dimensions is not None:
             args["dimensions"] = self.dimensions
+        if self.input_type is not None:
+            args["extra_body"] = {"input_type": self.input_type}
         return args
 
     def _handle_failed_batch(self, batch: tuple[tuple[str, str], ...], exc: APIError) -> None:
@@ -234,6 +240,7 @@ class OtariDocumentEmbedder(OpenAIDocumentEmbedder):
             api_key=self.api_key.to_dict(),
             model=self.model,
             dimensions=self.dimensions,
+            input_type=self.input_type,
             api_base_url=self.api_base_url,
             prefix=self.prefix,
             suffix=self.suffix,

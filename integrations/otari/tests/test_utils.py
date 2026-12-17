@@ -6,6 +6,7 @@ import pytest
 from haystack.core.serialization import component_from_dict, component_to_dict
 from haystack.utils.auth import Secret
 
+from haystack_integrations.common.otari import routing_headers
 from haystack_integrations.common.otari.utils import _validate_api_key
 from haystack_integrations.components.embedders.otari import OtariDocumentEmbedder, OtariTextEmbedder
 from haystack_integrations.components.generators.otari import OtariChatGenerator
@@ -67,3 +68,13 @@ async def test_missing_otari_key_never_uses_openai_key(component, value, monkeyp
         instance.warm_up()
     with pytest.raises(ValueError, match="OTARI_API_KEY"):
         await instance.warm_up_async()
+
+
+def test_routing_headers():
+    assert routing_headers(router="off", region="eu") == {"Otari-Router": "off", "Otari-Region": "eu"}
+    assert routing_headers(region="us") == {"Otari-Region": "us"}
+    assert routing_headers() == {}
+    with pytest.raises(ValueError, match="router"):
+        routing_headers(router="on")
+    with pytest.raises(ValueError, match="region"):
+        routing_headers(region="other")

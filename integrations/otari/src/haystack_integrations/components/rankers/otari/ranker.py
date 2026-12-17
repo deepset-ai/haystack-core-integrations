@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from dataclasses import replace
+from math import isfinite
 from typing import Any
 
 import httpx
@@ -132,7 +133,7 @@ class OtariRanker:
             "documents": self._prepare_texts(documents),
         }
         if top_k is not None:
-            body["top_n"] = top_k
+            body["top_n"] = min(top_k, len(documents))
         if self.max_tokens_per_doc is not None:
             body["max_tokens_per_doc"] = self.max_tokens_per_doc
         return body
@@ -142,6 +143,7 @@ class OtariRanker:
         response: httpx.Response,
         documents: list[Document],
         score_threshold: float | None,
+        top_k: int | None = None,
     ) -> dict[str, list[Document] | dict[str, Any]]:
         try:
             body = response.json()
@@ -155,11 +157,23 @@ class OtariRanker:
             raise RuntimeError(msg)
 
         ranked_docs: list[Document] = []
-        for result in body["results"]:
-            score = result["relevance_score"]
+        seen: set[int] = set()
+        if not isinstance(body["results"], list):
+            msg = "Expected a list of Otari rerank results."
+            raise RuntimeError(msg)
+        for result in body["results"][:top_k]:
+            index = result.get("index") if isinstance(result, dict) else None
+            if type(index) is not int or not 0 <= index < len(documents) or index in seen:
+                msg = "Invalid or duplicate Otari rerank index."
+                raise RuntimeError(msg)
+            seen.add(index)
+            score = result.get("relevance_score")
+            if type(score) not in (int, float) or not isfinite(score):
+                msg = "Invalid Otari relevance score."
+                raise RuntimeError(msg)
             if score_threshold is not None and score < score_threshold:
                 continue
-            ranked_docs.append(replace(documents[result["index"]], score=score))
+            ranked_docs.append(replace(documents[index], score=score))
 
         # Otari names the model in rerank responses since 0.18.0; for older gateways, report the requested selector
         meta = {"model": body.get("model") or self.model, "usage": body.get("usage") or {}}
@@ -206,7 +220,7 @@ class OtariRanker:
             response = request_with_retry(**self._request_kwargs(body))
         except httpx.HTTPStatusError as e:
             response = e.response
-        return self._parse_response(response, documents, score_threshold)
+        return self._parse_response(response, documents, score_threshold, top_k)
 
     @component.output_types(documents=list[Document], meta=dict[str, Any])
     async def run_async(
@@ -241,4 +255,4 @@ class OtariRanker:
             response = await async_request_with_retry(**self._request_kwargs(body))
         except httpx.HTTPStatusError as e:
             response = e.response
-        return self._parse_response(response, documents, score_threshold)
+        return self._parse_response(response, documents, score_threshold, top_k)

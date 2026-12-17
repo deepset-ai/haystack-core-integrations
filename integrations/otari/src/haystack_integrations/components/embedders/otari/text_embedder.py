@@ -47,6 +47,7 @@ class OtariTextEmbedder(OpenAITextEmbedder):
         timeout: float | None = None,
         max_retries: int | None = None,
         http_client_kwargs: dict[str, Any] | None = None,
+        input_type: str | None = None,
     ) -> None:
         """
         Creates an OtariTextEmbedder component.
@@ -57,6 +58,8 @@ class OtariTextEmbedder(OpenAITextEmbedder):
         :param model:
             The embedding model selector, for example `"openai:text-embedding-3-small"`.
             The gateway must have the provider configured.
+        :param input_type:
+            Provider-specific embedding purpose, for example `"search_query"` for Cohere. Omit for OpenAI.
         :param dimensions:
             The number of dimensions of the resulting embeddings. Only some models support this parameter.
         :param api_base_url:
@@ -77,6 +80,7 @@ class OtariTextEmbedder(OpenAITextEmbedder):
             A dictionary of keyword arguments to configure a custom `httpx.Client`or `httpx.AsyncClient`.
             For more information, see the [HTTPX documentation](https://www.python-httpx.org/api/#client).
         """
+        self.input_type = input_type
         super(OtariTextEmbedder, self).__init__(  # noqa: UP008
             api_key=api_key,
             model=model,
@@ -94,6 +98,12 @@ class OtariTextEmbedder(OpenAITextEmbedder):
         _validate_api_key(kwargs["api_key"], self.api_base_url)
         return kwargs
 
+    def _prepare_input(self, text: str) -> dict[str, Any]:
+        args = super(OtariTextEmbedder, self)._prepare_input(text)  # noqa: UP008
+        if self.input_type is not None:
+            args["extra_body"] = {"input_type": self.input_type}
+        return args
+
     def to_dict(self) -> dict[str, Any]:
         """
         Serializes the component to a dictionary.
@@ -106,6 +116,7 @@ class OtariTextEmbedder(OpenAITextEmbedder):
             api_key=self.api_key.to_dict(),
             model=self.model,
             dimensions=self.dimensions,
+            input_type=self.input_type,
             api_base_url=self.api_base_url,
             prefix=self.prefix,
             suffix=self.suffix,

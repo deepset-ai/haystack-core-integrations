@@ -72,6 +72,7 @@ class TestOtariDocumentEmbedder:
                 "api_key": {"env_vars": ["OTARI_API_KEY"], "strict": True, "type": "env_var"},
                 "model": DEFAULT_MODEL,
                 "dimensions": None,
+                "input_type": None,
                 "api_base_url": DEFAULT_API_BASE_URL,
                 "prefix": "",
                 "suffix": "",
@@ -92,6 +93,7 @@ class TestOtariDocumentEmbedder:
             api_key=Secret.from_env_var("ENV_VAR"),
             model="mistral:mistral-embed",
             dimensions=256,
+            input_type="search_document",
             api_base_url="https://otari.example.com/api/v1",
             prefix="passage: ",
             suffix=" end",
@@ -111,6 +113,7 @@ class TestOtariDocumentEmbedder:
         assert restored.api_key == Secret.from_env_var("ENV_VAR")
         assert restored.model == "mistral:mistral-embed"
         assert restored.dimensions == 256
+        assert restored.input_type == "search_document"
         assert restored.api_base_url == "https://otari.example.com/api/v1"
         assert restored.prefix == "passage: "
         assert restored.suffix == " end"
@@ -247,3 +250,25 @@ class TestOtariDocumentEmbedder:
             assert len(doc.embedding) == 256
             assert all(isinstance(x, float) for x in doc.embedding)
         assert "text-embedding-3-small" in result["meta"]["model"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_async", [False, True])
+async def test_embedding_input_type(use_async):
+    embedder = OtariDocumentEmbedder(
+        model="cohere:embed-english-v3.0", api_key=Secret.from_token("test"), input_type="search_document"
+    )
+    resource = "AsyncEmbeddings" if use_async else "Embeddings"
+    with patch(f"openai.resources.embeddings.{resource}.create") as create:
+        create.return_value = CreateEmbeddingResponse(
+            data=[Embedding(embedding=[0.1, 0.2], index=0, object="embedding")],
+            model="embed-english-v3.0",
+            object="list",
+            usage=Usage(prompt_tokens=1, total_tokens=1),
+        )
+        if use_async:
+            await embedder.run_async([Document(content="hello")])
+        else:
+            embedder.run([Document(content="hello")])
+    assert create.call_args.kwargs["extra_body"] == {"input_type": "search_document"}
+    assert create.call_args.kwargs["encoding_format"] == "float"
