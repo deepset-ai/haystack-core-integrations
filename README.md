@@ -6,8 +6,8 @@
 |-------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/embedders/ollama/document\_embedder.py    |       95 |        3 |       24 |        3 |     95% |144, 240, 278 |
 | src/haystack\_integrations/components/embedders/ollama/text\_embedder.py        |       40 |        0 |        8 |        0 |    100% |           |
-| src/haystack\_integrations/components/generators/ollama/chat/chat\_generator.py |      266 |        6 |       82 |        8 |     95% |168-\>170, 170-\>172, 172-\>180, 456-\>460, 523-524, 537-\>541, 545-547, 748 |
-| **TOTAL**                                                                       |  **401** |    **9** |  **114** |   **11** | **96%** |           |
+| src/haystack\_integrations/components/generators/ollama/chat/chat\_generator.py |      282 |        3 |       84 |        7 |     97% |91, 200-\>202, 202-\>204, 204-\>212, 488-\>492, 555-556, 569-\>573, 578-\>581 |
+| **TOTAL**                                                                       |  **417** |    **6** |  **116** |   **10** | **97%** |           |
 
 
 ## Setup coverage badge
