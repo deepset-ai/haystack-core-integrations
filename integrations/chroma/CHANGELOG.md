@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/chroma-v6.0.1] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- Chroma - pin tokenizers (#4493)
+
+
 ## [integrations/chroma-v6.0.0] - 2026-12-16
 
 ### 🐛 Bug Fixes
