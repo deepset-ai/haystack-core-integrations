@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/ollama-v7.2.4] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- *(ollama)* Retry streaming chat requests that fail before the first chunk (#4477)
+
+
 ## [integrations/ollama-v7.2.3] - 2026-12-08
 
 ### 🐛 Bug Fixes
