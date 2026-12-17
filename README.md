@@ -4,12 +4,18 @@
 
 | Name                                                                           |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/common/otari/utils.py                               |       10 |        0 |        2 |        0 |    100% |           |
-| src/haystack\_integrations/components/embedders/otari/document\_embedder.py    |       82 |        5 |       20 |        2 |     93% |170, 230, 236-238 |
-| src/haystack\_integrations/components/embedders/otari/text\_embedder.py        |       21 |        0 |        4 |        0 |    100% |           |
-| src/haystack\_integrations/components/generators/otari/chat/chat\_generator.py |      157 |        8 |       50 |        5 |     94% |54, 70, 299, 389, 478, 540-545 |
-| src/haystack\_integrations/components/rankers/otari/ranker.py                  |       90 |        1 |       22 |        1 |     98% |       236 |
-| **TOTAL**                                                                      |  **360** |   **14** |   **98** |    **8** | **95%** |           |
+| src/haystack\_integrations/common/otari/\_web.py                               |       45 |        0 |       16 |        0 |    100% |           |
+| src/haystack\_integrations/common/otari/catalog.py                             |       65 |        0 |       22 |        2 |     98% |59-\>58, 62-\>61 |
+| src/haystack\_integrations/common/otari/utils.py                               |       33 |        0 |       12 |        0 |    100% |           |
+| src/haystack\_integrations/components/embedders/otari/document\_embedder.py    |       79 |        4 |       18 |        1 |     95% |157, 225-227 |
+| src/haystack\_integrations/components/embedders/otari/text\_embedder.py        |       21 |        0 |        2 |        0 |    100% |           |
+| src/haystack\_integrations/components/fetchers/otari/fetcher.py                |       64 |        0 |        6 |        0 |    100% |           |
+| src/haystack\_integrations/components/generators/otari/chat/\_headers.py       |       42 |        0 |       24 |        1 |     98% |   54-\>56 |
+| src/haystack\_integrations/components/generators/otari/chat/chat\_generator.py |      194 |        7 |       66 |        4 |     96% |57, 73, 440, 542, 614-619 |
+| src/haystack\_integrations/components/rankers/otari/ranker.py                  |      103 |        3 |       26 |        2 |     96% |162-163, 250 |
+| src/haystack\_integrations/components/websearch/otari/websearch.py             |       41 |        0 |        0 |        0 |    100% |           |
+| src/haystack\_integrations/tools/otari/web\_tools.py                           |       68 |        0 |        4 |        0 |    100% |           |
+| **TOTAL**                                                                      |  **755** |   **14** |  **196** |   **10** | **97%** |           |
 
 
 ## Setup coverage badge
