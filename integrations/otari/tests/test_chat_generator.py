@@ -191,6 +191,7 @@ class TestOtariChatGenerator:
         assert kwargs["model"] == DEFAULT_MODEL
         assert kwargs["max_tokens"] == 10
         assert kwargs["temperature"] == 0.5
+        assert "stream_options" not in kwargs
 
         assert len(response["replies"]) == 1
         reply = response["replies"][0]
@@ -282,11 +283,7 @@ class TestOtariChatGenerator:
         def callback(chunk: StreamingChunk) -> None:
             chunks.append(chunk)
 
-        component = OtariChatGenerator(
-            api_base_url=OTARI_API_BASE_URL,
-            streaming_callback=callback,
-            generation_kwargs={"stream_options": {"include_usage": True}},
-        )
+        component = OtariChatGenerator(api_base_url=OTARI_API_BASE_URL, streaming_callback=callback)
         results = component.run([ChatMessage.from_user("What's the capital of France?")])
 
         message = results["replies"][0]

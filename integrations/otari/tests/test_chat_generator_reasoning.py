@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -78,6 +79,35 @@ class AsyncStreamStub:
 @pytest.fixture
 def generator():
     return OtariChatGenerator(api_key=Secret.from_token("test-api-key"), model="anthropic:claude-sonnet-4-6")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({}, {"include_usage": True}),
+        ({"stream_options": None}, {"include_usage": True}),
+        ({"stream_options": {"include_obfuscation": False}}, {"include_usage": True, "include_obfuscation": False}),
+        ({"stream_options": {"include_usage": False}}, {"include_usage": False}),
+    ],
+)
+async def test_stream_options(generator, use_async, kwargs, expected):
+    original = deepcopy(kwargs)
+    chunks = []
+    if use_async:
+        with patch(
+            "openai.resources.chat.completions.AsyncCompletions.create",
+            new_callable=AsyncMock,
+            return_value=AsyncStreamStub(STREAM),
+        ) as create:
+            await generator.run_async("Hello", streaming_callback=AsyncMock(), generation_kwargs=kwargs)
+    else:
+        with patch("openai.resources.chat.completions.Completions.create", return_value=iter(STREAM)) as create:
+            generator.run("Hello", streaming_callback=chunks.append, generation_kwargs=kwargs)
+
+    assert create.call_args.kwargs["stream_options"] == expected
+    assert kwargs == original
 
 
 class TestReasoning:

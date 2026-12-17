@@ -110,6 +110,16 @@ class TestRequests:
         with pytest.raises(ValueError, match="OTARI_API_KEY"):
             ranker.run(query="q", documents=docs)
 
+    def test_rechecks_key_after_first_request(self, monkeypatch, docs):
+        monkeypatch.setenv("OTARI_API_KEY", "test-api-key")
+        ranker = OtariRanker(api_key=Secret.from_env_var("OTARI_API_KEY", strict=False))
+        with patch(SYNC_HELPER, return_value=_rerank_response([])) as helper:
+            ranker.run(query="q", documents=docs)
+            monkeypatch.delenv("OTARI_API_KEY")
+            with pytest.raises(ValueError, match="OTARI_API_KEY"):
+                ranker.run(query="q", documents=docs)
+            helper.assert_called_once()
+
     def test_request_uses_timeout_retries_and_headers(self, docs):
         ranker = OtariRanker(api_key=Secret.from_token("test-api-key"), timeout=5.0, max_retries=2)
         with patch(SYNC_HELPER, return_value=_rerank_response([{"index": 0, "relevance_score": 0.5}])) as helper:

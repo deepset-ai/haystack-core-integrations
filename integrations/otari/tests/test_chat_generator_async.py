@@ -66,6 +66,7 @@ class TestOtariChatGeneratorAsync:
         assert kwargs["model"] == DEFAULT_MODEL
         assert kwargs["max_tokens"] == 10
         assert kwargs["temperature"] == 0.5
+        assert "stream_options" not in kwargs
 
         assert len(response["replies"]) == 1
         reply = response["replies"][0]
@@ -135,6 +136,7 @@ class TestOtariChatGeneratorAsync:
         tool_message = results["replies"][0]
         assert ChatMessage.is_from(tool_message, ChatRole.ASSISTANT)
         assert tool_message.meta["finish_reason"] == "tool_calls"
+        assert tool_message.meta["usage"]["total_tokens"] > 0
         tool_call = tool_message.tool_call
         assert tool_call.id
         assert tool_call.tool_name == "weather"

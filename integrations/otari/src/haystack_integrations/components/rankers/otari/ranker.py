@@ -10,7 +10,7 @@ from haystack import Document, component
 from haystack.utils import Secret
 from haystack.utils.requests_utils import async_request_with_retry, request_with_retry
 
-from haystack_integrations.common.otari.utils import _warn_if_eu_key_on_default_url
+from haystack_integrations.common.otari.utils import _resolve_api_base_url, _validate_api_key
 
 
 @component
@@ -48,7 +48,7 @@ class OtariRanker:
         *,
         model: str = "cohere:rerank-v3.5",
         api_key: Secret = Secret.from_env_var("OTARI_API_KEY"),
-        api_base_url: str = "https://api.otari.ai/api/v1",
+        api_base_url: str | None = None,
         top_k: int | None = None,
         score_threshold: float | None = None,
         meta_fields_to_embed: list[str] | None = None,
@@ -65,7 +65,7 @@ class OtariRanker:
         :param api_key: The Otari API key: a key issued by your gateway, or an otari.ai API key.
             Defaults to the `OTARI_API_KEY` environment variable.
         :param api_base_url: The API root of the Otari gateway, including the `/api/v1` path.
-            Defaults to the otari.ai gateway. For an account in otari.ai's EU region, use
+            Defaults to `OTARI_BASE_URL` or, if unset or blank, the otari.ai gateway. For the EU region, use
             `"https://eu.api.otari.ai/api/v1"`.
         :param top_k: The maximum number of Documents to return. If `None`, all documents are returned.
         :param score_threshold: If set, documents with a relevance score below this value are dropped.
@@ -87,7 +87,7 @@ class OtariRanker:
 
         self.model = model
         self.api_key = api_key
-        self.api_base_url = api_base_url
+        self.api_base_url = _resolve_api_base_url(api_base_url)
         self.top_k = top_k
         self.score_threshold = score_threshold
         self.meta_fields_to_embed = meta_fields_to_embed or []
@@ -99,11 +99,11 @@ class OtariRanker:
         self._region_checked = False
 
     def _headers(self) -> dict[str, str]:
-        """Build the request headers, and warn once if an EU key meets the default URL."""
-        if not self._region_checked:
-            _warn_if_eu_key_on_default_url(self.api_key, self.api_base_url)
-            self._region_checked = True
-        return {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key.resolve_value()}"}
+        """Validate the key on every request and warn once about an EU key on the default gateway."""
+        api_key = self.api_key.resolve_value()
+        _validate_api_key(api_key, None if self._region_checked else self.api_base_url)
+        self._region_checked = True
+        return {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
 
     def _request_kwargs(self, body: dict[str, Any]) -> dict[str, Any]:
         return {
