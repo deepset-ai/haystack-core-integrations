@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/otari-v3.1.0] - 2026-12-17
+
+### 🚀 Features
+
+- *(otari)* Add model discovery, web tools, spend attribution and routing metadata (#4492)
+
+
 ## [integrations/otari-v3.0.0] - 2026-12-03
 
 ### 🧹 Chores
