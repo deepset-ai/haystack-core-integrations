@@ -15,7 +15,7 @@ from haystack.components.generators.chat import OpenAIChatGenerator
 from haystack.components.retrievers.in_memory import InMemoryEmbeddingRetriever
 from haystack.dataclasses import ChatMessage
 from haystack.document_stores.in_memory import InMemoryDocumentStore
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, OpenAI
 from ragas.embeddings.base import BaseRagasEmbedding, BaseRagasEmbeddings, embedding_factory
 from ragas.llms import InstructorBaseRagasLLM, llm_factory
 from ragas.metrics.base import SimpleBaseMetric
@@ -370,7 +370,7 @@ class TestSerialization:
 @pytest.mark.integration
 class TestStandaloneEvaluationIntegration:
     def make_llm(self):
-        return llm_factory("gpt-4o-mini", client=AsyncOpenAI())
+        return llm_factory("gpt-4o-mini", client=OpenAI())
 
     def make_embeddings(self):
         return embedding_factory("openai", model="text-embedding-3-small", client=AsyncOpenAI())
@@ -444,6 +444,18 @@ class TestStandaloneEvaluationIntegration:
         for metric_result in output["result"].values():
             assert isinstance(metric_result, MetricResult)
             assert 0.0 <= metric_result.value <= 1.0
+
+    def test_deserialized_evaluator_can_run_twice(self):
+        """Each run() scores in a new event loop, so clients must not reuse connections from a closed one."""
+        metric = AnswerRelevancy(llm=self.make_llm(), embeddings=self.make_embeddings())
+        evaluator = RagasEvaluator.from_dict(RagasEvaluator(ragas_metrics=[metric]).to_dict())
+
+        for _ in range(2):
+            output = evaluator.run(
+                query="What makes Meta AI's LLaMA models stand out?",
+                response="They are open-source and freely available to researchers.",
+            )
+            assert isinstance(output["result"]["answer_relevancy"], MetricResult)
 
 
 @pytest.mark.skipif(not os.environ.get("OPENAI_API_KEY"), reason="Set OPENAI_API_KEY to run integration tests.")
@@ -553,9 +565,7 @@ class TestPipelineIntegration:
         document_embedder = OpenAIDocumentEmbedder(model="text-embedding-3-small")
         document_store.write_documents(document_embedder.run(docs)["documents"])
 
-        ragas_evaluator = RagasEvaluator(
-            ragas_metrics=[Faithfulness(llm=llm_factory("gpt-4o-mini", client=AsyncOpenAI()))]
-        )
+        ragas_evaluator = RagasEvaluator(ragas_metrics=[Faithfulness(llm=llm_factory("gpt-4o-mini", client=OpenAI()))])
 
         template = [
             ChatMessage.from_user(
