@@ -32,12 +32,13 @@ from haystack_integrations.common.amazon_bedrock.errors import (
 )
 from haystack_integrations.common.amazon_bedrock.utils import get_aws_session
 from haystack_integrations.components.generators.amazon_bedrock.chat.utils import (
+    _format_cache_point,
     _format_messages,
     _format_tools,
     _parse_completion_response,
     _parse_streaming_response,
     _parse_streaming_response_async,
-    _validate_and_format_cache_point,
+    _validate_cache_point,
     _validate_guardrail_config,
 )
 
@@ -224,6 +225,7 @@ class AmazonBedrockChatGenerator:
             - `stopSequences`: List of stop sequences to stop generation.
             - `temperature`: Sampling temperature.
             - `topP`: Nucleus sampling parameter.
+            - `model`: A model ID sent in place of `model`.
             - `cache_control`: A dictionary of cache control options.
                 See [Prompt Caching](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html)
                 for more details on cache control options.
@@ -315,12 +317,11 @@ class AmazonBedrockChatGenerator:
         _validate_guardrail_config(guardrail_config=guardrail_config, streaming=streaming_callback is not None)
         self.guardrail_config = guardrail_config
 
-        self.tools_cachepoint_config = (
-            _validate_and_format_cache_point(tools_cachepoint_config) if tools_cachepoint_config else None
-        )
-        self.system_cachepoint_config = (
-            _validate_and_format_cache_point(system_cachepoint_config) if system_cachepoint_config else None
-        )
+        # store the configs as given; they are wrapped in {"cachePoint": ...} only when building the request
+        _validate_cache_point(tools_cachepoint_config)
+        _validate_cache_point(system_cachepoint_config)
+        self.tools_cachepoint_config = tools_cachepoint_config or None
+        self.system_cachepoint_config = system_cachepoint_config or None
 
         self.client: Any = None
         self.generation_kwargs = generation_kwargs or {}
@@ -469,6 +470,9 @@ class AmazonBedrockChatGenerator:
 
         merged_kwargs = AmazonBedrockChatGenerator._resolve_flattened_generation_kwargs(merged_kwargs)
 
+        # A `model` kwarg replaces the init model for this call; Bedrock rejects it as an additional field
+        model = merged_kwargs.pop("model", None) or self.model
+
         # Extract known inference parameters
         # See https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InferenceConfiguration.html
         inference_config = {
@@ -486,7 +490,9 @@ class AmazonBedrockChatGenerator:
         if flattened_tools:
             # Format Haystack tools to Bedrock format
             tool_config = _format_tools(
-                flattened_tools, tools_cachepoint_config=self.tools_cachepoint_config, strict=self.tools_strict
+                flattened_tools,
+                tools_cachepoint_config=_format_cache_point(self.tools_cachepoint_config),
+                strict=self.tools_strict,
             )
 
         # Any remaining kwargs go to additionalModelRequestFields
@@ -514,12 +520,12 @@ class AmazonBedrockChatGenerator:
 
         # Format messages to Bedrock format
         system_prompts, messages_list = _format_messages(
-            messages, system_cachepoint_config=self.system_cachepoint_config
+            messages, system_cachepoint_config=_format_cache_point(self.system_cachepoint_config)
         )
 
         # Build API parameters
         params = {
-            "modelId": self.model,
+            "modelId": model,
             "messages": messages_list,
             "system": system_prompts,
             "inferenceConfig": inference_config,
@@ -624,6 +630,7 @@ class AmazonBedrockChatGenerator:
             - `stopSequences`: List of stop sequences to stop generation.
             - `temperature`: Sampling temperature.
             - `topP`: Nucleus sampling parameter.
+            - `model`: A model ID that replaces the `model` set at initialization for this call only.
             - `response_format`: Request structured JSON output validated against a schema.
         :param tools: A list of Tool and/or Toolset objects, or a single Toolset for which the model can prepare calls.
             Each tool should have a unique name.
@@ -656,14 +663,14 @@ class AmazonBedrockChatGenerator:
                 replies = _parse_streaming_response(
                     response_stream=response_stream,
                     streaming_callback=callback,  # type: ignore[arg-type]
-                    model=self.model,
+                    model=params["modelId"],
                     component_info=component_info,
                 )
             else:
                 response = self.client.converse(**params)
-                replies = _parse_completion_response(response, self.model)
+                replies = _parse_completion_response(response, params["modelId"])
         except ClientError as exception:
-            msg = f"Could not perform inference for Amazon Bedrock model {self.model} due to:\n{exception}"
+            msg = f"Could not perform inference for Amazon Bedrock model {params['modelId']} due to:\n{exception}"
             raise AmazonBedrockInferenceError(msg) from exception
 
         return {"replies": replies}
@@ -691,6 +698,7 @@ class AmazonBedrockChatGenerator:
             - `stopSequences`: List of stop sequences to stop generation.
             - `temperature`: Sampling temperature.
             - `topP`: Nucleus sampling parameter.
+            - `model`: A model ID that replaces the `model` set at initialization for this call only.
             - `response_format`: Request structured JSON output validated against a schema.
         :param tools: A list of Tool and/or Toolset objects, or a single Toolset for which the model can prepare calls.
             Each tool should have a unique name.
@@ -740,15 +748,15 @@ class AmazonBedrockChatGenerator:
                     replies = await _parse_streaming_response_async(
                         response_stream=response_stream,
                         streaming_callback=callback,
-                        model=self.model,
+                        model=params["modelId"],
                         component_info=component_info,
                     )
                 else:
                     response = await async_client.converse(**params)
-                    replies = _parse_completion_response(response, self.model)
+                    replies = _parse_completion_response(response, params["modelId"])
 
         except ClientError as exception:
-            msg = f"Could not perform inference for Amazon Bedrock model {self.model} due to:\n{exception}"
+            msg = f"Could not perform inference for Amazon Bedrock model {params['modelId']} due to:\n{exception}"
             raise AmazonBedrockInferenceError(msg) from exception
 
         return {"replies": replies}

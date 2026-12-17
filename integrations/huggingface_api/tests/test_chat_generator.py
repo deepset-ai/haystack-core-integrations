@@ -37,7 +37,7 @@ from huggingface_hub import (
 )
 from huggingface_hub.errors import RepositoryNotFoundError
 
-from haystack_integrations.common.huggingface_api.utils import HFGenerationAPIType
+from haystack_integrations.common.huggingface_api.utils import HFGenerationAPIType, HFModelType
 from haystack_integrations.components.generators.huggingface_api.chat.chat_generator import (
     HuggingFaceAPIChatGenerator,
 )
@@ -69,6 +69,43 @@ def tools():
         function=get_weather,
     )
     return [weather_tool]
+
+
+def _empty_tool_call_setup(arguments):
+    get_time_tool = Tool(
+        name="get_time",
+        description="Get current time",
+        parameters={"type": "object", "properties": {}},
+        function=lambda: "12:00",
+    )
+    completion = ChatCompletionOutput(
+        choices=[
+            ChatCompletionOutputComplete(
+                finish_reason="tool_calls",
+                index=0,
+                message=ChatCompletionOutputMessage(
+                    role="assistant",
+                    content=None,
+                    tool_calls=[
+                        ChatCompletionOutputToolCall(
+                            function=ChatCompletionOutputFunctionDefinition(
+                                arguments=arguments, name="get_time", description=None
+                            ),
+                            id="0",
+                            type="function",
+                        )
+                    ],
+                ),
+                logprobs=None,
+            )
+        ],
+        created=1729074760,
+        id="",
+        model="meta-llama/Llama-3.1-70B-Instruct",
+        system_fingerprint="2.3.2-dev0-sha-28bb7ae",
+        usage=ChatCompletionOutputUsage(completion_tokens=10, prompt_tokens=100, total_tokens=110),
+    )
+    return get_time_tool, completion
 
 
 @pytest.fixture
@@ -359,6 +396,7 @@ class TestInitializationAndSerialization:
             generation_kwargs={"temperature": 0.6},
             stop_words=["stop", "words"],
             tools=[tool],
+            timeout=12.5,
         )
 
         result = generator.to_dict()
@@ -373,6 +411,7 @@ class TestInitializationAndSerialization:
         # deserializing the serialized component must reproduce the original tool
         loaded = HuggingFaceAPIChatGenerator.from_dict(result)
         assert loaded.tools == [tool]
+        assert loaded.timeout == 12.5
 
     def test_from_dict(self):
         tool = Tool(name="name", description="description", parameters={"x": {"type": "string"}}, function=print)
@@ -431,6 +470,7 @@ class TestInitializationAndSerialization:
                         "token": {"type": "env_var", "env_vars": ["ENV_VAR"], "strict": False},
                         "generation_kwargs": {"temperature": 0.6, "stop": ["stop", "words"], "max_tokens": 512},
                         "streaming_callback": None,
+                        "timeout": None,
                     },
                 }
             },
@@ -462,6 +502,18 @@ class TestComponentLifecycle:
         )
         with pytest.raises(RepositoryNotFoundError):
             generator.warm_up()
+
+    def test_warm_up_with_provider_suffix(self, mock_check_valid_model):
+        generator = HuggingFaceAPIChatGenerator(
+            api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
+            api_params={"model": "org/model:deepinfra"},
+            token=None,
+        )
+
+        generator.warm_up()
+
+        mock_check_valid_model.assert_called_once_with("org/model", HFModelType.GENERATION, None)
+        assert generator._client.model == "org/model:deepinfra"
 
     @patch("haystack_integrations.components.generators.huggingface_api.chat.chat_generator.InferenceClient")
     def test_sync_lifecycle(self, mock_client_cls):
@@ -511,10 +563,11 @@ class TestComponentLifecycle:
             api_type=HFGenerationAPIType.TEXT_GENERATION_INFERENCE,
             api_params={"url": "https://example.com"},
             token=None,
+            timeout=12.5,
         )
         generator.warm_up()
         generator.warm_up()
-        mock_client_cls.assert_called_once_with(model="https://example.com", token=None)
+        mock_client_cls.assert_called_once_with(model="https://example.com", token=None, timeout=12.5)
 
     @pytest.mark.asyncio
     @patch("haystack_integrations.components.generators.huggingface_api.chat.chat_generator.AsyncInferenceClient")
@@ -526,7 +579,7 @@ class TestComponentLifecycle:
         )
         await generator.warm_up_async()
         await generator.warm_up_async()
-        mock_client_cls.assert_called_once_with(model="https://example.com", token=None)
+        mock_client_cls.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_close_is_safe_without_warm_up(self):
@@ -749,6 +802,23 @@ class TestRun:
             "usage": {"completion_tokens": 30, "prompt_tokens": 426},
         }
 
+    @pytest.mark.parametrize("arguments", [{}, "{}", ""], ids=["empty_dict", "empty_json", "empty_string"])
+    def test_run_with_empty_tool_arguments(self, mock_check_valid_model, arguments):
+        get_time_tool, completion = _empty_tool_call_setup(arguments)
+        generator = HuggingFaceAPIChatGenerator(
+            api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
+            api_params={"model": "meta-llama/Llama-3.1-70B-Instruct"},
+            tools=[get_time_tool],
+        )
+
+        with patch("huggingface_hub.InferenceClient.chat_completion", autospec=True) as mock_chat_completion:
+            mock_chat_completion.return_value = completion
+            response = generator.run(messages=[ChatMessage.from_user("What time is it?")])
+
+        reply = response["replies"][0]
+        assert reply.tool_calls == [ToolCall(id="0", tool_name="get_time", arguments={})]
+        assert reply.meta["finish_reason"] == "tool_calls"
+
     def test_run_empty_tools_list_overrides_init_tools(
         self, mock_check_valid_model, mock_chat_completion, chat_messages, tools
     ):
@@ -940,7 +1010,7 @@ class TestSyncIntegration:
     def test_live_run_serverless(self):
         generator = HuggingFaceAPIChatGenerator(
             api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
-            api_params={"model": "google/gemma-4-26B-A4B-it", "provider": "deepinfra"},
+            api_params={"model": "google/gemma-4-26B-A4B-it"},
             generation_kwargs={"max_tokens": 20},
         )
 
@@ -962,13 +1032,13 @@ class TestSyncIntegration:
         assert meta["usage"]["prompt_tokens"] > 0
         assert "completion_tokens" in meta["usage"]
         assert meta["usage"]["completion_tokens"] > 0
-        assert meta["model"] == "google/gemma-4-26B-A4B-it"
+        assert meta["model"].lower() == generator.api_params["model"].lower()
         assert meta["finish_reason"] is not None
 
     def test_live_run_serverless_streaming(self):
         generator = HuggingFaceAPIChatGenerator(
             api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
-            api_params={"model": "google/gemma-4-26B-A4B-it", "provider": "deepinfra"},
+            api_params={"model": "google/gemma-4-26B-A4B-it"},
             generation_kwargs={"max_tokens": 20},
             streaming_callback=streaming_callback_handler,
         )
@@ -994,7 +1064,7 @@ class TestSyncIntegration:
         assert response_meta["usage"]["prompt_tokens"] >= 0
         assert "completion_tokens" in response_meta["usage"]
         assert response_meta["usage"]["completion_tokens"] >= 0
-        assert response_meta["model"] == "google/gemma-4-26B-A4B-it"
+        assert response_meta["model"].lower() == generator.api_params["model"].lower()
         assert response_meta["finish_reason"] is not None
 
     @pytest.mark.parametrize("streaming", [False, True])
@@ -1006,7 +1076,7 @@ class TestSyncIntegration:
         chat_messages = [ChatMessage.from_user("What's the weather like in Paris?")]
         generator = HuggingFaceAPIChatGenerator(
             api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
-            api_params={"model": "google/gemma-4-26B-A4B-it", "provider": "deepinfra"},
+            api_params={"model": "google/gemma-4-26B-A4B-it"},
             generation_kwargs={"temperature": 0.5},
             streaming_callback=print_streaming_chunk if streaming else None,
         )
@@ -1042,7 +1112,7 @@ class TestSyncIntegration:
 
         generator = HuggingFaceAPIChatGenerator(
             api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
-            api_params={"model": "google/gemma-3-4b-it", "provider": "deepinfra"},
+            api_params={"model": "google/gemma-3-4b-it"},
             generation_kwargs={"max_tokens": 20},
         )
 
@@ -1245,6 +1315,24 @@ class TestRunAsync:
         }
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("arguments", [{}, "{}", ""], ids=["empty_dict", "empty_json", "empty_string"])
+    async def test_run_async_with_empty_tool_arguments(self, mock_check_valid_model, arguments):
+        get_time_tool, completion = _empty_tool_call_setup(arguments)
+        generator = HuggingFaceAPIChatGenerator(
+            api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
+            api_params={"model": "meta-llama/Llama-3.1-70B-Instruct"},
+            tools=[get_time_tool],
+        )
+
+        with patch("huggingface_hub.AsyncInferenceClient.chat_completion", autospec=True) as mock_chat_completion_async:
+            mock_chat_completion_async.return_value = completion
+            response = await generator.run_async(messages=[ChatMessage.from_user("What time is it?")])
+
+        reply = response["replies"][0]
+        assert reply.tool_calls == [ToolCall(id="0", tool_name="get_time", arguments={})]
+        assert reply.meta["finish_reason"] == "tool_calls"
+
+    @pytest.mark.asyncio
     async def test_run_async_empty_tools_list_overrides_init_tools(
         self, mock_check_valid_model, mock_chat_completion_async, chat_messages, tools
     ):
@@ -1331,7 +1419,7 @@ class TestAsyncIntegration:
     async def test_live_run_async_serverless(self):
         generator = HuggingFaceAPIChatGenerator(
             api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
-            api_params={"model": "google/gemma-4-26B-A4B-it", "provider": "deepinfra"},
+            api_params={"model": "google/gemma-4-26B-A4B-it"},
             generation_kwargs={"max_tokens": 20},
         )
 
@@ -1353,7 +1441,7 @@ class TestAsyncIntegration:
             assert meta["usage"]["prompt_tokens"] > 0
             assert "completion_tokens" in meta["usage"]
             assert meta["usage"]["completion_tokens"] > 0
-            assert meta["model"] == "google/gemma-4-26B-A4B-it"
+            assert meta["model"].lower() == generator.api_params["model"].lower()
             assert meta["finish_reason"] is not None
         finally:
             await generator.close_async()

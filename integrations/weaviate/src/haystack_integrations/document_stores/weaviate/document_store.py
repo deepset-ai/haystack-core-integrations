@@ -11,14 +11,13 @@ from dataclasses import asdict
 from typing import Any, NoReturn
 from urllib.parse import urlparse
 
+import weaviate
 from haystack import logging
 from haystack.core.serialization import default_from_dict, default_to_dict
 from haystack.dataclasses.document import Document
 from haystack.document_stores.errors import DocumentStoreError, DuplicateDocumentError
 from haystack.document_stores.types.policy import DuplicatePolicy
 from haystack.utils.misc import _normalize_metadata_field_name
-
-import weaviate
 from weaviate.collections.classes.aggregate import (
     GroupByAggregate,
     Metrics,
@@ -239,6 +238,21 @@ class WeaviateDocumentStore:
             "properties", DOCUMENT_COLLECTION_PROPERTIES
         )
 
+    def _settings_for_new_collection(self) -> dict[str, Any]:
+        """
+        Returns the settings used to create the collection when it doesn't exist yet.
+
+        Weaviate 1.40+ only creates a vector index when the collection asks for one, so documents with embeddings
+        can't be written to a collection created from settings without any vector configuration. In that case
+        we set `vectorizer` to `none`, which is enough for Weaviate to create the index and matches how the
+        store works, as the embeddings come from Haystack. Naming an index type instead would override the
+        server's default one and fail on servers that don't allow it.
+        """
+        vector_keys = ("vectorizer", "vectorIndexType", "vectorIndexConfig", "vectorConfig")
+        if any(key in self._collection_settings for key in vector_keys):
+            return self._collection_settings
+        return {**self._collection_settings, "vectorizer": "none"}
+
     def _connection_params(self) -> weaviate.connect.base.ConnectionParams | None:
         """
         Build the connection parameters for a custom, local or Docker deployment.
@@ -338,7 +352,7 @@ class WeaviateDocumentStore:
         self._client.connect()
 
         if not self._client.collections.exists(self._collection_settings["class"]):
-            self._client.collections.create_from_dict(self._collection_settings)
+            self._client.collections.create_from_dict(self._settings_for_new_collection())
 
         return self._client
 
@@ -377,7 +391,7 @@ class WeaviateDocumentStore:
         await self._async_client.connect()
 
         if not await self._async_client.collections.exists(self._collection_settings["class"]):
-            await self._async_client.collections.create_from_dict(self._collection_settings)
+            await self._async_client.collections.create_from_dict(self._settings_for_new_collection())
 
         return self._async_client
 
@@ -1058,7 +1072,15 @@ class WeaviateDocumentStore:
         Note: ``NOT`` over the ``contains`` operator is translated to Weaviate's
         native ``NOT``, which requires Weaviate 1.33 or later.
 
+        Note: With the default `word` tokenization, filters on `content` with `==`, `!=`, `in` and
+        `not in` don't test exact equality or match a phrase: `==` matches documents whose content contains
+        all the words of the value, in any order, ignoring case and punctuation, so `"New York"` also matches
+        `"York and New Jersey"`. `in` matches each of its values the same way. `!=` and `not in` exclude
+        documents whose content contains any of the words. Filters on `content` are useful to select documents
+        containing words; for relevance-ranked text search, use a retriever.
+
         :param filters: The filters to apply to the document list.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
         :returns: A list of Documents that match the given filters.
         """
         validate_filters(filters)
@@ -1084,7 +1106,15 @@ class WeaviateDocumentStore:
         Note: ``NOT`` over the ``contains`` operator is translated to Weaviate's
         native ``NOT``, which requires Weaviate 1.33 or later.
 
+        Note: With the default `word` tokenization, filters on `content` with `==`, `!=`, `in` and
+        `not in` don't test exact equality or match a phrase: `==` matches documents whose content contains
+        all the words of the value, in any order, ignoring case and punctuation, so `"New York"` also matches
+        `"York and New Jersey"`. `in` matches each of its values the same way. `!=` and `not in` exclude
+        documents whose content contains any of the words. Filters on `content` are useful to select documents
+        containing words; for relevance-ranked text search, use a retriever.
+
         :param filters: The filters to apply to the document list.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
         :returns: A list of Documents that match the given filters.
         """
         validate_filters(filters)
@@ -1429,7 +1459,9 @@ class WeaviateDocumentStore:
         Deletes all documents that match the provided filters.
 
         :param filters: The filters to apply to select documents for deletion.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match words, not exact values, so they also select documents whose content
+            contains the words of the value within longer text, in any order. See `filter_documents` for details.
         :returns: The number of documents deleted.
         """
         validate_filters(filters)
@@ -1456,7 +1488,9 @@ class WeaviateDocumentStore:
         Asynchronously deletes all documents that match the provided filters.
 
         :param filters: The filters to apply to select documents for deletion.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match words, not exact values, so they also select documents whose content
+            contains the words of the value within longer text, in any order. See `filter_documents` for details.
         :returns: The number of documents deleted.
         """
         validate_filters(filters)
@@ -1484,7 +1518,9 @@ class WeaviateDocumentStore:
         Updates the metadata of all documents that match the provided filters.
 
         :param filters: The filters to apply to select documents for updating.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match words, not exact values, so they also select documents whose content
+            contains the words of the value within longer text, in any order. See `filter_documents` for details.
         :param meta: The metadata fields to update. These will be merged with existing metadata.
         :returns: The number of documents updated.
         """
@@ -1556,7 +1592,9 @@ class WeaviateDocumentStore:
         Asynchronously updates the metadata of all documents that match the provided filters.
 
         :param filters: The filters to apply to select documents for updating.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match words, not exact values, so they also select documents whose content
+            contains the words of the value within longer text, in any order. See `filter_documents` for details.
         :param meta: The metadata fields to update. These will be merged with existing metadata.
         :returns: The number of documents updated.
         """

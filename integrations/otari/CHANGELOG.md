@@ -1,5 +1,19 @@
 # Changelog
 
+## [integrations/otari-v3.1.0] - 2026-12-17
+
+### 🚀 Features
+
+- *(otari)* Add model discovery, web tools, spend attribution and routing metadata (#4492)
+
+
+## [integrations/otari-v3.0.0] - 2026-12-03
+
+### 🧹 Chores
+
+- [**breaking**] Otari - change default model from gpt-5-mini to gpt-6.1-terra (#4364)
+
+
 ## [integrations/otari-v2.0.0] - 2026-10-16
 
 ### 🧹 Chores

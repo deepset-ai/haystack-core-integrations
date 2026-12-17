@@ -509,8 +509,42 @@ class TestWeaviateDocumentStoreSerde:
         # Verify collection is created
         mock_client.collections.exists.assert_called_once_with("My_collection")
         mock_client.collections.create_from_dict.assert_called_once_with(
-            {"class": "My_collection", "properties": DOCUMENT_COLLECTION_PROPERTIES}
+            {"class": "My_collection", "properties": DOCUMENT_COLLECTION_PROPERTIES, "vectorizer": "none"}
         )
+
+    @pytest.mark.asyncio
+    @patch("haystack_integrations.document_stores.weaviate.document_store.weaviate.WeaviateAsyncClient")
+    async def test_connection_async(self, mock_weaviate_async_client_class):
+        mock_client = MagicMock()
+        mock_client.connect = AsyncMock()
+        mock_client.collections.exists = AsyncMock(return_value=False)
+        mock_client.collections.create_from_dict = AsyncMock()
+        mock_weaviate_async_client_class.return_value = mock_client
+        ds = WeaviateDocumentStore(url="http://localhost:8080", collection_settings={"class": "My_collection"})
+
+        await ds.async_client
+
+        mock_client.collections.exists.assert_awaited_once_with("My_collection")
+        mock_client.collections.create_from_dict.assert_awaited_once_with(
+            {"class": "My_collection", "properties": DOCUMENT_COLLECTION_PROPERTIES, "vectorizer": "none"}
+        )
+
+    @pytest.mark.parametrize(
+        "vector_settings",
+        [
+            {"vectorizer": "text2vec-openai"},
+            {"vectorIndexType": "flat"},
+            {"vectorIndexConfig": {"distance": "dot"}},
+            {"vectorConfig": {"default": {"vectorizer": {"none": {}}, "vectorIndexType": "hnsw"}}},
+        ],
+    )
+    def test_settings_for_new_collection_keeps_explicit_vector_settings(self, vector_settings):
+        document_store = WeaviateDocumentStore(collection_settings={"class": "My_collection", **vector_settings})
+        assert document_store._settings_for_new_collection() == {
+            "class": "My_collection",
+            "properties": DOCUMENT_COLLECTION_PROPERTIES,
+            **vector_settings,
+        }
 
     @patch("haystack_integrations.document_stores.weaviate.document_store.weaviate")
     def test_to_dict(self, _mock_weaviate, monkeypatch):

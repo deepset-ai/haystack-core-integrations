@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import math
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -615,13 +616,20 @@ class TestQdrantDocumentStoreUnit:
         assert document_store._client is None
 
     @pytest.mark.parametrize(
-        "method_name, query_kwargs",
+        "method_name, query_kwargs, scale_score, expected_score",
         [
-            ("_query_by_embedding", {"query_embedding": [0.1] * 768}),
-            ("_query_by_sparse", {"query_sparse_embedding": SparseEmbedding(indices=[0], values=[0.1])}),
+            ("_query_by_embedding", {"query_embedding": [0.1] * 768}, True, 0.75),
+            ("_query_by_embedding", {"query_embedding": [0.1] * 768}, False, 0.5),
+            # sparse vectors are compared with dot product, whatever the dense `similarity` is
+            (
+                "_query_by_sparse",
+                {"query_sparse_embedding": SparseEmbedding(indices=[0], values=[0.1])},
+                True,
+                pytest.approx(1 / (1 + math.exp(-0.5 / 100))),
+            ),
+            ("_query_by_sparse", {"query_sparse_embedding": SparseEmbedding(indices=[0], values=[0.1])}, False, 0.5),
         ],
     )
-    @pytest.mark.parametrize("scale_score, expected_score", [(True, 0.75), (False, 0.5)])
     def test_query_with_group_by_scale_score(self, method_name, query_kwargs, scale_score, expected_score):
         document_store = QdrantDocumentStore(location=":memory:", similarity="cosine", use_sparse_embeddings=True)
         mock_client = MagicMock()
@@ -632,6 +640,70 @@ class TestQdrantDocumentStoreUnit:
         result = getattr(document_store, method_name)(**query_kwargs, group_by="meta.group", scale_score=scale_score)
 
         assert [doc.score for doc in result] == [expected_score]
+
+    def test_query_by_embedding_scale_score_l2_keeps_closer_documents_higher(self):
+        document_store = QdrantDocumentStore(location=":memory:", embedding_dim=2, similarity="l2")
+        document_store.write_documents(
+            [
+                Document(id="near", content="near", embedding=[1.0, 0.0]),
+                Document(id="mid", content="mid", embedding=[0.0, 1.0]),
+                Document(id="far", content="far", embedding=[-1.0, 0.0]),
+            ]
+        )
+
+        raw = document_store._query_by_embedding(query_embedding=[1.0, 0.0], top_k=3)
+        scaled = document_store._query_by_embedding(query_embedding=[1.0, 0.0], top_k=3, scale_score=True)
+
+        assert [doc.id for doc in raw] == [doc.id for doc in scaled] == ["near", "mid", "far"]
+        scores = [doc.score for doc in scaled]
+        assert scores == sorted(scores, reverse=True)
+        assert scores[0] == pytest.approx(1.0)
+        assert all(0 < score <= 1 for score in scores)
+
+    @pytest.mark.parametrize("similarity", ["cosine", "dot_product", "l2"])
+    def test_query_by_sparse_scale_score_uses_dot_product(self, similarity):
+        document_store = QdrantDocumentStore(
+            location=":memory:", embedding_dim=2, similarity=similarity, use_sparse_embeddings=True
+        )
+        document_store.write_documents(
+            [
+                Document(
+                    id="a",
+                    content="a",
+                    embedding=[1.0, 0.0],
+                    sparse_embedding=SparseEmbedding(indices=[0, 1], values=[10.0, 8.0]),
+                )
+            ]
+        )
+
+        result = document_store._query_by_sparse(
+            query_sparse_embedding=SparseEmbedding(indices=[0, 1], values=[1.0, 1.0]), top_k=1, scale_score=True
+        )
+
+        assert [doc.score for doc in result] == [pytest.approx(1 / (1 + math.exp(-18.0 / 100)))]
+
+    @pytest.mark.parametrize(
+        ("group_by", "prefetch_limit", "expected_limit"),
+        [(None, 50, 50), ("meta.group", 50, 50), (None, None, 30), ("meta.group", None, None)],
+    )
+    def test_query_hybrid_sets_prefetch_limit(self, group_by, prefetch_limit, expected_limit):
+        document_store = QdrantDocumentStore(location=":memory:", use_sparse_embeddings=True)
+        mock_client = MagicMock()
+        mock_client.query_points.return_value.points = []
+        mock_client.query_points_groups.return_value.groups = []
+        document_store._client = mock_client
+
+        document_store._query_hybrid(
+            query_embedding=[0.1] * 768,
+            query_sparse_embedding=SparseEmbedding(indices=[0], values=[0.1]),
+            top_k=15,
+            group_by=group_by,
+            prefetch_limit=prefetch_limit,
+        )
+
+        client_method = mock_client.query_points_groups if group_by else mock_client.query_points
+        prefetch_limits = [prefetch.limit for prefetch in client_method.call_args.kwargs["prefetch"]]
+        assert prefetch_limits == [expected_limit, expected_limit]
 
     def test_write_documents_progress_bar_counts_documents(self):
         document_store = QdrantDocumentStore(location=":memory:", write_batch_size=2)
@@ -773,6 +845,35 @@ class TestQdrantDocumentStore(
         for document in results:
             assert document.sparse_embedding
             assert document.embedding
+
+    def test_query_hybrid_prefetch_limit(self):
+        # The sparse and dense rankings are reversed, so their top 10 candidates don't overlap
+        # and a prefetch limit of 10 caps the fused results at 20.
+        document_store = QdrantDocumentStore(
+            location=":memory:", embedding_dim=2, use_sparse_embeddings=True, progress_bar=False
+        )
+        docs = [
+            Document(
+                content=f"doc {i}",
+                sparse_embedding=SparseEmbedding(indices=[0], values=[float(40 - i)]),
+                embedding=[float(i + 1), 1.0],
+            )
+            for i in range(40)
+        ]
+        document_store.write_documents(docs)
+
+        query_sparse_embedding = SparseEmbedding(indices=[0], values=[1.0])
+        query_embedding = [1.0, 0.0]
+
+        results = document_store._query_hybrid(
+            query_sparse_embedding=query_sparse_embedding, query_embedding=query_embedding, top_k=30
+        )
+        assert len(results) == 30
+
+        results = document_store._query_hybrid(
+            query_sparse_embedding=query_sparse_embedding, query_embedding=query_embedding, top_k=30, prefetch_limit=10
+        )
+        assert len(results) == 20
 
     def test_query_hybrid_fail_without_sparse_embedding(self, document_store):
         sparse_embedding = SparseEmbedding(indices=[0, 1, 2, 3], values=[0.1, 0.8, 0.05, 0.33])

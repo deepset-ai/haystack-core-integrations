@@ -9,6 +9,7 @@ from unittest import mock
 
 import pytest
 from haystack.dataclasses import Document
+from haystack.document_stores.types import DuplicatePolicy
 from haystack.testing.document_store import TEST_EMBEDDING_1
 from haystack.testing.document_store_async import (
     CountDocumentsAsyncTest,
@@ -43,6 +44,18 @@ class TestDocumentStoreAsyncUnit:
             store = ChromaDocumentStore(host="localhost", port=8000, client_settings={"foo": "bar"})
             with pytest.raises(ValueError, match="Invalid client_settings"):
                 await store._ensure_initialized_async()
+
+    async def test_write_documents_async_skip_looks_up_each_id_once(self):
+        store = ChromaDocumentStore(host="localhost", port=8000)
+        collection = mock.AsyncMock()
+        collection.get.return_value = {"ids": []}
+        store._async_collection = collection
+        store._ensure_initialized_async = mock.AsyncMock()  # type: ignore[method-assign]
+        docs = [Document(content="refund policy"), Document(content="shipping"), Document(content="refund policy")]
+
+        assert await store.write_documents_async(docs, policy=DuplicatePolicy.SKIP) == 2
+        collection.get.assert_awaited_once_with(ids=[docs[0].id, docs[1].id])
+        assert collection.add.await_count == 2
 
 
 @pytest.mark.skipif(
@@ -111,6 +124,17 @@ class TestDocumentStoreAsync(
         assert await document_store.count_documents_async() == 1
 
     # ── Chroma-specific tests (not covered by mixins) ──────────────────────
+
+    @pytest.mark.parametrize("new_meta", [{"lang": "de"}, {}], ids=["replace-one-key", "clear-all-keys"])
+    async def test_write_documents_async_overwrite_replaces_meta(self, document_store: ChromaDocumentStore, new_meta):
+        original = Document(id="1", content="old", meta={"lang": "en", "draft": True})
+        replacement = Document(id="1", content="new", meta=new_meta)
+        await document_store.write_documents_async([original])
+        await document_store.write_documents_async([replacement], policy=DuplicatePolicy.OVERWRITE)
+
+        [stored] = await document_store.filter_documents_async()
+        assert stored.content == replacement.content
+        assert stored.meta == new_meta
 
     async def test_client_settings_applied_async(self):
         store = ChromaDocumentStore(
@@ -183,6 +207,46 @@ class TestDocumentStoreAsync(
         result_empty_filters = await document_store.search_embeddings_async([query_embedding], filters={}, top_k=2)
         assert len(result_empty_filters) == 1
         assert len(result_empty_filters[0]) == 2
+
+    @pytest.mark.parametrize(
+        ("distance_function", "expected_scores"), [("l2", [0.5, 1 / 3]), ("cosine", [1.0, 0.0]), ("ip", [2.0, 0.0])]
+    )
+    async def test_search_async_scores_closer_documents_higher(
+        self, fixed_embedding_function, distance_function, expected_scores
+    ):
+        with mock.patch(
+            "haystack_integrations.document_stores.chroma.document_store.get_embedding_function"
+        ) as get_func:
+            get_func.return_value = fixed_embedding_function
+            store = ChromaDocumentStore(
+                collection_name=f"{uuid.uuid1()}-async",
+                distance_function=distance_function,
+                host="localhost",
+                port=8000,
+            )
+        await store.write_documents_async([Document(id="near", content="near"), Document(id="far", content="far")])
+
+        results = (await store.search_embeddings_async([[1.0, 0.0, 0.0]], top_k=2))[0]
+
+        assert [doc.id for doc in results] == ["near", "far"]
+        assert [doc.score for doc in results] == pytest.approx(expected_scores)
+        assert (await store.search_async(["query"], top_k=2))[0] == results
+
+    async def test_search_async_scores_with_the_distance_function_of_an_existing_collection(self):
+        collection_name = f"{uuid.uuid1()}-async"
+        documents = [
+            Document(id="near", content="near", embedding=[1.0, 0.0, 0.0]),
+            Document(id="far", content="far", embedding=[0.0, 0.0, 1.0]),
+        ]
+        await ChromaDocumentStore(
+            collection_name=collection_name, distance_function="cosine", host="localhost", port=8000
+        ).write_documents_async(documents)
+
+        # the collection keeps its "cosine" distance function, the default "l2" is ignored
+        store = ChromaDocumentStore(collection_name=collection_name, host="localhost", port=8000)
+        results = (await store.search_embeddings_async([[1.0, 0.0, 0.0]], top_k=2))[0]
+
+        assert [doc.score for doc in results] == pytest.approx([1.0, 0.0])
 
     # ── Chroma-specific error cases for metadata operations ─────────────────
 

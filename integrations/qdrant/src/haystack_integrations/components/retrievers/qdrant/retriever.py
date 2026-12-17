@@ -61,7 +61,7 @@ class QdrantEmbeddingRetriever:
         :param document_store: An instance of QdrantDocumentStore.
         :param filters: A dictionary with filters to narrow down the search space.
         :param top_k: The maximum number of documents to retrieve. If using `group_by` parameters, maximum number of
-             groups to return.
+             groups to return. Zero returns an empty list.
         :param scale_score: Whether to scale the scores of the retrieved documents or not.
         :param return_embedding: Whether to return the embedding of the retrieved Documents.
         :param filter_policy: Policy to determine how filters are applied.
@@ -164,7 +164,7 @@ class QdrantEmbeddingRetriever:
         :param query_embedding: Embedding of the query.
         :param filters: A dictionary with filters to narrow down the search space.
         :param top_k: The maximum number of documents to return. If using `group_by` parameters, maximum number of
-             groups to return.
+             groups to return. Zero returns an empty list.
         :param scale_score: Whether to scale the scores of the retrieved documents or not.
         :param return_embedding: Whether to return the embedding of the retrieved Documents.
         :param score_threshold: A minimal score threshold for the result.
@@ -180,10 +180,14 @@ class QdrantEmbeddingRetriever:
             filter_policy=self._filter_policy, init_filters=self._filters, runtime_filters=filters
         )
 
+        top_k = self._top_k if top_k is None else top_k
+        if top_k == 0:
+            return {"documents": []}
+
         docs = self._document_store._query_by_embedding(
             query_embedding=query_embedding,
             filters=filters,
-            top_k=top_k or self._top_k,
+            top_k=top_k,
             scale_score=scale_score if scale_score is not None else self._scale_score,
             return_embedding=return_embedding if return_embedding is not None else self._return_embedding,
             score_threshold=score_threshold if score_threshold is not None else self._score_threshold,
@@ -211,7 +215,7 @@ class QdrantEmbeddingRetriever:
         :param query_embedding: Embedding of the query.
         :param filters: A dictionary with filters to narrow down the search space.
         :param top_k: The maximum number of documents to return. If using `group_by` parameters, maximum number of
-             groups to return.
+             groups to return. Zero returns an empty list.
         :param scale_score: Whether to scale the scores of the retrieved documents or not.
         :param return_embedding: Whether to return the embedding of the retrieved Documents.
         :param score_threshold: A minimal score threshold for the result.
@@ -227,10 +231,14 @@ class QdrantEmbeddingRetriever:
             filter_policy=self._filter_policy, init_filters=self._filters, runtime_filters=filters
         )
 
+        top_k = self._top_k if top_k is None else top_k
+        if top_k == 0:
+            return {"documents": []}
+
         docs = await self._document_store._query_by_embedding_async(
             query_embedding=query_embedding,
             filters=filters,
-            top_k=top_k or self._top_k,
+            top_k=top_k,
             scale_score=scale_score if scale_score is not None else self._scale_score,
             return_embedding=return_embedding if return_embedding is not None else self._return_embedding,
             score_threshold=score_threshold if score_threshold is not None else self._score_threshold,
@@ -286,7 +294,7 @@ class QdrantSparseEmbeddingRetriever:
         :param document_store: An instance of QdrantDocumentStore.
         :param filters: A dictionary with filters to narrow down the search space.
         :param top_k: The maximum number of documents to retrieve. If using `group_by` parameters, maximum number of
-             groups to return.
+             groups to return. Zero returns an empty list.
         :param scale_score: Whether to scale the scores of the retrieved documents or not.
         :param return_embedding: Whether to return the sparse embedding of the retrieved Documents.
         :param filter_policy: Policy to determine how filters are applied. Defaults to "replace".
@@ -391,7 +399,7 @@ class QdrantSparseEmbeddingRetriever:
                         the `filter_policy` chosen at retriever initialization. See init method docstring for more
                         details.
         :param top_k: The maximum number of documents to return. If using `group_by` parameters, maximum number of
-             groups to return.
+             groups to return. Zero returns an empty list.
         :param scale_score: Whether to scale the scores of the retrieved documents or not.
         :param return_embedding: Whether to return the embedding of the retrieved Documents.
         :param score_threshold: A minimal score threshold for the result.
@@ -410,10 +418,14 @@ class QdrantSparseEmbeddingRetriever:
             filter_policy=self._filter_policy, init_filters=self._filters, runtime_filters=filters
         )
 
+        top_k = self._top_k if top_k is None else top_k
+        if top_k == 0:
+            return {"documents": []}
+
         docs = self._document_store._query_by_sparse(
             query_sparse_embedding=query_sparse_embedding,
             filters=filters,
-            top_k=top_k or self._top_k,
+            top_k=top_k,
             scale_score=scale_score if scale_score is not None else self._scale_score,
             return_embedding=return_embedding if return_embedding is not None else self._return_embedding,
             score_threshold=score_threshold if score_threshold is not None else self._score_threshold,
@@ -443,7 +455,7 @@ class QdrantSparseEmbeddingRetriever:
                         the `filter_policy` chosen at retriever initialization. See init method docstring for more
                         details.
         :param top_k: The maximum number of documents to return. If using `group_by` parameters, maximum number of
-             groups to return.
+             groups to return. Zero returns an empty list.
         :param scale_score: Whether to scale the scores of the retrieved documents or not.
         :param return_embedding: Whether to return the embedding of the retrieved Documents.
         :param score_threshold: A minimal score threshold for the result.
@@ -462,10 +474,14 @@ class QdrantSparseEmbeddingRetriever:
             filter_policy=self._filter_policy, init_filters=self._filters, runtime_filters=filters
         )
 
+        top_k = self._top_k if top_k is None else top_k
+        if top_k == 0:
+            return {"documents": []}
+
         docs = await self._document_store._query_by_sparse_async(
             query_sparse_embedding=query_sparse_embedding,
             filters=filters,
-            top_k=top_k or self._top_k,
+            top_k=top_k,
             scale_score=scale_score if scale_score is not None else self._scale_score,
             return_embedding=return_embedding if return_embedding is not None else self._return_embedding,
             score_threshold=score_threshold if score_threshold is not None else self._score_threshold,
@@ -522,6 +538,7 @@ class QdrantHybridRetriever:
         group_size: int | None = None,
         rrf_k: int | None = None,
         rrf_weights: list[float] | None = None,
+        prefetch_limit: int | None = None,
     ) -> None:
         """
         Create a QdrantHybridRetriever component.
@@ -529,7 +546,7 @@ class QdrantHybridRetriever:
         :param document_store: An instance of QdrantDocumentStore.
         :param filters: A dictionary with filters to narrow down the search space.
         :param top_k: The maximum number of documents to retrieve. If using `group_by` parameters, maximum number of
-             groups to return.
+             groups to return. Zero returns an empty list.
         :param return_embedding: Whether to return the embeddings of the retrieved Documents.
         :param filter_policy: Policy to determine how filters are applied.
         :param score_threshold: A minimal score threshold for the result.
@@ -546,6 +563,8 @@ class QdrantHybridRetriever:
         :param rrf_weights: Per-prefetch weights for RRF fusion — `[sparse_weight, dense_weight]`.
             See https://qdrant.tech/documentation/search/hybrid-queries/#setting-rrf-weights.
             Requires Qdrant server >= 1.17.0.
+        :param prefetch_limit: Maximum number of candidates that each prefetch (sparse and dense) passes to RRF fusion.
+            If `None`, defaults to `2 * top_k`. With `group_by`, `None` leaves the limit to Qdrant.
 
         :raises ValueError: If 'document_store' is not an instance of QdrantDocumentStore.
         """
@@ -566,6 +585,7 @@ class QdrantHybridRetriever:
         self._group_size = group_size
         self._rrf_k = rrf_k
         self._rrf_weights = rrf_weights
+        self._prefetch_limit = prefetch_limit
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -586,6 +606,7 @@ class QdrantHybridRetriever:
             group_size=self._group_size,
             rrf_k=self._rrf_k,
             rrf_weights=self._rrf_weights,
+            prefetch_limit=self._prefetch_limit,
         )
 
     @classmethod
@@ -632,6 +653,7 @@ class QdrantHybridRetriever:
         group_size: int | None = None,
         rrf_k: int | None = None,
         rrf_weights: list[float] | None = None,
+        prefetch_limit: int | None = None,
     ) -> dict[str, list[Document]]:
         """
         Run the Hybrid Retriever on the given input data.
@@ -642,7 +664,7 @@ class QdrantHybridRetriever:
                         the `filter_policy` chosen at retriever initialization. See init method docstring for more
                         details.
         :param top_k: The maximum number of documents to return. If using `group_by` parameters, maximum number of
-             groups to return.
+             groups to return. Zero returns an empty list.
         :param return_embedding: Whether to return the embedding of the retrieved Documents.
         :param score_threshold: A minimal score threshold for the result.
             The threshold is applied to the fused Reciprocal Rank Fusion (RRF) scores, so only documents with a
@@ -658,6 +680,7 @@ class QdrantHybridRetriever:
         :param rrf_weights: Override the init-time `rrf_weights` for this run.
             See https://qdrant.tech/documentation/search/hybrid-queries/#setting-rrf-weights.
             Requires Qdrant server >= 1.17.0.
+        :param prefetch_limit: Override the init-time `prefetch_limit` for this run.
         :returns:
             The retrieved documents.
 
@@ -667,17 +690,22 @@ class QdrantHybridRetriever:
             filter_policy=self._filter_policy, init_filters=self._filters, runtime_filters=filters
         )
 
+        top_k = self._top_k if top_k is None else top_k
+        if top_k == 0:
+            return {"documents": []}
+
         docs = self._document_store._query_hybrid(
             query_embedding=query_embedding,
             query_sparse_embedding=query_sparse_embedding,
             filters=filters,
-            top_k=top_k or self._top_k,
+            top_k=top_k,
             return_embedding=return_embedding if return_embedding is not None else self._return_embedding,
             score_threshold=score_threshold if score_threshold is not None else self._score_threshold,
             group_by=group_by or self._group_by,
             group_size=group_size or self._group_size,
             rrf_k=rrf_k if rrf_k is not None else self._rrf_k,
             rrf_weights=rrf_weights if rrf_weights is not None else self._rrf_weights,
+            prefetch_limit=prefetch_limit if prefetch_limit is not None else self._prefetch_limit,
         )
 
         return {"documents": docs}
@@ -695,6 +723,7 @@ class QdrantHybridRetriever:
         group_size: int | None = None,
         rrf_k: int | None = None,
         rrf_weights: list[float] | None = None,
+        prefetch_limit: int | None = None,
     ) -> dict[str, list[Document]]:
         """
         Asynchronously run the Hybrid Retriever on the given input data.
@@ -705,7 +734,7 @@ class QdrantHybridRetriever:
                         the `filter_policy` chosen at retriever initialization. See init method docstring for more
                         details.
         :param top_k: The maximum number of documents to return. If using `group_by` parameters, maximum number of
-             groups to return.
+             groups to return. Zero returns an empty list.
         :param return_embedding: Whether to return the embedding of the retrieved Documents.
         :param score_threshold: A minimal score threshold for the result.
             The threshold is applied to the fused Reciprocal Rank Fusion (RRF) scores, so only documents with a
@@ -721,6 +750,7 @@ class QdrantHybridRetriever:
         :param rrf_weights: Override the init-time `rrf_weights` for this run.
             See https://qdrant.tech/documentation/search/hybrid-queries/#setting-rrf-weights.
             Requires Qdrant server >= 1.17.0.
+        :param prefetch_limit: Override the init-time `prefetch_limit` for this run.
         :returns:
             The retrieved documents.
 
@@ -730,17 +760,22 @@ class QdrantHybridRetriever:
             filter_policy=self._filter_policy, init_filters=self._filters, runtime_filters=filters
         )
 
+        top_k = self._top_k if top_k is None else top_k
+        if top_k == 0:
+            return {"documents": []}
+
         docs = await self._document_store._query_hybrid_async(
             query_embedding=query_embedding,
             query_sparse_embedding=query_sparse_embedding,
             filters=filters,
-            top_k=top_k or self._top_k,
+            top_k=top_k,
             return_embedding=return_embedding if return_embedding is not None else self._return_embedding,
             score_threshold=score_threshold if score_threshold is not None else self._score_threshold,
             group_by=group_by or self._group_by,
             group_size=group_size or self._group_size,
             rrf_k=rrf_k if rrf_k is not None else self._rrf_k,
             rrf_weights=rrf_weights if rrf_weights is not None else self._rrf_weights,
+            prefetch_limit=prefetch_limit if prefetch_limit is not None else self._prefetch_limit,
         )
 
         return {"documents": docs}

@@ -1,5 +1,52 @@
 # Changelog
 
+## [integrations/mcp-v3.1.0] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- MCP - follow next_cursor when listing tools (#4455)
+
+
+## [integrations/mcp-v3.0.1] - 2026-12-11
+
+### 🐛 Bug Fixes
+
+- MCP - do not wrap MCPInvocationError a second time in MCPTool (#4435)
+
+### 📚 Documentation
+
+- Fix import paths in docstring usage examples (#4394)
+
+### 🧪 Testing
+
+- *(mcp)* Clean up workers after simulated shutdown failures (#4381)
+
+
+## [integrations/mcp-v3.0.0] - 2026-12-08
+
+### 🚀 Features
+
+- Feat!MCP - require issuer in OAuthConfig to pin the authorization server (#4407)
+
+### 🧪 Testing
+
+- *(mcp)* Improve HTTP connection error diagnostic coverage (#4333)
+
+
+## [integrations/mcp-v2.2.0] - 2026-11-25
+
+### 🚀 Features
+
+- Add tool_descriptions to MCPToolset to override server tool descriptions (#4331)
+
+
+## [integrations/mcp-v2.1.2] - 2026-11-16
+
+### 🐛 Bug Fixes
+
+- MCP - serialize `outputs_to_string` / `outputs_to_state` handlers in `MCPTool` (#4268)
+
+
 ## [integrations/mcp-v2.1.1] - 2026-10-23
 
 ### 🐛 Bug Fixes

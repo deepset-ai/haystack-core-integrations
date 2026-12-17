@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from haystack.dataclasses import ChatMessage, ChatRole, StreamingChunk
@@ -15,7 +15,7 @@ from haystack_integrations.components.generators.otari import OtariChatGenerator
 
 from .conftest import OTARI_API_BASE_URL, requires_api_key
 
-DEFAULT_MODEL = "openai:gpt-5-mini"
+DEFAULT_MODEL = "openai:gpt-6.1-terra"
 
 
 @pytest.fixture
@@ -24,9 +24,12 @@ def mock_async_chat_completion():
     with patch(
         "openai.resources.chat.completions.AsyncCompletions.create", new_callable=AsyncMock
     ) as mock_chat_completion_create:
-        mock_chat_completion_create.return_value = ChatCompletion(
+        response = Mock()
+        mock_chat_completion_create.return_value = response
+        response.headers = {}
+        response.parse.return_value = ChatCompletion(
             id="foo",
-            model="gpt-5-mini-2025-08-07",
+            model="gpt-6.1-terra",
             object="chat.completion",
             choices=[
                 Choice(
@@ -66,12 +69,43 @@ class TestOtariChatGeneratorAsync:
         assert kwargs["model"] == DEFAULT_MODEL
         assert kwargs["max_tokens"] == 10
         assert kwargs["temperature"] == 0.5
+        assert "stream_options" not in kwargs
 
         assert len(response["replies"]) == 1
         reply = response["replies"][0]
         assert isinstance(reply, ChatMessage)
         assert reply.text == "Hello world!"
         assert reply.meta["usage"]["cost_usd"] == "0.000279"
+
+    @pytest.mark.parametrize(
+        ("model", "use_tools", "generation_kwargs", "expected_reasoning_effort"),
+        [
+            ("openai:gpt-6.1-terra", True, {}, "none"),
+            ("openai/gpt-6.1-terra", True, {}, "none"),
+            ("openai:gpt-6.1-terra", True, {"reasoning_effort": "low"}, "low"),
+            ("openai:gpt-6.1-terra", False, {}, None),
+            ("openai:gpt-4.1", True, {}, None),
+        ],
+    )
+    async def test_run_async_reasoning_effort_default_with_tools(
+        self,
+        chat_messages,
+        tools,
+        mock_async_chat_completion,
+        monkeypatch,
+        model,
+        use_tools,
+        generation_kwargs,
+        expected_reasoning_effort,
+    ):
+        monkeypatch.setenv("OTARI_API_KEY", "fake-api-key")
+        component = OtariChatGenerator(model=model)
+        await component.run_async(
+            chat_messages, tools=tools if use_tools else None, generation_kwargs=generation_kwargs
+        )
+
+        _, kwargs = mock_async_chat_completion.call_args
+        assert kwargs.get("reasoning_effort") == expected_reasoning_effort
 
     @requires_api_key
     @pytest.mark.integration
@@ -82,7 +116,7 @@ class TestOtariChatGeneratorAsync:
         assert len(results["replies"]) == 1
         message = results["replies"][0]
         assert "Paris" in message.text
-        assert "gpt-5-mini" in message.meta["model"]
+        assert "gpt-6.1-terra" in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
     @requires_api_key
@@ -105,6 +139,7 @@ class TestOtariChatGeneratorAsync:
         tool_message = results["replies"][0]
         assert ChatMessage.is_from(tool_message, ChatRole.ASSISTANT)
         assert tool_message.meta["finish_reason"] == "tool_calls"
+        assert tool_message.meta["usage"]["total_tokens"] > 0
         tool_call = tool_message.tool_call
         assert tool_call.id
         assert tool_call.tool_name == "weather"

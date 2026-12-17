@@ -341,6 +341,43 @@ class TestVespaDocumentStoreIntegration(
         # about filter correctness.
         assert {doc.id for doc in received} == {doc.id for doc in expected}
 
+    @pytest.mark.parametrize(
+        ("operator", "value", "expected"),
+        [
+            ("==", "A Foo Document", ["A Foo Document"]),
+            ("!=", "A Foo Document", ["Another Bar Text", "Document about Foo, a guide"]),
+            ("in", ["A Foo Document", "missing text"], ["A Foo Document"]),
+            ("not in", ["A Foo Document"], ["Another Bar Text", "Document about Foo, a guide"]),
+            ("in", [], []),
+            ("not in", [], ["A Foo Document", "Another Bar Text", "Document about Foo, a guide"]),
+            # Documented limitation: a phrase inside a longer content also matches
+            ("==", "Foo Document", ["A Foo Document"]),
+        ],
+        ids=["eq", "ne", "in", "not_in", "in_empty", "not_in_empty", "eq_partial_phrase"],
+    )
+    def test_filter_documents_on_multi_word_content(self, document_store, operator, value, expected):
+        # `content` is indexed as text, so YQL `in` would never match a value of more than one word.
+        # The last document has the same words as "A Foo Document" in another order, so it must not match it.
+        document_store.write_documents(
+            [
+                Document(content="A Foo Document"),
+                Document(content="Another Bar Text"),
+                Document(content="Document about Foo, a guide"),
+            ]
+        )
+
+        result = document_store.filter_documents(filters={"field": "content", "operator": operator, "value": value})
+
+        assert sorted(doc.content for doc in result) == expected
+
+    def test_delete_by_filter_content_in_empty_list_deletes_nothing(self, document_store):
+        document_store.write_documents([Document(content="A Foo Document"), Document(content="Another Bar Text")])
+
+        deleted = document_store.delete_by_filter(filters={"field": "content", "operator": "in", "value": []})
+
+        assert deleted == 0
+        assert document_store.count_documents() == 2
+
     def test_write_documents(self, document_store):  # type:ignore[override]
         # The base `WriteDocumentsTest.test_write_documents` is abstract (raises NotImplementedError);
         # every DS integration must override it to declare its default duplicate-handling policy.
@@ -349,3 +386,11 @@ class TestVespaDocumentStoreIntegration(
         assert document_store.write_documents(docs) == 1
         with pytest.raises(DuplicateDocumentError):
             document_store.write_documents(docs, DuplicatePolicy.FAIL)
+
+    def test_get_documents_by_id_skips_missing_ids(self, document_store):
+        # Regression test for #3764: a 404 for a missing id must be skipped, not raised.
+        document_store.write_documents([Document(id="1", content="test doc")])
+
+        documents = document_store.get_documents_by_id(["1", "missing"])
+
+        assert [doc.id for doc in documents] == ["1"]

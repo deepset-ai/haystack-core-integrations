@@ -83,8 +83,8 @@ class SolrDocumentStore:
     Two things Solr cannot do:
 
     - `Document.sparse_embedding` is ignored, with a warning, because Solr has no sparse vector field.
-    - Comparing `content` with `==` is a phrase match against an analysed field rather than exact
-      string equality. Filter on a metadata field when exact matching matters.
+    - Filters on `content` with `==`, `!=`, `in` and `not in` are a phrase match against an analysed field
+      rather than exact string equality. Filter on a metadata field when exact matching matters.
     """
 
     def __init__(
@@ -99,6 +99,7 @@ class SolrDocumentStore:
         manage_schema: bool = True,
         config_set: str = "_default",
         vector_field_type_params: dict[str, Any] | None = None,
+        content_field_type: str = "text_general",
         auth: tuple[Secret, Secret] | tuple[str, str] | None = (
             Secret.from_env_var("SOLR_USERNAME", strict=False),
             Secret.from_env_var("SOLR_PASSWORD", strict=False),
@@ -134,6 +135,11 @@ class SolrDocumentStore:
         :param vector_field_type_params: extra attributes for the vector field type, for example
             `{"hnswM": 32}` on Solr 10 or `{"hnswMaxConnections": 32}` on Solr 9. Left unset by default
             because Solr 10 renamed these attributes without a compatibility shim.
+        :param content_field_type: Solr field type used when `manage_schema` creates the `content` field.
+            Choose a language-specific type such as `text_it`, `text_fr` or `text_de`, all defined in Solr's
+            `_default` configset, to get stemming and elision handling in BM25 retrieval. The type must
+            already exist in the core's schema. An existing `content` field keeps its type: changing it
+            requires a new core and reindexing.
         :param auth: username and password for basic authentication. Reads the `SOLR_USERNAME` and
             `SOLR_PASSWORD` environment variables by default. Pass `None` to disable authentication.
         :param verify_certs: whether to verify TLS certificates.
@@ -154,6 +160,7 @@ class SolrDocumentStore:
         self._manage_schema = manage_schema
         self._config_set = config_set
         self._vector_field_type_params = vector_field_type_params
+        self._content_field_type = content_field_type
         self._auth = auth
         self._verify_certs = verify_certs
         self._timeout = timeout
@@ -200,6 +207,7 @@ class SolrDocumentStore:
             manage_schema=self._manage_schema,
             config_set=self._config_set,
             vector_field_type_params=self._vector_field_type_params,
+            content_field_type=self._content_field_type,
             auth=auth,
             verify_certs=self._verify_certs,
             timeout=self._timeout,
@@ -280,6 +288,7 @@ class SolrDocumentStore:
             embedding_dim=self._embedding_dim,
             similarity_function=self._similarity_function,
             vector_field_type_params=self._vector_field_type_params,
+            content_field_type=self._content_field_type,
             existing_field_types={entry["name"] for entry in existing.get("fieldTypes", [])},
             existing_fields={entry["name"] for entry in existing.get("fields", [])},
             existing_dynamic_fields={entry["name"] for entry in existing.get("dynamicFields", [])},
@@ -305,6 +314,22 @@ class SolrDocumentStore:
                 f"the field is created, so use a different core or match the existing dimension."
             )
             raise SolrDocumentStoreConfigError(msg)
+
+    def _warn_on_content_field_type_mismatch(self, payload: dict[str, Any]) -> None:
+        """Warn when the core's `content` field already has a type other than `content_field_type`."""
+        fields = {entry["name"]: entry for entry in payload.get("schema", {}).get("fields", [])}
+        existing_type = fields.get(CONTENT_FIELD, {}).get("type")
+        if existing_type is not None and existing_type != self._content_field_type:
+            # A warning rather than an error: the store still works, and users who created the field
+            # themselves before `content_field_type` existed must not start failing.
+            logger.warning(
+                "Core '{core}' already has a 'content' field of type '{existing_type}', but this document "
+                "store is configured with content_field_type='{content_field_type}'. The existing field is "
+                "left unchanged, because changing its type requires reindexing. Use a new core to apply it.",
+                core=self._core,
+                existing_type=existing_type,
+                content_field_type=self._content_field_type,
+            )
 
     def _core_creation_params(self) -> dict[str, Any]:
         return {"action": "CREATE", "name": self._core, "configSet": self._config_set}
@@ -342,6 +367,7 @@ class SolrDocumentStore:
                 request("POST", f"{self._core}/config", json_body=self._disable_schemaless_payload())
             schema = request("GET", f"{self._core}/schema")
             self._verify_vector_field(schema)
+            self._warn_on_content_field_type_mismatch(schema)
             payload = self._pending_schema_payload(schema)
             if payload:
                 request("POST", f"{self._core}/schema", json_body=payload)
@@ -362,6 +388,7 @@ class SolrDocumentStore:
                 await request("POST", f"{self._core}/config", json_body=self._disable_schemaless_payload())
             schema = await request("GET", f"{self._core}/schema")
             self._verify_vector_field(schema)
+            self._warn_on_content_field_type_mismatch(schema)
             payload = self._pending_schema_payload(schema)
             if payload:
                 await request("POST", f"{self._core}/schema", json_body=payload)
@@ -454,6 +481,7 @@ class SolrDocumentStore:
         Returns how many documents match the given filters.
 
         :param filters: the filters to apply.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
         :returns: the number of matching documents.
         """
         self._ensure_initialized()
@@ -466,6 +494,7 @@ class SolrDocumentStore:
         Returns how many documents match the given filters.
 
         :param filters: the filters to apply.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
         :returns: the number of matching documents.
         """
         await self._ensure_initialized_async()
@@ -490,7 +519,11 @@ class SolrDocumentStore:
           nobody meant.
         - Because the value's Python type selects the Solr field, `{"field": "meta.page", "value": 100}`
           and `{"field": "meta.page", "value": "100"}` match different documents.
-        - `==` on `content` is a phrase match against an analysed field, not exact equality.
+        - `==`, `!=`, `in` and `not in` on `content` don't test exact equality: they match documents whose
+          content contains the value as a phrase, that is, the same words in the same order and next to each
+          other, ignoring case and punctuation. For example, `==` with the value `"Foo Document"` matches a
+          document with the content `"A foo document."`, and `!=` excludes it. Filters on `content` are useful to
+          select documents containing a phrase; for relevance-ranked text search, use a retriever.
 
         :param filters: the filters to apply to the document list.
         :returns: a list of Documents that match the given filters.
@@ -519,6 +552,7 @@ class SolrDocumentStore:
         See `filter_documents` for the supported operators and their caveats.
 
         :param filters: the filters to apply to the document list.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
         :returns: a list of Documents that match the given filters.
         :raises FilterError: if the filters are malformed, or compare a value Solr cannot order.
         """
@@ -595,13 +629,29 @@ class SolrDocumentStore:
     def _apply_duplicate_policy(
         documents: list[Document], policy: DuplicatePolicy, existing_ids: set[str]
     ) -> list[Document]:
+        # Solr overwrites by id, so an id repeated within the batch would silently keep the later copy.
+        # Treat a repeat like an id that already exists: FAIL rejects it, SKIP keeps the first copy.
+        seen_ids: set[str] = set()
         if policy == DuplicatePolicy.FAIL:
-            duplicates = sorted(document.id for document in documents if document.id in existing_ids)
+            duplicates: set[str] = set()
+            for document in documents:
+                if document.id in existing_ids or document.id in seen_ids:
+                    duplicates.add(document.id)
+                seen_ids.add(document.id)
             if duplicates:
-                msg = f"IDs '{', '.join(duplicates)}' already exist in the document store."
+                msg = (
+                    f"IDs '{', '.join(sorted(duplicates))}' already exist in the document store "
+                    "or are repeated in the batch."
+                )
                 raise DuplicateDocumentError(msg)
             return documents
-        return [document for document in documents if document.id not in existing_ids]
+        kept: list[Document] = []
+        for document in documents:
+            if document.id in existing_ids or document.id in seen_ids:
+                continue
+            seen_ids.add(document.id)
+            kept.append(document)
+        return kept
 
     def _resolve_policy(self, policy: DuplicatePolicy) -> DuplicatePolicy:
         # Solr overwrites by id by default; FAIL is the documented default for the other stores too.
@@ -751,6 +801,9 @@ class SolrDocumentStore:
         Deletes all documents matching the given filters.
 
         :param filters: the filters selecting the documents to delete.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match the value as a phrase, not exact equality, so they also select documents
+            whose content contains the value within longer text. See `filter_documents` for details.
         :returns: the number of documents deleted. The count is taken with a separate query before
             the delete is issued, so a concurrent write landing in between can make it differ from
             the number of documents the delete actually removes.
@@ -772,6 +825,9 @@ class SolrDocumentStore:
         Deletes all documents matching the given filters.
 
         :param filters: the filters selecting the documents to delete.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match the value as a phrase, not exact equality, so they also select documents
+            whose content contains the value within longer text. See `filter_documents` for details.
         :returns: the number of documents deleted. The count is taken with a separate query before
             the delete is issued, so a concurrent write landing in between can make it differ from
             the number of documents the delete actually removes.
@@ -804,6 +860,9 @@ class SolrDocumentStore:
         field whenever a metadata value changes Python type, since the type is part of the field name.
 
         :param filters: the filters selecting the documents to update.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match the value as a phrase, not exact equality, so they also select documents
+            whose content contains the value within longer text. See `filter_documents` for details.
         :param meta: the metadata to merge into each matching document.
         :returns: the number of documents updated.
         """
@@ -822,6 +881,9 @@ class SolrDocumentStore:
         Merges `meta` into the metadata of every document matching `filters`.
 
         :param filters: the filters selecting the documents to update.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
+            Filters on `content` match the value as a phrase, not exact equality, so they also select documents
+            whose content contains the value within longer text. See `filter_documents` for details.
         :param meta: the metadata to merge into each matching document.
         :returns: the number of documents updated.
         """
@@ -981,6 +1043,7 @@ class SolrDocumentStore:
         Counts the distinct values of each given metadata field among documents matching `filters`.
 
         :param filters: the filters restricting which documents are considered.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
         :param metadata_fields: the metadata fields to count distinct values for.
         :returns: a mapping of metadata field name to its number of distinct values.
         """
@@ -1001,6 +1064,7 @@ class SolrDocumentStore:
         Counts the distinct values of each given metadata field among documents matching `filters`.
 
         :param filters: the filters restricting which documents are considered.
+            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering).
         :param metadata_fields: the metadata fields to count distinct values for.
         :returns: a mapping of metadata field name to its number of distinct values.
         """

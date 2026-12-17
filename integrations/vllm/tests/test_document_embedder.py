@@ -222,8 +222,8 @@ class TestRun:
             model=MODEL, prefix="[", suffix="]", meta_fields_to_embed=["topic"], embedding_separator=" | "
         )
         doc = Document(content="hello", meta={"topic": "ML"})
-        texts = embedder._prepare_texts_to_embed([doc])
-        assert texts == {doc.id: "[ML | hello]"}
+        texts = embedder._prepare_texts_to_embed((doc,))
+        assert texts == ["[ML | hello]"]
 
     def test_prepare_input_adds_dimensions_and_extra_body(self):
         embedder = VLLMDocumentEmbedder(model=MODEL, dimensions=32, extra_parameters={"truncate_prompt_tokens": 256})
@@ -271,6 +271,26 @@ class TestRun:
 
         assert result["documents"][0].embedding == [0.1]
         assert result["documents"][1].embedding is None
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    @pytest.mark.asyncio
+    async def test_repeated_document_id_across_batches(self, use_async):
+        embedder = VLLMDocumentEmbedder(model=MODEL, batch_size=1, progress_bar=False)
+        responses = [_fake_response([[0.1]]), _api_error(), _fake_response([[0.3]])]
+        docs = [Document(id="shared", content=text) for text in ("first", "second", "third")]
+        if use_async:
+            embedder._async_client = MagicMock()
+            create = embedder._async_client.embeddings.create = AsyncMock(side_effect=responses)
+            result = await embedder.run_async(docs)
+        else:
+            embedder._client = MagicMock()
+            create = embedder._client.embeddings.create
+            create.side_effect = responses
+            result = embedder.run(docs)
+
+        assert [call.kwargs["input"] for call in create.call_args_list] == [["first"], ["second"], ["third"]]
+        assert [doc.embedding for doc in result["documents"]] == [[0.1], None, [0.3]]
+        assert all(doc.embedding is None for doc in docs)
 
     def test_run_raise_on_failure(self):
         embedder = VLLMDocumentEmbedder(model=MODEL, raise_on_failure=True, progress_bar=False)

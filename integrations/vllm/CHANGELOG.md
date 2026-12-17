@@ -1,5 +1,34 @@
 # Changelog
 
+## [integrations/vllm-v3.3.0] - 2026-12-10
+
+### 🚀 Features
+
+- VLLM - add sparse text and document embedders (#4163)
+
+
+## [integrations/vllm-v3.2.1] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- Preserve per-document embeddings for repeated IDs in vLLM (#4354)
+- VLLM - keep content and tool calls that arrive in the same delta as reasoning (#4280)
+
+
+## [integrations/vllm-v3.2.0] - 2026-11-17
+
+### 🚜 Refactor
+
+- Simplify VLLMChatGenerator (#4283)
+
+
+## [integrations/vllm-v3.1.0] - 2026-11-16
+
+### 🚀 Features
+
+- Add `VLLMMultivectorDocumentEmbedder` and `VLLMMultivectorTextEmbedder` components (#4014)
+
+
 ## [integrations/vllm-v3.0.1] - 2026-10-20
 
 ### 🐛 Bug Fixes

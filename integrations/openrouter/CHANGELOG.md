@@ -1,5 +1,23 @@
 # Changelog
 
+## [integrations/openrouter-v3.0.0] - 2026-12-03
+
+### 🧹 Chores
+
+- [**breaking**] OpenRouter - change default model from gpt-5-mini to gpt-6.1-terra (#4362)
+
+
+## [integrations/openrouter-v2.1.0] - 2026-11-19
+
+### 🐛 Bug Fixes
+
+- OpenRouter - respect an empty runtime tools list (#4223)
+
+### 🚜 Refactor
+
+- Simplify `OpenRouterChatGenerator` (#4287)
+
+
 ## [integrations/openrouter-v2.0.0] - 2026-10-16
 
 ### 🧪 Testing

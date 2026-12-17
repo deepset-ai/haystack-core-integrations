@@ -11,6 +11,7 @@ from haystack.components.generators.utils import print_streaming_chunk
 from haystack.dataclasses import ChatMessage, ChatRole, ComponentInfo, ImageContent, StreamingChunk
 from haystack.tools import Tool, Toolset
 from haystack.utils import Secret
+from httpx import Timeout
 
 from haystack_integrations.components.generators.watsonx.chat.chat_generator import WatsonxChatGenerator
 
@@ -24,6 +25,56 @@ def weather(city: str):
 
 def population(city: str) -> str:
     return f"The population of {city} is 2.2 million"
+
+
+STREAMING_USAGE = {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}
+
+
+def _stream_chunk(choices: list[dict], **extra) -> dict:
+    return {
+        "id": "chatcmpl-21e72dd9-ed65-49cc-9ea2-64d971707cda",
+        "object": "chat.completion.chunk",
+        "model_id": "ibm/granite-4-h-small",
+        "model": "ibm/granite-4-h-small",
+        "choices": choices,
+        "created": 1773250972,
+        "model_version": "4.0.0",
+        "created_at": "2026-03-11T17:42:52.921Z",
+        **extra,
+    }
+
+
+def _streaming_chunks_with_usage(usage_on_chunk_without_choices: bool) -> list[dict]:
+    """
+    Build a watsonx.ai chat stream that reports token usage.
+
+    The usage is sent either on the last chunk that has choices or on a trailing chunk with empty choices.
+    """
+    first = _stream_chunk([{"index": 0, "finish_reason": None, "delta": {"content": "Streaming"}}])
+    last_choices = [{"index": 0, "finish_reason": "stop", "delta": {"content": " response"}}]
+    if usage_on_chunk_without_choices:
+        return [first, _stream_chunk(last_choices), _stream_chunk([], usage=STREAMING_USAGE)]
+    return [first, _stream_chunk(last_choices, usage=STREAMING_USAGE)]
+
+
+def _assert_streaming_usage(
+    result: dict, received_chunks: list[StreamingChunk], stream: list[dict], usage_on_chunk_without_choices: bool
+) -> None:
+    assert len(received_chunks) == len(stream)
+    assert [chunk.content for chunk in received_chunks[:2]] == ["Streaming", " response"]
+    assert received_chunks[0].finish_reason is None
+    assert received_chunks[1].finish_reason == "stop"
+    assert all(chunk.meta["model_id"] == "ibm/granite-4-h-small" for chunk in received_chunks)
+    assert received_chunks[-1].meta["usage"] == STREAMING_USAGE
+    assert all("usage" not in chunk.meta for chunk in received_chunks[:-1])
+    if usage_on_chunk_without_choices:
+        assert received_chunks[-1].content == ""
+        assert received_chunks[-1].finish_reason is None
+
+    reply = result["replies"][0]
+    assert reply.text == "Streaming response"
+    assert reply.meta["finish_reason"] == "stop"
+    assert reply.meta["usage"] == STREAMING_USAGE
 
 
 @pytest.fixture
@@ -41,7 +92,10 @@ def tools():
 @pytest.fixture
 def mock_watsonx() -> Generator[dict[str, MagicMock], None]:
     """Fixture for setting up common mocks"""
-    with patch("haystack_integrations.components.generators.watsonx.chat.chat_generator.ModelInference") as mock_model:
+    with (
+        patch("haystack_integrations.components.generators.watsonx.chat.chat_generator.APIClient"),
+        patch("haystack_integrations.components.generators.watsonx.chat.chat_generator.ModelInference") as mock_model,
+    ):
         mock_model_instance = MagicMock()
         mock_model_instance.chat = MagicMock(
             return_value={
@@ -309,6 +363,7 @@ class TestComponentLifecycle:
     def test_warm_up_is_idempotent(self):
         with (
             patch("haystack_integrations.components.generators.watsonx.chat.chat_generator.Credentials") as credentials,
+            patch("haystack_integrations.components.generators.watsonx.chat.chat_generator.APIClient") as api_client,
             patch(
                 "haystack_integrations.components.generators.watsonx.chat.chat_generator.ModelInference"
             ) as model_inference,
@@ -318,18 +373,23 @@ class TestComponentLifecycle:
                 project_id=Secret.from_token("fake-project-id"),
                 api_base_url="https://custom-url.ibm.com",
                 verify=False,
+                timeout=2.0,
                 max_retries=5,
             )
             generator.warm_up()
             client = generator.client
             generator.warm_up()
 
-        credentials.assert_called_once_with(api_key="fake-api-key", url="https://custom-url.ibm.com")
+        credentials.assert_called_once_with(api_key="fake-api-key", url="https://custom-url.ibm.com", verify=False)
+        api_client.assert_called_once()
+        kwargs = api_client.call_args.kwargs
+        assert kwargs["credentials"] is credentials.return_value
+        assert kwargs["httpx_client"].timeout == Timeout(2.0)
+        assert kwargs["async_httpx_client"].timeout == Timeout(2.0)
         model_inference.assert_called_once_with(
             model_id="ibm/granite-4-h-small",
-            credentials=credentials.return_value,
+            api_client=api_client.return_value,
             project_id="fake-project-id",
-            verify=False,
             max_retries=5,
         )
         assert generator.client is client
@@ -514,6 +574,55 @@ class TestRun:
 
         assert len(result["replies"]) == 1
         assert result["replies"][0].text == "Async streaming response"
+
+    @pytest.mark.parametrize(
+        "usage_on_chunk_without_choices",
+        [False, True],
+        ids=["usage_on_last_content_chunk", "usage_on_chunk_without_choices"],
+    )
+    def test_run_with_streaming_returns_usage(self, mock_watsonx, usage_on_chunk_without_choices):
+        stream = _streaming_chunks_with_usage(usage_on_chunk_without_choices)
+        mock_watsonx["model_instance"].chat_stream.return_value = stream
+        generator = WatsonxChatGenerator(
+            api_key=Secret.from_token("test-api-key"), project_id=Secret.from_token("test-project")
+        )
+        received_chunks = []
+
+        def callback(chunk: StreamingChunk):
+            received_chunks.append(chunk)
+
+        result = generator.run(messages=[ChatMessage.from_user("Test prompt")], streaming_callback=callback)
+
+        _assert_streaming_usage(result, received_chunks, stream, usage_on_chunk_without_choices)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "usage_on_chunk_without_choices",
+        [False, True],
+        ids=["usage_on_last_content_chunk", "usage_on_chunk_without_choices"],
+    )
+    async def test_run_async_streaming_returns_usage(self, mock_watsonx, usage_on_chunk_without_choices):
+        stream = _streaming_chunks_with_usage(usage_on_chunk_without_choices)
+
+        async def mock_achat_stream(messages=None, params=None, tools=None):
+            async def chunks():
+                for chunk in stream:
+                    yield chunk
+
+            return chunks()
+
+        mock_watsonx["model_instance"].achat_stream = mock_achat_stream
+        generator = WatsonxChatGenerator(
+            api_key=Secret.from_token("test-api-key"), project_id=Secret.from_token("test-project")
+        )
+        received_chunks = []
+
+        async def callback(chunk: StreamingChunk):
+            received_chunks.append(chunk)
+
+        result = await generator.run_async(messages=[ChatMessage.from_user("Test prompt")], streaming_callback=callback)
+
+        _assert_streaming_usage(result, received_chunks, stream, usage_on_chunk_without_choices)
 
     def test_prepare_api_call_empty_tools_overrides_init_tools(self, tools: list[Tool]) -> None:
         generator = WatsonxChatGenerator(
@@ -723,6 +832,21 @@ class TestMessageConversionAndMultimodal:
         assert streaming_chunk3.tool_calls[0].id == "chatcmpl-tool-9646185282a54afc86c3572513b2dafa"
         assert streaming_chunk3.tool_calls[0].index == 0
 
+    def test_convert_chunk_to_streaming_chunk_without_choices_keeps_usage(self) -> None:
+        component = WatsonxChatGenerator(project_id=Secret.from_token("test-project"), model="ibm/granite-4-h-small")
+        component_info = ComponentInfo.from_component(component)
+        chunk = _stream_chunk([], usage=STREAMING_USAGE)
+
+        streaming_chunk = component._convert_chunk_to_streaming_chunk(chunk=chunk, component_info=component_info)
+
+        assert streaming_chunk.content == ""
+        assert streaming_chunk.tool_calls is None
+        assert streaming_chunk.finish_reason is None
+        assert streaming_chunk.meta["usage"] == STREAMING_USAGE
+        assert streaming_chunk.meta["model_id"] == "ibm/granite-4-h-small"
+        assert streaming_chunk.meta["created_at"] == "2026-03-11T17:42:52.921Z"
+        assert streaming_chunk.component_info == component_info
+
     def test_multimodal_message_processing(self, mock_watsonx):
         """Test multimodal message processing with mocked model."""
         base64_image = (
@@ -875,6 +999,7 @@ class TestIntegration:
         assert isinstance(results["replies"][0], ChatMessage)
         assert len(collected_chunks) > 0
         assert all(isinstance(chunk, StreamingChunk) for chunk in collected_chunks)
+        assert results["replies"][0].meta["usage"]
 
     def test_live_run_with_tools_streaming(self, tools: list[Tool]) -> None:
         """

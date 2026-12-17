@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 # - Qdrant expects an integer and internally defaults to 3 when performing grouped queries.
 # - When group_by is specified but group_size is None, we use this value instead of passing None.
 DEFAULT_GROUP_SIZE = 3
+# Multiple of `top_k` used as the default per-prefetch limit in hybrid queries
+DEFAULT_PREFETCH_LIMIT_FACTOR = 2
 
 
 class QdrantStoreError(DocumentStoreError):
@@ -323,6 +325,7 @@ class QdrantDocumentStore:
                 self.on_disk,
                 self.payload_fields_to_index,
             )
+            self._warn_if_in_memory_clients_are_mixed()
 
     async def _initialize_async_client(self) -> None:
         """
@@ -342,6 +345,14 @@ class QdrantDocumentStore:
                 self.sparse_idf,
                 self.on_disk,
                 self.payload_fields_to_index,
+            )
+            self._warn_if_in_memory_clients_are_mixed()
+
+    def _warn_if_in_memory_clients_are_mixed(self) -> None:
+        """Warns when an in-memory store has both a sync and an async client, which don't share data."""
+        if self.location == ":memory:" and self._client is not None and self._async_client is not None:
+            logger.warning(
+                "In-memory sync and async clients don't share data; use `url` or `host` to mix sync and async calls."
             )
 
     def close(self) -> None:
@@ -1702,7 +1713,7 @@ class QdrantDocumentStore:
                 with_vectors=return_embedding,
                 score_threshold=score_threshold,
             ).groups
-            return self._process_group_results(groups, scale_score=scale_score)
+            return self._process_group_results(groups, scale_score=scale_score, sparse=True)
         else:
             points = self._client.query_points(
                 collection_name=self.index,
@@ -1716,7 +1727,7 @@ class QdrantDocumentStore:
                 with_vectors=return_embedding,
                 score_threshold=score_threshold,
             ).points
-            return self._process_query_point_results(points, scale_score=scale_score)
+            return self._process_query_point_results(points, scale_score=scale_score, sparse=True)
 
     def _query_by_embedding(
         self,
@@ -1837,6 +1848,7 @@ class QdrantDocumentStore:
         group_size: int | None = None,
         rrf_k: int | None = None,
         rrf_weights: list[float] | None = None,
+        prefetch_limit: int | None = None,
     ) -> list[Document]:
         """
         Retrieves documents based on dense and sparse embeddings and fuses the results using Reciprocal Rank Fusion.
@@ -1862,6 +1874,9 @@ class QdrantDocumentStore:
             Requires Qdrant server >= 1.16.0.
         :param rrf_weights: Per-prefetch weights for RRF fusion. Must have 2 elements: [sparse_weight, dense_weight].
             Requires Qdrant server >= 1.17.0.
+        :param prefetch_limit: Maximum number of candidates that each prefetch (sparse and dense) passes to RRF fusion.
+            If `None`, defaults to `2 * top_k`. With `group_by`, `None` leaves the limit to Qdrant, which enlarges
+            the prefetches itself until the groups are filled.
 
         :returns: List of Document that are most similar to `query_embedding` and `query_sparse_embedding`.
 
@@ -1884,6 +1899,9 @@ class QdrantDocumentStore:
 
         qdrant_filters = convert_filters_to_qdrant(filters)
         rrf_query = _build_rrf_query(rrf_k=rrf_k, rrf_weights=rrf_weights)
+        ungrouped_prefetch_limit = (
+            prefetch_limit if prefetch_limit is not None else DEFAULT_PREFETCH_LIMIT_FACTOR * top_k
+        )
 
         try:
             if group_by:
@@ -1897,11 +1915,13 @@ class QdrantDocumentStore:
                             ),
                             using=SPARSE_VECTORS_NAME,
                             filter=qdrant_filters,
+                            limit=prefetch_limit,
                         ),
                         rest.Prefetch(
                             query=query_embedding,
                             using=DENSE_VECTORS_NAME,
                             filter=qdrant_filters,
+                            limit=prefetch_limit,
                         ),
                     ],
                     query=rrf_query,
@@ -1923,11 +1943,13 @@ class QdrantDocumentStore:
                             ),
                             using=SPARSE_VECTORS_NAME,
                             filter=qdrant_filters,
+                            limit=ungrouped_prefetch_limit,
                         ),
                         rest.Prefetch(
                             query=query_embedding,
                             using=DENSE_VECTORS_NAME,
                             filter=qdrant_filters,
+                            limit=ungrouped_prefetch_limit,
                         ),
                     ],
                     query=rrf_query,
@@ -2009,7 +2031,7 @@ class QdrantDocumentStore:
                 score_threshold=score_threshold,
             )
             groups = response.groups
-            return self._process_group_results(groups, scale_score=scale_score)
+            return self._process_group_results(groups, scale_score=scale_score, sparse=True)
         else:
             query_response = await self._async_client.query_points(
                 collection_name=self.index,
@@ -2024,7 +2046,7 @@ class QdrantDocumentStore:
                 score_threshold=score_threshold,
             )
             points = query_response.points
-            return self._process_query_point_results(points, scale_score=scale_score)
+            return self._process_query_point_results(points, scale_score=scale_score, sparse=True)
 
     async def _query_by_embedding_async(
         self,
@@ -2146,6 +2168,7 @@ class QdrantDocumentStore:
         group_size: int | None = None,
         rrf_k: int | None = None,
         rrf_weights: list[float] | None = None,
+        prefetch_limit: int | None = None,
     ) -> list[Document]:
         """
         Asynchronously retrieves documents based on dense and sparse embeddings.
@@ -2171,6 +2194,9 @@ class QdrantDocumentStore:
         :param group_size: Maximum amount of points to return per group. Default is 3.
         :param rrf_k: The `k` constant for Reciprocal Rank Fusion. Requires Qdrant server >= 1.16.0.
         :param rrf_weights: Per-prefetch weights for RRF fusion. Requires Qdrant server >= 1.17.0.
+        :param prefetch_limit: Maximum number of candidates that each prefetch (sparse and dense) passes to RRF fusion.
+            If `None`, defaults to `2 * top_k`. With `group_by`, `None` leaves the limit to Qdrant, which enlarges
+            the prefetches itself until the groups are filled.
 
         :returns: List of Document that are most similar to `query_embedding` and `query_sparse_embedding`.
 
@@ -2190,6 +2216,9 @@ class QdrantDocumentStore:
 
         qdrant_filters = convert_filters_to_qdrant(filters)
         rrf_query = _build_rrf_query(rrf_k=rrf_k, rrf_weights=rrf_weights)
+        ungrouped_prefetch_limit = (
+            prefetch_limit if prefetch_limit is not None else DEFAULT_PREFETCH_LIMIT_FACTOR * top_k
+        )
 
         try:
             if group_by:
@@ -2203,11 +2232,13 @@ class QdrantDocumentStore:
                             ),
                             using=SPARSE_VECTORS_NAME,
                             filter=qdrant_filters,
+                            limit=prefetch_limit,
                         ),
                         rest.Prefetch(
                             query=query_embedding,
                             using=DENSE_VECTORS_NAME,
                             filter=qdrant_filters,
+                            limit=prefetch_limit,
                         ),
                     ],
                     query=rrf_query,
@@ -2230,11 +2261,13 @@ class QdrantDocumentStore:
                             ),
                             using=SPARSE_VECTORS_NAME,
                             filter=qdrant_filters,
+                            limit=ungrouped_prefetch_limit,
                         ),
                         rest.Prefetch(
                             query=query_embedding,
                             using=DENSE_VECTORS_NAME,
                             filter=qdrant_filters,
+                            limit=ungrouped_prefetch_limit,
                         ),
                     ],
                     query=rrf_query,
@@ -2704,11 +2737,32 @@ class QdrantDocumentStore:
             msg = "Invalid filter syntax. See https://docs.haystack.deepset.ai/docs/metadata-filtering for details."
             raise ValueError(msg)
 
+    def _scale_score(self, score: float, sparse: bool) -> float:
+        """
+        Scales a raw Qdrant score to the range [0, 1], keeping higher scores for better matches.
+
+        Sparse vectors are always compared with dot product, whatever `similarity` is set for the dense vectors.
+
+        :param score: The raw score returned by Qdrant.
+        :param sparse: Whether the score comes from a query on the sparse vectors.
+        :returns: The scaled score.
+        """
+        if sparse or self.similarity == "dot_product":
+            return float(1 / (1 + exp(-score / 100)))
+        if self.similarity == "cosine":
+            return (score + 1) / 2
+        # Euclidean distance: 0 for an exact match and growing as documents get further away
+        return float(1 / (1 + score))
+
     def _process_query_point_results(
-        self, results: list[rest.ScoredPoint], scale_score: bool = False
+        self, results: list[rest.ScoredPoint], scale_score: bool = False, sparse: bool = False
     ) -> list[Document]:
         """
         Processes query results from Qdrant.
+
+        :param results: The scored points returned by Qdrant.
+        :param scale_score: Whether to scale the scores to the range [0, 1].
+        :param sparse: Whether the results come from a query on the sparse vectors.
         """
         documents = [
             convert_qdrant_point_to_haystack_document(point, use_sparse_embeddings=self.use_sparse_embeddings)
@@ -2717,12 +2771,7 @@ class QdrantDocumentStore:
 
         if scale_score:
             documents = [
-                replace(
-                    document,
-                    score=(document.score + 1) / 2
-                    if self.similarity == "cosine"
-                    else float(1 / (1 + exp(-document.score / 100))),
-                )
+                replace(document, score=self._scale_score(document.score, sparse=sparse))
                 if document.score is not None
                 else document
                 for document in documents
@@ -2730,7 +2779,9 @@ class QdrantDocumentStore:
 
         return documents
 
-    def _process_group_results(self, groups: list[rest.PointGroup], scale_score: bool = False) -> list[Document]:
+    def _process_group_results(
+        self, groups: list[rest.PointGroup], scale_score: bool = False, sparse: bool = False
+    ) -> list[Document]:
         """
         Processes grouped query results from Qdrant.
 
@@ -2739,7 +2790,7 @@ class QdrantDocumentStore:
             return []
 
         return self._process_query_point_results(
-            [point for group in groups for point in group.hits], scale_score=scale_score
+            [point for group in groups for point in group.hits], scale_score=scale_score, sparse=sparse
         )
 
     def _validate_collection_compatibility(

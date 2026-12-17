@@ -1,5 +1,47 @@
 # Changelog
 
+## [integrations/chroma-v6.0.1] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- Chroma - pin tokenizers (#4493)
+
+
+## [integrations/chroma-v6.0.0] - 2026-12-16
+
+### 🐛 Bug Fixes
+
+- [**breaking**] Chroma - score closer documents higher for all distance functions (#4433)
+
+
+## [integrations/chroma-v5.1.4] - 2026-12-15
+
+### 🐛 Bug Fixes
+
+- *(chroma)* Support list metadata in unique value methods (#4442)
+
+
+## [integrations/chroma-v5.1.3] - 2026-12-04
+
+### 🐛 Bug Fixes
+
+- Chroma - OVERWRITE fully replaces the document metadata (#4396)
+
+
+## [integrations/chroma-v5.1.2] - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- Chroma - keep list metadata values in update_by_filter (#4386)
+
+
+## [integrations/chroma-v5.1.1] - 2026-11-19
+
+### 🐛 Bug Fixes
+
+- Chroma - handle IDs repeated within a write_documents batch (#4241)
+
+
 ## [integrations/chroma-v5.1.0] - 2026-11-11
 
 ### 🐛 Bug Fixes

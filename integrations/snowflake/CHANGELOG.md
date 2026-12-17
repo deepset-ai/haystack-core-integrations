@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/snowflake-v4.0.1] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- SnowflakeTableRetriever - fix typing for snowflake-connector-python 5.0.0 (#4136)
+
+
 ## [integrations/snowflake-v4.0.0] - 2026-10-16
 
 ### 🐛 Bug Fixes

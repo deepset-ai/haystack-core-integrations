@@ -12,7 +12,7 @@ def _create_dspy_lm(model: str, api_base: str | None = None, **kwargs: Any) -> d
     """
     Create a DSPy language model instance.
 
-    :param model: Model identifier (e.g. `"openai/gpt-5-mini"`).
+    :param model: Model identifier (e.g. `"openai/gpt-6.1-terra"`).
     :param api_base: Optional base URL for the API (useful for local models).
     :param kwargs: Additional keyword arguments passed to `dspy.LM`.
     :returns: The configured `dspy.LM` instance.
@@ -65,7 +65,7 @@ class DSPySignatureChatGenerator:
         answer = dspy.OutputField(desc="A clear, concise answer")
 
     generator = DSPySignatureChatGenerator(
-        model="openai/gpt-5-mini",
+        model="openai/gpt-6.1-terra",
         signature=QASignature,
         module_type="ChainOfThought",
     )
@@ -79,7 +79,7 @@ class DSPySignatureChatGenerator:
     def __init__(
         self,
         signature: str | type[dspy.Signature],
-        model: str = "openai/gpt-5-mini",
+        model: str = "openai/gpt-6.1-terra",
         api_base: str | None = None,
         module_type: str = "ChainOfThought",
         output_field: str = "answer",
@@ -93,7 +93,7 @@ class DSPySignatureChatGenerator:
 
         :param signature: DSPy signature defining I/O structure. Can be a string
             like `"question -> answer"` or a `dspy.Signature` subclass.
-        :param model: Model identifier (e.g. `"openai/gpt-5-mini"`).
+        :param model: Model identifier (e.g. `"openai/gpt-6.1-terra"`).
         :param api_base: Optional base URL for the API (useful for local models).
         :param module_type: DSPy module type: `"Predict"`, `"ChainOfThought"`, or `"ReAct"`.
         :param output_field: Which signature output field to use as the reply.

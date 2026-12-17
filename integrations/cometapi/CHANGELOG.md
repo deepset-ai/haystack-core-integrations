@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/cometapi-v4.0.0] - 2026-12-03
+
+### 🧪 Testing
+
+- CometAPI - relax `test_live_run_with_tools` (#4201)
+
+### 🧹 Chores
+
+- [**breaking**] CometAPI - change default model from gpt-5-mini to gpt-6.1-terra (#4363)
+
+
 ## [integrations/cometapi-v3.0.0] - 2026-10-16
 
 ### 🐛 Bug Fixes

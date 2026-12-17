@@ -1,9 +1,11 @@
 import inspect
+import itertools
 import json
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import replace
 from typing import Any, Literal
 
+import httpx
 from haystack import component, default_from_dict, default_to_dict
 from haystack.components.generators.utils import _normalize_messages
 from haystack.dataclasses import (
@@ -31,6 +33,7 @@ from ollama import AsyncClient, ChatResponse, Client, ResponseError
 
 FINISH_REASON_MAPPING: dict[str, FinishReason] = {
     "stop": "stop",
+    "length": "length",
     "tool_calls": "tool_calls",
     # we skip load and unload reasons
 }
@@ -61,7 +64,38 @@ def _is_retryable_exception(exc: BaseException) -> bool:
         return exc.status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (
             HTTP_STATUS_SERVER_ERROR_MIN <= exc.status_code < HTTP_STATUS_SERVER_ERROR_MAX_EXCLUSIVE
         )
-    return isinstance(exc, (ConnectionError, TimeoutError))
+    # ollama turns `httpx.ConnectError` into `ConnectionError` only for non-streaming requests
+    return isinstance(exc, (ConnectionError, TimeoutError, httpx.TimeoutException, httpx.ConnectError))
+
+
+def _start_stream(stream: Iterator[ChatResponse]) -> Iterator[ChatResponse]:
+    """
+    Send the streaming request by reading its first chunk, and return the whole stream.
+
+    ollama only sends a streaming request once the returned iterator is first advanced, so reading the first chunk
+    here makes request failures raise where they can be retried.
+    """
+    first_chunk = next(stream, None)
+    return stream if first_chunk is None else itertools.chain([first_chunk], stream)
+
+
+async def _start_stream_async(stream: AsyncIterator[ChatResponse]) -> AsyncIterator[ChatResponse]:
+    """
+    Send the streaming request by reading its first chunk, and return the whole stream.
+
+    Async counterpart of `_start_stream`.
+    """
+    try:
+        first_chunk = await anext(stream)
+    except StopAsyncIteration:
+        return stream
+
+    async def _whole_stream() -> AsyncIterator[ChatResponse]:
+        yield first_chunk
+        async for chunk in stream:
+            yield chunk
+
+    return _whole_stream()
 
 
 def _convert_chatmessage_to_ollama_format(message: ChatMessage) -> dict[str, Any]:
@@ -90,6 +124,8 @@ def _convert_chatmessage_to_ollama_format(message: ChatMessage) -> dict[str, Any
     if tool_call_results:
         # Ollama does not provide a way to communicate errors in tool invocations, so we ignore the error field
         ollama_msg["content"] = tool_call_results[0].result
+        # `tool_name` tells the model which tool produced the result
+        ollama_msg["tool_name"] = tool_call_results[0].origin.tool_name
         return ollama_msg
 
     if text_contents:
@@ -226,15 +262,15 @@ def _build_chunk(
     reasoning = ReasoningContent(reasoning_text=thinking) if thinking else None
 
     if tool_calls := chunk_response_dict["message"].get("tool_calls"):
-        for tool_call in tool_calls:
+        # one chunk can carry several tool calls, each needs its own index
+        for offset, tool_call in enumerate(tool_calls):
             tool_calls_list.append(
                 ToolCallDelta(
-                    index=tool_call_index,
+                    index=tool_call_index + offset,
                     id=tool_call.get("id"),
                     tool_name=tool_call["function"]["name"],
-                    arguments=json.dumps(tool_call["function"]["arguments"])
-                    if tool_call["function"]["arguments"]
-                    else "",
+                    # a tool without parameters is called with `{}`, which must stay valid JSON
+                    arguments=json.dumps(tool_call["function"]["arguments"]),
                 )
             )
 
@@ -258,7 +294,7 @@ class OllamaChatGenerator:
 
     Usage example:
     ```python
-    from haystack_integrations.components.generators.ollama.chat import OllamaChatGenerator
+    from haystack_integrations.components.generators.ollama import OllamaChatGenerator
     from haystack.dataclasses import ChatMessage
 
     llm = OllamaChatGenerator(model="qwen3:0.6b")
@@ -272,7 +308,7 @@ class OllamaChatGenerator:
         model: str = "qwen3:0.6b",
         url: str = "http://localhost:11434",
         generation_kwargs: dict[str, Any] | None = None,
-        timeout: int = 120,
+        timeout: float = 120,
         max_retries: int = 0,
         keep_alive: float | str | None = None,
         streaming_callback: Callable[[StreamingChunk], None] | None = None,
@@ -429,11 +465,10 @@ class OllamaChatGenerator:
 
         # Stream
         for index, raw in enumerate(response_iter):
-            if raw.message.tool_calls:
-                tool_call_index += 1
             chunk = _build_chunk(
-                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index
+                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index + 1
             )
+            tool_call_index += len(raw.message.tool_calls or [])
 
             if chunk.reasoning:
                 start = not reasoning_started or bool(chunk.tool_calls)
@@ -511,11 +546,10 @@ class OllamaChatGenerator:
         # Stream
         index = 0
         async for raw in response_iter:
-            if raw.message.tool_calls:
-                tool_call_index += 1
             chunk = _build_chunk(
-                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index
+                chunk_response=raw, component_info=component_info, index=index, tool_call_index=tool_call_index + 1
             )
+            tool_call_index += len(raw.message.tool_calls or [])
 
             if chunk.reasoning:
                 start = not reasoning_started or bool(chunk.tool_calls)
@@ -586,7 +620,7 @@ class OllamaChatGenerator:
         generation_kwargs: dict[str, Any],
     ) -> ChatResponse | Iterator[ChatResponse]:
         assert self._client is not None  # noqa: S101
-        return self._client.chat(
+        response = self._client.chat(
             model=self.model,
             messages=messages,
             tools=tools,
@@ -596,6 +630,8 @@ class OllamaChatGenerator:
             format=self.response_format,
             think=self.think,
         )
+        # Failures after the first chunk are not retried: its chunks may already have reached the callback.
+        return _start_stream(response) if isinstance(response, Iterator) else response
 
     @retry(
         reraise=True,
@@ -612,7 +648,7 @@ class OllamaChatGenerator:
         generation_kwargs: dict[str, Any],
     ) -> ChatResponse | AsyncIterator[ChatResponse]:
         assert self._async_client is not None  # noqa: S101
-        return await self._async_client.chat(
+        response = await self._async_client.chat(
             model=self.model,
             messages=messages,
             tools=tools,
@@ -622,6 +658,8 @@ class OllamaChatGenerator:
             format=self.response_format,
             think=self.think,
         )
+        # Failures after the first chunk are not retried: its chunks may already have reached the callback.
+        return await _start_stream_async(response) if isinstance(response, AsyncIterator) else response
 
     @component.output_types(replies=list[ChatMessage])
     def run(

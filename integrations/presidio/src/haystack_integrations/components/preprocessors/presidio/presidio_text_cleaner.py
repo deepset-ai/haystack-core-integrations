@@ -6,10 +6,10 @@ from typing import ClassVar
 
 from haystack import component, logging
 from presidio_analyzer import AnalyzerEngine
-from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_anonymizer import AnonymizerEngine
 
 from haystack_integrations.common.presidio.utils import SPACY_DEFAULT_MODELS as _SPACY_DEFAULT_MODELS
+from haystack_integrations.common.presidio.utils import build_analyzer_engine
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 @component
 class PresidioTextCleaner:
     """
-    Anonymizes PII in plain strings using [Microsoft Presidio](https://microsoft.github.io/presidio/).
+    Anonymizes PII in plain strings using [Microsoft Presidio](https://presidio.dataprivacystack.org/).
 
     Accepts a list of strings, detects personally identifiable information (PII), and returns
     a new list of strings with PII replaced by entity type placeholders (e.g. `<PERSON>`).
@@ -61,14 +61,14 @@ class PresidioTextCleaner:
             For languages in the built-in mapping (e.g. `"de"`, `"fr"`, `"es"`), the appropriate
             spaCy model is loaded automatically at warm-up time — no need to set `models`.
             For unsupported languages, use the `models` parameter to configure a custom model.
-            See [Presidio supported languages](https://microsoft.github.io/presidio/analyzer/languages/).
+            See [Presidio supported languages](https://presidio.dataprivacystack.org/analyzer/languages/).
         :param entities:
             List of PII entity types to detect and anonymize (e.g. `["PERSON", "PHONE_NUMBER"]`).
             If `None`, all supported entity types are used.
-            See [Presidio supported entities](https://microsoft.github.io/presidio/supported_entities/).
+            See [Presidio supported entities](https://presidio.dataprivacystack.org/supported_entities/).
         :param score_threshold:
             Minimum confidence score (0-1) for a detected entity to be anonymized. Defaults to `0.35`.
-            See [Presidio analyzer documentation](https://microsoft.github.io/presidio/analyzer/).
+            See [Presidio analyzer documentation](https://presidio.dataprivacystack.org/analyzer/).
         :param models:
             Advanced override: list of spaCy model configurations.
             Each entry must contain `"lang_code"` and `"model_name"` keys,
@@ -95,21 +95,9 @@ class PresidioTextCleaner:
         if self._is_warmed_up:
             return
 
-        models = self.models
-        if models is None:
-            if self.language not in self.SPACY_DEFAULT_MODELS:
-                supported = ", ".join(sorted(self.SPACY_DEFAULT_MODELS))
-                msg = (
-                    f"No default spaCy model is available for language '{self.language}'. "
-                    f"Use the `models` parameter to specify a custom model. "
-                    f"Languages with built-in support: {supported}."
-                )
-                raise ValueError(msg)
-            models = [{"lang_code": self.language, "model_name": self.SPACY_DEFAULT_MODELS[self.language]}]
-
-        nlp_engine = NlpEngineProvider(nlp_configuration={"nlp_engine_name": "spacy", "models": models}).create_engine()
-        supported_languages = [m["lang_code"] for m in models]
-        self._analyzer = AnalyzerEngine(nlp_engine=nlp_engine, supported_languages=supported_languages)
+        self._analyzer = build_analyzer_engine(
+            language=self.language, models=self.models, default_models=self.SPACY_DEFAULT_MODELS
+        )
         self._anonymizer = AnonymizerEngine()
 
         self._is_warmed_up = True

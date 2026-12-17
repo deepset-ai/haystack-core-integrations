@@ -5,7 +5,7 @@ from typing import Any
 
 from haystack.core import serialization as haystack_serialization
 from haystack.core.serialization import import_class_by_name
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, OpenAI
 
 from ragas.embeddings.base import embedding_factory
 from ragas.llms import llm_factory
@@ -88,14 +88,17 @@ def _deserialize_metric(data: dict[str, Any]) -> SimpleBaseMetric:
         if llm_data["provider"] != "openai":
             msg = f"Automatic deserialization only supports the 'openai' provider; got '{llm_data['provider']}'."
             raise ValueError(msg)
-        kwargs["llm"] = llm_factory(llm_data["model"], client=AsyncOpenAI())
+        kwargs["llm"] = llm_factory(llm_data["model"], client=OpenAI())
 
     if "embeddings" in data:
         emb_data = data["embeddings"]
         if emb_data["provider"] != "openai":
             msg = f"Automatic deserialization only supports the 'openai' provider; got '{emb_data['provider']}'."
             raise ValueError(msg)
-        kwargs["embeddings"] = embedding_factory("openai", model=emb_data["model"], client=AsyncOpenAI())
+        # Ragas metrics require an async embeddings client, but each `RagasEvaluator.run()` call scores in a new event
+        # loop. Close connections after each request so that none bound to an already closed loop is reused.
+        client = AsyncOpenAI(default_headers={"Connection": "close"})
+        kwargs["embeddings"] = embedding_factory("openai", model=emb_data["model"], client=client)
 
     if "name" in data:
         kwargs["name"] = data["name"]

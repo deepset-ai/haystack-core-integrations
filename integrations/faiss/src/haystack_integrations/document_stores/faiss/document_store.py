@@ -20,6 +20,20 @@ import faiss
 logger = logging.getLogger(__name__)
 
 
+def _dedup_key(value: Any) -> Any:
+    """
+    Return a hashable key for comparing metadata values by type and value.
+
+    Nested values such as `[1]` and `[True]` remain distinct. Sequence order matters,
+    and dictionaries with the same entries compare equal regardless of insertion order.
+    """
+    if isinstance(value, (list, tuple)):
+        return (type(value), tuple(_dedup_key(item) for item in value))
+    if isinstance(value, dict):
+        return (dict, frozenset((key, _dedup_key(item)) for key, item in value.items()))
+    return (type(value), value)
+
+
 class FAISSDocumentStore:
     """
     A Document Store using FAISS for vector search and a simple JSON file for metadata storage.
@@ -123,15 +137,32 @@ class FAISSDocumentStore:
             return getattr(doc, field)
         return doc.meta.get(field)
 
-    def write_documents(self, documents: list[Document], policy: DuplicatePolicy = DuplicatePolicy.FAIL) -> int:
+    @staticmethod
+    def _get_filter_value(doc: Document, field: str) -> Any:
+        """
+        Helper to get the value a filter condition compares against.
+
+        Fields starting with 'meta.' are resolved as nested paths, e.g. 'meta.author.team' reads
+        `doc.meta["author"]["team"]`. If a level is missing or is not a dictionary, the value is `None`.
+        """
+        if not field.startswith("meta."):
+            return FAISSDocumentStore._get_doc_value(doc, field)
+        value: Any = doc.meta
+        for key in field[5:].split("."):
+            if not isinstance(value, dict):
+                return None
+            value = value.get(key)
+        return value
+
+    def write_documents(self, documents: list[Document], policy: DuplicatePolicy = DuplicatePolicy.NONE) -> int:
         """
         Writes documents to the store.
 
         :param documents: The list of documents to write.
-        :param policy: The policy to handle duplicate documents.
+        :param policy: The policy to handle duplicate documents. The default `NONE` behaves like `FAIL`.
         :return: The number of documents written.
         :raises ValueError: If `documents` is not an iterable of `Document` objects.
-        :raises DuplicateDocumentError: If a duplicate document is found and `policy` is `DuplicatePolicy.FAIL`.
+        :raises DuplicateDocumentError: If a duplicate document is found and `policy` is `FAIL` or `NONE`.
         :raises DocumentStoreError: If the FAISS index is unexpectedly unavailable when adding embeddings.
         """
         if not isinstance(documents, Iterable) or isinstance(documents, (str, bytes)):
@@ -145,12 +176,18 @@ class FAISSDocumentStore:
         if not documents:
             return 0
 
-        # Check for duplicates first if policy is FAIL
+        if policy == DuplicatePolicy.NONE:
+            policy = DuplicatePolicy.FAIL
+
+        # Check for duplicates first if policy is FAIL, including IDs repeated within this batch,
+        # so that a failing batch is rejected before anything is written
         if policy == DuplicatePolicy.FAIL:
+            batch_ids: set[str] = set()
             for doc in documents:
-                if doc.id in self.documents:
+                if doc.id in self.documents or doc.id in batch_ids:
                     msg = f"Document with id '{doc.id}' already exists."
                     raise DuplicateDocumentError(msg)
+                batch_ids.add(doc.id)
 
         # Process documents. Pending vectors are keyed by document ID so that a later duplicate in the same
         # batch replaces the earlier one instead of leaving an orphaned vector in the FAISS index.
@@ -246,41 +283,45 @@ class FAISSDocumentStore:
         # Ensure embedding format
         query_vec = np.array([query_embedding], dtype="float32")
 
-        # Search in FAISS
-        # Valid strategy for pre-filtering vs post-filtering:
-        # Since FAISS `IndexIDMap` doesn't support pre-filtering natively comfortably
-        # without `RangeSearch` or specialized impls, we fetch more and filter post-retrieval.
-
+        # Filters are checked in Python on the documents, so they are applied to the FAISS hits (post-filtering).
+        # If too few of the fetched neighbours match the filters, search once more over the whole index, so matching
+        # documents further away are not missed. One full search is cheaper than growing k step by step: exhaustive
+        # indexes like "Flat" compare against every vector whatever k is, and each retry re-filters the same hits.
         fetch_k = top_k
         if filters:
-            fetch_k = min(self.index.ntotal, top_k * 10)  # Simple heuristic
+            fetch_k = min(self.index.ntotal, top_k * 10)
 
-        distances, indices = self.index.search(query_vec, fetch_k)
+        while True:
+            distances, indices = self.index.search(query_vec, fetch_k)
 
-        results = []
-        for dist, int_id in zip(distances[0], indices[0], strict=False):
-            if int_id == -1:
-                continue
+            results = []
+            for dist, int_id in zip(distances[0], indices[0], strict=False):
+                if int_id == -1:
+                    continue
 
-            doc_id = self.id_map.get(int_id)
-            if not doc_id or doc_id not in self.documents:
-                continue
+                doc_id = self.id_map.get(int_id)
+                if not doc_id or doc_id not in self.documents:
+                    continue
 
-            doc = self.documents[doc_id]
+                doc = self.documents[doc_id]
 
-            if filters and not self._matches_filters(doc, filters):
-                continue
+                if filters and not self._matches_filters(doc, filters):
+                    continue
 
-            # Build a new instance instead of mutating score in place.
-            score = float(1 / (1 + dist)) if self.index_string == "Flat" else float(dist)
-            result_doc = replace(doc, score=score)
+                # Build a new instance instead of mutating score in place.
+                # Every index built here uses the L2 metric, so a smaller distance means a closer match whatever the
+                # index type. Map it to a score where higher is better, as the other document stores do.
+                score = float(1 / (1 + dist))
+                result_doc = replace(doc, score=score)
 
-            results.append(result_doc)
+                results.append(result_doc)
 
-            if len(results) >= top_k:
-                break
+                if len(results) >= top_k:
+                    break
 
-        return results
+            if not filters or len(results) >= top_k or fetch_k >= self.index.ntotal:
+                return results
+            fetch_k = self.index.ntotal
 
     def _check_condition(self, doc: Document, condition: dict[str, Any]) -> bool:
         if "operator" not in condition and "conditions" not in condition:
@@ -327,7 +368,7 @@ class FAISSDocumentStore:
             raise FilterError(msg)
         value = condition.get("value")
 
-        doc_val = FAISSDocumentStore._get_doc_value(doc, field)
+        doc_val = FAISSDocumentStore._get_filter_value(doc, field)
 
         # Type check for comparison operators
         if operator in [">", ">=", "<", "<="]:
@@ -496,12 +537,10 @@ class FAISSDocumentStore:
             search_term_lower = search_term.lower()
             values = [val for val in values if search_term_lower in str(val).lower()]
 
-        # Values of different types can be equal in Python (`1 == True`, `1 == 1.0`), so a plain set
-        # would silently merge them. Dedupe by (type, value) instead to keep them distinct.
-        seen: set[tuple[type, Any]] = set()
+        seen: set[Any] = set()
         unique_values = []
         for val in values:
-            dedup_key = (type(val), val)
+            dedup_key = _dedup_key(val)
             if dedup_key not in seen:
                 seen.add(dedup_key)
                 unique_values.append(val)
@@ -524,16 +563,14 @@ class FAISSDocumentStore:
         counts = {}
 
         for field in metadata_fields:
-            # Values of different types can be equal in Python (`1 == True`, `1 == 1.0`), so a plain
-            # set would silently merge them. Dedupe by (type, value) instead to keep them distinct.
-            unique_vals: set[tuple[type, Any]] = set()
+            unique_vals: set[Any] = set()
             for doc in filtered_docs:
                 val = FAISSDocumentStore._get_doc_value(doc, field)
                 if val is not None:
-                    unique_vals.add((type(val), val))
+                    unique_vals.add(_dedup_key(val))
             counts[field] = len(unique_vals)
 
-        return dict(counts)
+        return counts
 
     def to_dict(self) -> dict[str, Any]:
         """

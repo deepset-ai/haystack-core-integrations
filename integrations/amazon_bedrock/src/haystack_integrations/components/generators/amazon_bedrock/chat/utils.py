@@ -68,6 +68,7 @@ FINISH_REASON_MAPPING: dict[str, FinishReason] = {
     "end_turn": "stop",
     "stop_sequence": "stop",
     "max_tokens": "length",
+    "model_context_window_exceeded": "length",
     "guardrail_intervened": "content_filter",
     "content_filtered": "content_filter",
     "tool_use": "tool_calls",
@@ -330,20 +331,26 @@ def _repair_tool_result_messages(bedrock_formatted_messages: list[dict[str, Any]
     # - Within the new group the tool call IDs of the tool result messages are in the same order as the tool call
     #   messages
     # - The tool result messages are in the same order as the original message list
+    # - Only cache points from the tool result messages that contributed to the group are kept, after its results
     repaired_tool_result_prompts = []
     for tool_call_ids in group_to_tool_call_ids.values():
         regrouped_tool_result = []
+        contributing_messages: dict[int, dict[str, Any]] = {}
         original_idx = None
         for tool_call_id in tool_call_ids:
             for idx, tool_result in tool_result_messages:
-                tool_result_contents = [c for c in tool_result["content"] if "toolResult" in c or "cachePoint" in c]
-                for content in tool_result_contents:
+                for content in tool_result["content"]:
                     if "toolResult" in content and content["toolResult"]["toolUseId"] == tool_call_id:
                         regrouped_tool_result.append(content)
+                        contributing_messages[idx] = tool_result
                         # Keep track of the original index of the last tool result message
                         original_idx = idx
-                    elif "cachePoint" in content and content not in regrouped_tool_result:
-                        regrouped_tool_result.append(content)
+
+        # Append each distinct cache point of the contributing messages once
+        for tool_result in contributing_messages.values():
+            for content in tool_result["content"]:
+                if "cachePoint" in content and content not in regrouped_tool_result:
+                    regrouped_tool_result.append(content)
 
         if regrouped_tool_result and original_idx is not None:
             repaired_tool_result_prompts.append((original_idx, {"role": "user", "content": regrouped_tool_result}))
@@ -439,18 +446,17 @@ def _format_textual_assistant_message(message: ChatMessage) -> dict[str, Any]:
     return {"role": message.role.value, "content": bedrock_content_blocks}
 
 
-def _validate_and_format_cache_point(cache_point: dict[str, str] | None) -> dict[str, dict[str, str]] | None:
+def _validate_cache_point(cache_point: dict[str, str] | None) -> None:
     """
-    Validate and format a cache point dictionary.
+    Validate a cache point dictionary.
 
     Schema available at https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_CachePointBlock.html
 
-    :param cache_point: Cache point dictionary to validate and format.
-    :returns: Dictionary in Bedrock cachePoint format or None if no cache point is provided.
+    :param cache_point: Cache point dictionary to validate. An empty or missing cache point is valid.
     :raises ValueError: If cache point is not valid.
     """
     if not cache_point:
-        return None
+        return
 
     if "type" not in cache_point or cache_point["type"] != "default":
         err_msg = "Cache point must have a 'type' key with value 'default'."
@@ -462,7 +468,15 @@ def _validate_and_format_cache_point(cache_point: dict[str, str] | None) -> dict
         err_msg = "Cache point 'ttl' must be one of '5m', '1h'."
         raise ValueError(err_msg)
 
-    return {"cachePoint": cache_point}
+
+def _format_cache_point(cache_point: dict[str, str] | None) -> dict[str, dict[str, str]] | None:
+    """
+    Format a cache point dictionary as a Bedrock cachePoint block.
+
+    :param cache_point: Validated cache point dictionary.
+    :returns: Dictionary in Bedrock cachePoint format or None if no cache point is provided.
+    """
+    return {"cachePoint": cache_point} if cache_point else None
 
 
 def _format_messages(
@@ -484,7 +498,8 @@ def _format_messages(
     system_prompts: list[dict[str, Any]] = []
     bedrock_formatted_messages = []
     for msg in messages:
-        cache_point = _validate_and_format_cache_point(msg.meta.get("cachePoint"))
+        _validate_cache_point(msg.meta.get("cachePoint"))
+        cache_point = _format_cache_point(msg.meta.get("cachePoint"))
         if msg.is_from(ChatRole.SYSTEM):
             # Assuming system messages can only contain text
             # Don't need to track idx since system_messages are handled separately

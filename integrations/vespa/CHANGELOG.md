@@ -1,5 +1,29 @@
 # Changelog
 
+## [integrations/vespa-v3.0.2] - 2026-12-09
+
+### 🐛 Bug Fixes
+
+- Vespa - raise a clear error for in and not in values that YQL doesn't accept (#4344)
+
+
+## [integrations/vespa-v3.0.1] - 2026-12-01
+
+### 🌀 Miscellaneous
+
+- *(vespa)* Remove httpr pin and require pyvespa>=1.2.9 (#4365)
+
+## [integrations/vespa-v3.0.0] - 2026-11-25
+
+### 🐛 Bug Fixes
+
+- [**breaking**] Vespa - match content phrases in in/not in filters (#4300)
+
+### 📚 Documentation
+
+- Document content filter semantics in full-text document stores (#4301)
+
+
 ## [integrations/vespa-v2.0.0] - 2026-10-16
 
 ### 🧪 Testing

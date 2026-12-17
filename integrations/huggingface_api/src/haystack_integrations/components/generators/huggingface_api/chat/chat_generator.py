@@ -78,12 +78,12 @@ def _convert_hfapi_tool_calls(hfapi_tool_calls: list["ChatCompletionOutputToolCa
     for hfapi_tc in hfapi_tool_calls:
         hf_arguments = hfapi_tc.function.arguments
 
-        arguments = None
+        arguments: dict[str, Any] | None = None
         if isinstance(hf_arguments, dict):
             arguments = hf_arguments
         elif isinstance(hf_arguments, str):
             try:
-                arguments = json.loads(hf_arguments)
+                parsed_arguments = json.loads(hf_arguments) if hf_arguments else {}
             except json.JSONDecodeError:
                 logger.warning(
                     "HuggingFace API returned a malformed JSON string for tool call arguments. This tool call "
@@ -92,16 +92,28 @@ def _convert_hfapi_tool_calls(hfapi_tool_calls: list["ChatCompletionOutputToolCa
                     _name=hfapi_tc.function.name,
                     _arguments=hf_arguments,
                 )
+            else:
+                if isinstance(parsed_arguments, dict):
+                    arguments = parsed_arguments
+                else:
+                    logger.warning(
+                        "HuggingFace API returned tool call arguments that did not decode to a JSON object. This tool "
+                        "call will be skipped. Tool call ID: {_id}, Tool name: {_name}, Arguments: {_arguments}",
+                        _id=hfapi_tc.id,
+                        _name=hfapi_tc.function.name,
+                        _arguments=hf_arguments,
+                    )
         else:
             logger.warning(
                 "HuggingFace API returned tool call arguments of type {_type}. Valid types are dict and str. This tool "
                 "call will be skipped. Tool call ID: {_id}, Tool name: {_name}, Arguments: {_arguments}",
+                _type=type(hf_arguments).__name__,
                 _id=hfapi_tc.id,
                 _name=hfapi_tc.function.name,
                 _arguments=hf_arguments,
             )
 
-        if arguments:
+        if arguments is not None:
             tool_calls.append(ToolCall(tool_name=hfapi_tc.function.name, arguments=arguments, id=hfapi_tc.id))
 
     return tool_calls
@@ -310,13 +322,13 @@ class HuggingFaceAPIChatGenerator:
 
     HuggingFaceAPIChatGenerator uses the [ChatMessage](https://docs.haystack.deepset.ai/docs/chatmessage)
     format for input and output. Use it to generate text with Hugging Face APIs:
-    - [Serverless Inference API (Inference Providers)](https://huggingface.co/docs/inference-providers)
-    - [Paid Inference Endpoints](https://huggingface.co/inference-endpoints)
+    - [Inference Providers](https://huggingface.co/docs/inference-providers/index)
+    - [Inference Endpoints](https://huggingface.co/inference-endpoints)
     - [Self-hosted Text Generation Inference](https://github.com/huggingface/text-generation-inference)
 
     ### Usage examples
 
-    #### With the serverless inference API (Inference Providers) - free tier available
+    #### With Inference Providers
 
     ```python
     from haystack_integrations.components.generators.huggingface_api import HuggingFaceAPIChatGenerator
@@ -332,15 +344,14 @@ class HuggingFaceAPIChatGenerator:
     api_type = "serverless_inference_api" # this is equivalent to the above
 
     generator = HuggingFaceAPIChatGenerator(api_type=api_type,
-                                            api_params={"model": "Qwen/Qwen3.5-9B",
-                                                        "provider": "together"},
+                                            api_params={"model": "Qwen/Qwen3.5-9B"},
                                             token=Secret.from_token("<your-api-key>"))
 
     result = generator.run(messages)
     print(result)
     ```
 
-    #### With the serverless inference API (Inference Providers) and text+image input
+    #### With Inference Providers and text and image input
 
     ```python
     from haystack_integrations.components.generators.huggingface_api import HuggingFaceAPIChatGenerator
@@ -358,7 +369,6 @@ class HuggingFaceAPIChatGenerator:
         api_type=HFGenerationAPIType.SERVERLESS_INFERENCE_API,
         api_params={
             "model": "Qwen/Qwen3.5-9B",  # Vision Language Model
-            "provider": "together"
         },
         token=Secret.from_token("<your-api-key>")
     )
@@ -367,7 +377,7 @@ class HuggingFaceAPIChatGenerator:
     print(result)
     ```
 
-    #### With paid inference endpoints
+    #### With Inference Endpoints
 
     ```python
     from haystack_integrations.components.generators.huggingface_api import HuggingFaceAPIChatGenerator
@@ -405,12 +415,14 @@ class HuggingFaceAPIChatGenerator:
     def __init__(
         self,
         api_type: HFGenerationAPIType | str,
-        api_params: dict[str, str],
+        api_params: dict[str, Any],
         token: Secret | None = Secret.from_env_var(["HF_API_TOKEN", "HF_TOKEN"], strict=False),
         generation_kwargs: dict[str, Any] | None = None,
         stop_words: list[str] | None = None,
         streaming_callback: StreamingCallbackT | None = None,
         tools: ToolsType | None = None,
+        *,
+        timeout: float | None = None,
     ) -> None:
         """
         Initialize the HuggingFaceAPIChatGenerator instance.
@@ -420,14 +432,17 @@ class HuggingFaceAPIChatGenerator:
             - `text_generation_inference`: See [TGI](https://github.com/huggingface/text-generation-inference).
             - `inference_endpoints`: See [Inference Endpoints](https://huggingface.co/inference-endpoints).
             - `serverless_inference_api`: See
-            [Serverless Inference API - Inference Providers](https://huggingface.co/docs/inference-providers).
+            [Inference Providers](https://huggingface.co/docs/inference-providers/index).
         :param api_params:
             A dictionary with the following keys:
             - `model`: Hugging Face model ID. Required when `api_type` is `SERVERLESS_INFERENCE_API`.
-            - `provider`: Provider name. Recommended when `api_type` is `SERVERLESS_INFERENCE_API`.
+            A routing suffix such as `model:provider` or `model:fastest` is supported.
+            - `provider`: Optional serverless provider name. Omit it or use `"auto"` for automatic routing.
             - `url`: URL of the inference endpoint. Required when `api_type` is `INFERENCE_ENDPOINTS` or
             `TEXT_GENERATION_INFERENCE`.
             - Other parameters specific to the chosen API type, such as `timeout`, `headers`, etc.
+        :param timeout:
+            Inference request timeout in seconds. `None` disables the timeout.
         :param token:
             The Hugging Face token to use as HTTP bearer authorization.
             Check your HF token in your [account settings](https://huggingface.co/settings/tokens).
@@ -453,7 +468,10 @@ class HuggingFaceAPIChatGenerator:
         if api_type == HFGenerationAPIType.SERVERLESS_INFERENCE_API:
             model = api_params.get("model")
             if model is None:
-                msg = "To use the Serverless Inference API, you need to specify the `model` parameter in `api_params`."
+                msg = (
+                    "To use Hugging Face Inference Providers, you need to specify the `model` parameter "
+                    "in `api_params`."
+                )
                 raise ValueError(msg)
             model_or_url = model
         elif api_type in [HFGenerationAPIType.INFERENCE_ENDPOINTS, HFGenerationAPIType.TEXT_GENERATION_INFERENCE]:
@@ -482,6 +500,7 @@ class HuggingFaceAPIChatGenerator:
 
         self.api_type = api_type
         self.api_params = api_params
+        self.timeout = timeout
         self.token = token
         self.generation_kwargs = generation_kwargs
         self.streaming_callback = streaming_callback
@@ -494,6 +513,7 @@ class HuggingFaceAPIChatGenerator:
         """Build the keyword arguments used to create Hugging Face clients."""
         return {
             "model": self._model_or_url,
+            "timeout": self.timeout,
             "token": self.token.resolve_value() if self.token else None,
             **{k: v for k, v in self.api_params.items() if k not in ("model", "url")},
         }
@@ -502,14 +522,14 @@ class HuggingFaceAPIChatGenerator:
         """Create the synchronous Hugging Face client."""
         if self._client is None:
             if self.api_type == HFGenerationAPIType.SERVERLESS_INFERENCE_API:
-                _check_valid_model(self._model_or_url, HFModelType.GENERATION, self.token)
+                _check_valid_model(self._model_or_url.partition(":")[0], HFModelType.GENERATION, self.token)
             self._client = InferenceClient(**self._client_kwargs())
 
     async def warm_up_async(self) -> None:
         """Create the asynchronous Hugging Face client."""
         if self._async_client is None:
             if self.api_type == HFGenerationAPIType.SERVERLESS_INFERENCE_API:
-                await _check_valid_model_async(self._model_or_url, HFModelType.GENERATION, self.token)
+                await _check_valid_model_async(self._model_or_url.partition(":")[0], HFModelType.GENERATION, self.token)
             self._async_client = AsyncInferenceClient(**self._client_kwargs())
 
     def close(self) -> None:
@@ -536,6 +556,7 @@ class HuggingFaceAPIChatGenerator:
             self,
             api_type=str(self.api_type),
             api_params=self.api_params,
+            timeout=self.timeout,
             token=self.token,
             generation_kwargs=self.generation_kwargs,
             streaming_callback=callback_name,

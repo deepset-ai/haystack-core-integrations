@@ -2,7 +2,6 @@ import json
 import os
 from unittest.mock import patch
 
-import httpx
 import pytest
 import pytest_asyncio
 from haystack.components.agents import Agent
@@ -12,6 +11,7 @@ from haystack.dataclasses import ChatMessage
 from haystack.tools import Tool
 
 from haystack_integrations.tools.mcp import MCPToolset, StdioServerInfo
+from haystack_integrations.tools.mcp.compatibility_layer import http_lib
 from haystack_integrations.tools.mcp.mcp_tool import (
     MCPConnectionError,
     MCPToolNotFoundError,
@@ -103,6 +103,7 @@ async def calculator_toolset_with_state_config(mcp_tool_cleanup):
         outputs_to_string={
             "add": {"source": "content", "handler": format_result},
         },
+        tool_descriptions={"add": "Custom add description."},
     )
 
     return mcp_tool_cleanup(toolset)
@@ -225,6 +226,10 @@ class TestMCPToolset:
         assert toolset_dict["data"]["invocation_timeout"] == 60
         assert isinstance(toolset_dict["data"]["server_info"], dict)
         assert toolset_dict["data"]["tool_names"] is None
+        assert toolset_dict["data"]["tool_descriptions"] is None
+
+        # A serialized toolset without the tool_descriptions key still loads
+        del toolset_dict["data"]["tool_descriptions"]
 
         with patch("haystack_integrations.tools.mcp.mcp_toolset.MCPToolset.__init__", return_value=None) as mock_init:
             MCPToolset.from_dict(toolset_dict)
@@ -234,6 +239,7 @@ class TestMCPToolset:
             assert kwargs["connection_timeout"] == 45
             assert kwargs["invocation_timeout"] == 60
             assert kwargs["tool_names"] is None
+            assert kwargs["tool_descriptions"] is None
 
     async def test_toolset_serde_with_tool_names(self, calculator_toolset_with_tool_filter):
         """Test serialization and deserialization of MCPToolset with tool_names parameter."""
@@ -403,6 +409,7 @@ class TestMCPToolset:
         assert toolset_dict["data"]["outputs_to_string"] is not None
         # Handler should be serialized as a string
         assert isinstance(toolset_dict["data"]["outputs_to_string"]["add"]["handler"], str)
+        assert toolset_dict["data"]["tool_descriptions"] == {"add": "Custom add description."}
 
         # Test deserialization with full roundtrip
         new_toolset = MCPToolset.from_dict(toolset_dict)
@@ -417,6 +424,7 @@ class TestMCPToolset:
         assert "add" in new_toolset.outputs_to_string
         # Handler should be deserialized back to a callable
         assert callable(new_toolset.outputs_to_string["add"]["handler"])
+        assert new_toolset.tool_descriptions == {"add": "Custom add description."}
 
     async def test_toolset_state_config_unknown_tool_warning(self, caplog):
         """Test that a warning is logged when state config references unknown tools.
@@ -442,6 +450,41 @@ class TestMCPToolset:
             # The warning should be logged
             assert any("unknown_tool" in record.message for record in caplog.records)
             toolset.close()
+
+    @pytest.mark.parametrize("eager_connect", [True, False])
+    async def test_toolset_tool_descriptions_override(self, eager_connect, mcp_tool_cleanup):
+        server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
+        toolset = mcp_tool_cleanup(
+            MCPToolset(
+                server_info=server_info,
+                eager_connect=eager_connect,
+                tool_descriptions={"add": "Custom add description."},
+            )
+        )
+        toolset.warm_up()
+
+        descriptions = {tool.name: tool.description for tool in toolset.tools}
+        assert descriptions["add"] == "Custom add description."
+        assert "Subtract integer b from integer a." in descriptions["subtract"]
+
+    async def test_toolset_tool_descriptions_unknown_tool_warning(self, caplog, mcp_tool_cleanup):
+        server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
+
+        with caplog.at_level("WARNING"):
+            toolset = mcp_tool_cleanup(
+                MCPToolset(
+                    server_info=server_info,
+                    tool_names=["add"],
+                    eager_connect=True,
+                    tool_descriptions={"subtract": "Filtered out by tool_names."},
+                )
+            )
+
+        assert [tool.name for tool in toolset.tools] == ["add"]
+        assert any(
+            "tool_descriptions references unknown tools" in record.message and "subtract" in record.message
+            for record in caplog.records
+        )
 
     async def test_toolset_state_config_invalid_parameter_raises_error(self):
         """Test that ValueError is raised when inputs_from_state references non-existent parameter."""
@@ -487,13 +530,21 @@ class TestMCPToolset:
             assert tool.outputs_to_state is None
             assert tool.outputs_to_string is None
 
-    async def test_toolset_streamable_http_connect_error_reports_host_and_port(self):
-        server_info = StreamableHttpServerInfo(url="http://host.example:12345/mcp")
+    @pytest.mark.parametrize(
+        "url, expected_port",
+        [
+            ("http://host.example:12345/mcp", "12345"),
+            ("http://host.example/mcp", "80 (default)"),
+            ("https://host.example/mcp", "443 (default)"),
+        ],
+    )
+    async def test_toolset_streamable_http_connect_error_reports_host_and_port(self, url, expected_port):
+        server_info = StreamableHttpServerInfo(url=url)
 
         with (
             patch(
                 "haystack_integrations.tools.mcp.mcp_toolset._MCPClientSessionManager",
-                side_effect=httpx.ConnectError("refused"),
+                side_effect=http_lib.ConnectError("refused"),
             ),
             pytest.raises(MCPConnectionError) as exc_info,
         ):
@@ -501,8 +552,8 @@ class TestMCPToolset:
 
         msg = str(exc_info.value)
         assert "streamable HTTP" in msg
-        assert "host.example" in msg
-        assert "12345" in msg
+        assert f"The address 'host.example' and port '{expected_port}'" in msg
+        assert "firewall or network connectivity issues" in msg
 
     async def test_toolset_sse_connect_error_tags_sse_transport(self):
         server_info = SSEServerInfo(url="https://host.example/sse")
@@ -533,8 +584,20 @@ class TestMCPToolset:
         toolset = MCPToolset(server_info=server_info, eager_connect=True)
         mcp_tool_cleanup(toolset)
 
-        with patch.object(toolset._worker, "stop", side_effect=RuntimeError("stop failed")):
-            toolset.close()
+        # Preserve the real worker for cleanup after the simulated failure.
+        worker = toolset._worker
+        assert worker is not None
+
+        try:
+            with patch.object(worker, "stop", side_effect=RuntimeError("stop failed")) as mocked_stop:
+                toolset.close()
+                mocked_stop.assert_called_once_with()
+
+            assert toolset._worker is None
+        finally:
+            # The mock has been removed, so this calls the real stop().
+            worker.stop()
+        assert worker._worker_future.done(), "Background worker was not terminated"
 
     @pytest.mark.skipif(not os.environ.get("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
     @pytest.mark.integration

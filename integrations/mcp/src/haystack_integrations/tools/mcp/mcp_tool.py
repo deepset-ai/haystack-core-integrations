@@ -22,6 +22,12 @@ from haystack import logging
 from haystack.core.serialization import generate_qualified_class_name, import_class_by_name
 from haystack.tools import Tool
 from haystack.tools.errors import ToolInvocationError
+from haystack.tools.tool import (
+    _deserialize_outputs_to_state,
+    _deserialize_outputs_to_string,
+    _serialize_outputs_to_state,
+    _serialize_outputs_to_string,
+)
 from haystack.utils import Secret, deserialize_secrets_inplace
 from haystack.utils.auth import SecretType
 from haystack.utils.url_validation import is_valid_http_url
@@ -36,6 +42,8 @@ from .compatibility_layer import is_reconnectable, mcp_field_value
 from .oauth import OAuthConfig, _FailFastAuth
 
 logger = logging.getLogger(__name__)
+
+_MAX_TOOL_LIST_PAGES = 1000
 
 
 def _resolve_headers(headers: dict[str, str | Secret] | None) -> dict[str, str] | None:
@@ -320,7 +328,7 @@ class MCPClient(ABC):
                     message = f"Tool '{tool_name}' returned an error: {result.content!s}"
                     raise MCPInvocationError(message=message, tool_name=tool_name)
                 return result.model_dump_json(by_alias=True)
-            except MCPError:
+            except (MCPError, MCPInvocationError):
                 # Re-raise specific MCP errors directly (these are not connection issues)
                 raise
             except Exception as e:
@@ -425,8 +433,21 @@ class MCPClient(ABC):
             with auth_failure_scope:
                 await session.initialize()
 
-                # List available tools
+                # List available tools, following the cursor across tools/list pages
                 response = await session.list_tools()
+                tools = list(response.tools)
+                pages = 1
+                while (cursor := mcp_field_value(model=response, name="next_cursor")) is not None:
+                    if pages >= _MAX_TOOL_LIST_PAGES:
+                        logger.warning(
+                            "MCP server still returned a tools/list cursor after {max_pages} pages; "
+                            "stopping here, so some tools may be missing",
+                            max_pages=_MAX_TOOL_LIST_PAGES,
+                        )
+                        break
+                    pages += 1
+                    response = await session.list_tools(params=types.PaginatedRequestParams(cursor=cursor))
+                    tools.extend(response.tools)
 
         except Exception as e:
             # We'll clean up the session in the calling code, so we don't need to do it here.
@@ -438,7 +459,7 @@ class MCPClient(ABC):
             message = f"OAuth authentication failed for {connection_type}: {error}"
             raise MCPConnectionError(message=message, operation="connect") from error
 
-        return response.tools
+        return tools
 
 
 class StdioClient(MCPClient):
@@ -970,7 +991,7 @@ class MCPTool(Tool):
     Example using SSE (deprecated):
     ```python
     import json
-    from haystack.tools import MCPTool, SSEServerInfo
+    from haystack_integrations.tools.mcp import MCPTool, SSEServerInfo
 
     # Create tool instance
     tool = MCPTool(
@@ -986,7 +1007,7 @@ class MCPTool(Tool):
     Example using stdio:
     ```python
     import json
-    from haystack.tools import MCPTool, StdioServerInfo
+    from haystack_integrations.tools.mcp import MCPTool, StdioServerInfo
 
     # Create tool instance
     tool = MCPTool(
@@ -1179,7 +1200,7 @@ class MCPTool(Tool):
                 return _extract_first_text_element(result)
 
             return result
-        except (MCPError, TimeoutError) as e:
+        except (MCPError, MCPInvocationError, TimeoutError) as e:
             logger.debug(f"TOOL: Known error during invoke of '{self.name}': {e!s}")
             # Pass through known errors
             raise
@@ -1214,7 +1235,7 @@ class MCPTool(Tool):
             message = f"Tool invocation timed out after {self._invocation_timeout} seconds"
             raise TimeoutError(message) from e
         except Exception as e:
-            if isinstance(e, MCPError):
+            if isinstance(e, MCPError | MCPInvocationError):
                 raise
             message = f"Failed to invoke tool '{self.name}' with args: {kwargs} , got error: {e!s}"
             raise MCPInvocationError(message, self.name, kwargs) from e
@@ -1280,9 +1301,13 @@ class MCPTool(Tool):
             "connection_timeout": self._connection_timeout,
             "invocation_timeout": self._invocation_timeout,
             "eager_connect": self._eager_connect,
-            "outputs_to_string": self._outputs_to_string,
+            "outputs_to_string": (
+                _serialize_outputs_to_string(self._outputs_to_string) if self._outputs_to_string is not None else None
+            ),
             "inputs_from_state": self._inputs_from_state,
-            "outputs_to_state": self._outputs_to_state,
+            "outputs_to_state": (
+                _serialize_outputs_to_state(self._outputs_to_state) if self._outputs_to_state is not None else None
+            ),
         }
         return {
             "type": generate_qualified_class_name(type(self)),
@@ -1321,6 +1346,10 @@ class MCPTool(Tool):
         outputs_to_string = inner_data.get("outputs_to_string")
         inputs_from_state = inner_data.get("inputs_from_state")
         outputs_to_state = inner_data.get("outputs_to_state")
+        if outputs_to_string is not None:
+            outputs_to_string = _deserialize_outputs_to_string(outputs_to_string)
+        if outputs_to_state is not None:
+            outputs_to_state = _deserialize_outputs_to_state(outputs_to_state)
 
         # Create a new MCPTool instance with the deserialized parameters
         # This will establish a new connection to the MCP server

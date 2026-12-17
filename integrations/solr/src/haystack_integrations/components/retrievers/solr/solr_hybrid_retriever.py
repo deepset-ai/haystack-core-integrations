@@ -31,7 +31,7 @@ class SolrHybridRetriever:
 
     Usage example:
     ```python
-    from haystack.components.embedders import SentenceTransformersTextEmbedder
+    from haystack_integrations.components.embedders.sentence_transformers import SentenceTransformersTextEmbedder
     from haystack_integrations.document_stores.solr import SolrDocumentStore
     from haystack_integrations.components.retrievers.solr import SolrHybridRetriever
 

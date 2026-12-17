@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/microsoft_sharepoint-v3.0.0] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- *(oauth)* [**breaking**] Emit the access token as a Secret (#4299)
+
+
 ## [integrations/microsoft_sharepoint-v2.0.0] - 2026-10-16
 
 ### 🧪 Testing
