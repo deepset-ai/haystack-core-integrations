@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/ragas-v5.0.1] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- Ragas - fix numpy compatibility and tests (#4439)
+
+
 ## [integrations/ragas-v5.0.0] - 2026-10-16
 
 ### ⚙️ CI
