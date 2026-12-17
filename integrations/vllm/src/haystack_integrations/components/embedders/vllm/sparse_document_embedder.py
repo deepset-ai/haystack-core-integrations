@@ -281,7 +281,7 @@ class VLLMSparseDocumentEmbedder:
         """
         Compute sparse embeddings for a list of Documents.
 
-        :param documents: Documents to embed.
+        :param documents: Documents to embed. Each input is handled independently, including repeated document IDs.
         :returns: A dictionary with:
             - `documents`: The input documents with their `sparse_embedding` field populated.
             - `meta`: Information about the usage of the model.
@@ -307,7 +307,7 @@ class VLLMSparseDocumentEmbedder:
         """
         Asynchronously compute sparse embeddings for a list of Documents.
 
-        :param documents: Documents to embed.
+        :param documents: Documents to embed. Each input is handled independently, including repeated document IDs.
         :returns: A dictionary with:
             - `documents`: The input documents with their `sparse_embedding` field populated.
             - `meta`: Information about the usage of the model.
