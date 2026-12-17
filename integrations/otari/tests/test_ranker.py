@@ -110,6 +110,16 @@ class TestRequests:
         with pytest.raises(ValueError, match="OTARI_API_KEY"):
             ranker.run(query="q", documents=docs)
 
+    def test_rechecks_key_after_first_request(self, monkeypatch, docs):
+        monkeypatch.setenv("OTARI_API_KEY", "test-api-key")
+        ranker = OtariRanker(api_key=Secret.from_env_var("OTARI_API_KEY", strict=False))
+        with patch(SYNC_HELPER, return_value=_rerank_response([])) as helper:
+            ranker.run(query="q", documents=docs)
+            monkeypatch.delenv("OTARI_API_KEY")
+            with pytest.raises(ValueError, match="OTARI_API_KEY"):
+                ranker.run(query="q", documents=docs)
+            helper.assert_called_once()
+
     def test_request_uses_timeout_retries_and_headers(self, docs):
         ranker = OtariRanker(api_key=Secret.from_token("test-api-key"), timeout=5.0, max_retries=2)
         with patch(SYNC_HELPER, return_value=_rerank_response([{"index": 0, "relevance_score": 0.5}])) as helper:
@@ -172,7 +182,7 @@ class TestRun:
     def test_prepare_request(self):
         ranker = OtariRanker(api_key=Secret.from_token("test-api-key"), max_tokens_per_doc=512)
         body = ranker._prepare_request(query="q", documents=[Document(content="a")], top_k=2)
-        assert body == {"model": DEFAULT_MODEL, "query": "q", "documents": ["a"], "top_n": 2, "max_tokens_per_doc": 512}
+        assert body == {"model": DEFAULT_MODEL, "query": "q", "documents": ["a"], "top_n": 1, "max_tokens_per_doc": 512}
 
     def test_prepare_request_without_optional_fields(self):
         ranker = OtariRanker(api_key=Secret.from_token("test-api-key"))
@@ -186,6 +196,27 @@ class TestRun:
         assert [doc.content for doc in out["documents"]] == ["The capital of France is Paris."]
         assert out["documents"][0].score == 0.9
         assert out["meta"] == {"model": DEFAULT_MODEL, "usage": {"total_tokens": 10}}
+
+    @pytest.mark.parametrize(
+        "result",
+        [
+            {"index": -1, "relevance_score": 0.1},
+            {"index": 2, "relevance_score": 0.1},
+            {"index": True, "relevance_score": 0.1},
+            {"index": 0, "relevance_score": 0.1},
+            {"index": 1, "relevance_score": "high"},
+        ],
+    )
+    def test_rejects_invalid_results(self, docs, result):
+        response = _rerank_response([{"index": 0, "relevance_score": 0.9}, result])
+        with pytest.raises(RuntimeError, match="Invalid"):
+            OtariRanker()._parse_response(response, docs, score_threshold=None)
+
+    def test_limits_extra_results(self, docs):
+        response = _rerank_response([{"index": 0, "relevance_score": 0.9}, {"index": 1, "relevance_score": 0.1}])
+        out = OtariRanker()._parse_response(response, docs, score_threshold=None, top_k=1)
+        assert len(out["documents"]) == 1
+        assert docs[0].score is None
 
     def test_parse_response_reports_the_model_the_gateway_names(self, docs):
         ranker = OtariRanker(api_key=Secret.from_token("test-api-key"), model="fast-rerank")
