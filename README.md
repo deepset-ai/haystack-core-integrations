@@ -4,9 +4,9 @@
 
 | Name                                                                |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |-------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/evaluators/ragas/evaluator.py |      115 |       13 |       26 |        7 |     84% |286-288, 291, 299-\>exit, 301-\>exit, 321-322, 324-326, 328-331 |
-| src/haystack\_integrations/components/evaluators/ragas/utils.py     |       43 |        0 |       18 |        2 |     97% |29-\>exit, 100-\>103 |
-| **TOTAL**                                                           |  **158** |   **13** |   **44** |    **9** | **88%** |           |
+| src/haystack\_integrations/components/evaluators/ragas/evaluator.py |      115 |       13 |       26 |        7 |     84% |293-295, 298, 306-\>exit, 308-\>exit, 328-329, 331-333, 335-338 |
+| src/haystack\_integrations/components/evaluators/ragas/utils.py     |       44 |        0 |       18 |        2 |     97% |29-\>exit, 103-\>106 |
+| **TOTAL**                                                           |  **159** |   **13** |   **44** |    **9** | **88%** |           |
 
 
 ## Setup coverage badge
