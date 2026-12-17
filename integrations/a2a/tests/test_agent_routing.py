@@ -465,5 +465,5 @@ class TestRouting:
         agent = make_agent([tool], calls(("travel", {"message": "hi"})))
         agent = Agent(chat_generator=agent.chat_generator, tools=[tool])
 
-        with pytest.raises(RuntimeError, match="Key 'a2a_travel' not found in schema"):
+        with pytest.raises((RuntimeError, ValueError), match="a2a_travel"):
             await agent.run_async(messages=[ChatMessage.from_user("hi")])

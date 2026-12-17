@@ -171,10 +171,10 @@ class PresidioPIIHook:
 
         :param language: ISO 639-1 language code for PII detection. Defaults to `"en"`.
             For languages in `SPACY_DEFAULT_MODELS`, the spaCy model is loaded automatically at warm-up time.
-            See [Presidio supported languages](https://microsoft.github.io/presidio/analyzer/languages/).
+            See [Presidio supported languages](https://presidio.dataprivacystack.org/analyzer/languages/).
         :param entities: PII entity types to detect, for example `["PERSON", "PHONE_NUMBER"]`.
             If `None`, all entity types Presidio supports for `language` are detected.
-            See [Presidio supported entities](https://microsoft.github.io/presidio/supported_entities/).
+            See [Presidio supported entities](https://presidio.dataprivacystack.org/supported_entities/).
         :param score_threshold: Minimum confidence score (0-1) for a detected entity to count, for entity types not
             listed in `entity_score_thresholds`. Defaults to `0.35`.
         :param entity_score_thresholds: Per-entity-type minimum confidence scores (0-1) that override

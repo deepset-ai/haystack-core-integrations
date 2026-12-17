@@ -43,6 +43,8 @@ from .oauth import OAuthConfig, _FailFastAuth
 
 logger = logging.getLogger(__name__)
 
+_MAX_TOOL_LIST_PAGES = 1000
+
 
 def _resolve_headers(headers: dict[str, str | Secret] | None) -> dict[str, str] | None:
     """
@@ -431,8 +433,21 @@ class MCPClient(ABC):
             with auth_failure_scope:
                 await session.initialize()
 
-                # List available tools
+                # List available tools, following the cursor across tools/list pages
                 response = await session.list_tools()
+                tools = list(response.tools)
+                pages = 1
+                while (cursor := mcp_field_value(model=response, name="next_cursor")) is not None:
+                    if pages >= _MAX_TOOL_LIST_PAGES:
+                        logger.warning(
+                            "MCP server still returned a tools/list cursor after {max_pages} pages; "
+                            "stopping here, so some tools may be missing",
+                            max_pages=_MAX_TOOL_LIST_PAGES,
+                        )
+                        break
+                    pages += 1
+                    response = await session.list_tools(params=types.PaginatedRequestParams(cursor=cursor))
+                    tools.extend(response.tools)
 
         except Exception as e:
             # We'll clean up the session in the calling code, so we don't need to do it here.
@@ -444,7 +459,7 @@ class MCPClient(ABC):
             message = f"OAuth authentication failed for {connection_type}: {error}"
             raise MCPConnectionError(message=message, operation="connect") from error
 
-        return response.tools
+        return tools
 
 
 class StdioClient(MCPClient):

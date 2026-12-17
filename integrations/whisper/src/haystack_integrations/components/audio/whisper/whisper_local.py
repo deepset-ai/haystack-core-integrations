@@ -150,7 +150,7 @@ class LocalWhisperTranscriber:
         documents = []
         for path, transcript in transcriptions.items():
             content = transcript.pop("text")
-            doc = Document(content=content, meta={"audio_file": path, **transcript})
+            doc = Document(content=content, meta={"audio_file": str(path), **transcript})
             documents.append(doc)
         return documents
 

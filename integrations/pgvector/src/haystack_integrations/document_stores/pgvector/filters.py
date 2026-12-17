@@ -144,20 +144,17 @@ def _treat_meta_field(field: str, value: Any) -> Composed:
     via metadata field names without requiring regex validation.
 
     Use the ->> operator to access keys in the meta JSONB field.
+    Nested keys such as `meta.author.team` are resolved level by level (see `_meta_key_path`).
 
     Examples:
     >>> _treat_meta_field(field="meta.number", value=9)
-    Composed([SQL('(meta->>'), Literal('number'), SQL(')::numeric')])
+    Composed([SQL('('), SQL('meta'), SQL('->>'), Literal('number'), SQL(')::numeric')])
 
     >>> _treat_meta_field(field="meta.name", value="my_name")
-    Composed([SQL('meta->>'), Literal('name')])
+    Composed([SQL('meta'), SQL('->>'), Literal('name')])
 
     """
-    field_name = field.split(".", 1)[-1]
-
-    # Use SQLLiteral to safely embed the field name as a SQL string literal,
-    # preventing SQL injection via metadata field names.
-    composed: Composed = SQL("meta->>") + SQLLiteral(field_name)
+    composed = _meta_key_path(field, accessor="->>")
 
     # meta fields are stored as strings in the JSONB field,
     # so we need to cast them to the correct type
@@ -183,10 +180,33 @@ def _treat_meta_field_as_jsonb(field: str) -> Composed:
 
     Example:
     >>> _treat_meta_field_as_jsonb(field="meta.tags")
-    Composed([SQL('meta->'), Literal('tags')])
+    Composed([SQL('meta'), SQL('->'), Literal('tags')])
     """
-    field_name = field.split(".", 1)[-1]
-    return SQL("meta->") + SQLLiteral(field_name)
+    return _meta_key_path(field, accessor="->")
+
+
+def _meta_key_path(field: str, accessor: Literal["->", "->>"]) -> Composed:
+    """
+    Internal method that returns the path to a key in the meta JSONB field.
+
+    A dotted field is resolved level by level, like `haystack.utils.filters`: `meta.author.team` becomes
+    `meta->'author'->>'team'`. If an intermediate key is missing or its value is not a JSON object,
+    Postgres returns NULL, so the field is treated as missing.
+
+    Uses psycopg.sql.Literal to embed each key, preventing SQL injection via metadata field names.
+
+    Examples:
+    >>> _meta_key_path(field="meta.name", accessor="->>")
+    Composed([SQL('meta'), SQL('->>'), Literal('name')])
+
+    >>> _meta_key_path(field="meta.author.team", accessor="->>")
+    Composed([SQL('meta'), SQL('->'), Literal('author'), SQL('->>'), Literal('team')])
+    """
+    *parents, leaf = field.split(".")[1:]
+    composed: Composable = SQL("meta")
+    for key in parents:
+        composed += SQL("->") + SQLLiteral(key)
+    return composed + SQL(accessor) + SQLLiteral(leaf)
 
 
 def _equal(field: Composable, value: Any) -> tuple[Composed, Any]:

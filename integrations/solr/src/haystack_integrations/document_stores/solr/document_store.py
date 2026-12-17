@@ -99,6 +99,7 @@ class SolrDocumentStore:
         manage_schema: bool = True,
         config_set: str = "_default",
         vector_field_type_params: dict[str, Any] | None = None,
+        content_field_type: str = "text_general",
         auth: tuple[Secret, Secret] | tuple[str, str] | None = (
             Secret.from_env_var("SOLR_USERNAME", strict=False),
             Secret.from_env_var("SOLR_PASSWORD", strict=False),
@@ -134,6 +135,11 @@ class SolrDocumentStore:
         :param vector_field_type_params: extra attributes for the vector field type, for example
             `{"hnswM": 32}` on Solr 10 or `{"hnswMaxConnections": 32}` on Solr 9. Left unset by default
             because Solr 10 renamed these attributes without a compatibility shim.
+        :param content_field_type: Solr field type used when `manage_schema` creates the `content` field.
+            Choose a language-specific type such as `text_it`, `text_fr` or `text_de`, all defined in Solr's
+            `_default` configset, to get stemming and elision handling in BM25 retrieval. The type must
+            already exist in the core's schema. An existing `content` field keeps its type: changing it
+            requires a new core and reindexing.
         :param auth: username and password for basic authentication. Reads the `SOLR_USERNAME` and
             `SOLR_PASSWORD` environment variables by default. Pass `None` to disable authentication.
         :param verify_certs: whether to verify TLS certificates.
@@ -154,6 +160,7 @@ class SolrDocumentStore:
         self._manage_schema = manage_schema
         self._config_set = config_set
         self._vector_field_type_params = vector_field_type_params
+        self._content_field_type = content_field_type
         self._auth = auth
         self._verify_certs = verify_certs
         self._timeout = timeout
@@ -200,6 +207,7 @@ class SolrDocumentStore:
             manage_schema=self._manage_schema,
             config_set=self._config_set,
             vector_field_type_params=self._vector_field_type_params,
+            content_field_type=self._content_field_type,
             auth=auth,
             verify_certs=self._verify_certs,
             timeout=self._timeout,
@@ -280,6 +288,7 @@ class SolrDocumentStore:
             embedding_dim=self._embedding_dim,
             similarity_function=self._similarity_function,
             vector_field_type_params=self._vector_field_type_params,
+            content_field_type=self._content_field_type,
             existing_field_types={entry["name"] for entry in existing.get("fieldTypes", [])},
             existing_fields={entry["name"] for entry in existing.get("fields", [])},
             existing_dynamic_fields={entry["name"] for entry in existing.get("dynamicFields", [])},
@@ -305,6 +314,22 @@ class SolrDocumentStore:
                 f"the field is created, so use a different core or match the existing dimension."
             )
             raise SolrDocumentStoreConfigError(msg)
+
+    def _warn_on_content_field_type_mismatch(self, payload: dict[str, Any]) -> None:
+        """Warn when the core's `content` field already has a type other than `content_field_type`."""
+        fields = {entry["name"]: entry for entry in payload.get("schema", {}).get("fields", [])}
+        existing_type = fields.get(CONTENT_FIELD, {}).get("type")
+        if existing_type is not None and existing_type != self._content_field_type:
+            # A warning rather than an error: the store still works, and users who created the field
+            # themselves before `content_field_type` existed must not start failing.
+            logger.warning(
+                "Core '{core}' already has a 'content' field of type '{existing_type}', but this document "
+                "store is configured with content_field_type='{content_field_type}'. The existing field is "
+                "left unchanged, because changing its type requires reindexing. Use a new core to apply it.",
+                core=self._core,
+                existing_type=existing_type,
+                content_field_type=self._content_field_type,
+            )
 
     def _core_creation_params(self) -> dict[str, Any]:
         return {"action": "CREATE", "name": self._core, "configSet": self._config_set}
@@ -342,6 +367,7 @@ class SolrDocumentStore:
                 request("POST", f"{self._core}/config", json_body=self._disable_schemaless_payload())
             schema = request("GET", f"{self._core}/schema")
             self._verify_vector_field(schema)
+            self._warn_on_content_field_type_mismatch(schema)
             payload = self._pending_schema_payload(schema)
             if payload:
                 request("POST", f"{self._core}/schema", json_body=payload)
@@ -362,6 +388,7 @@ class SolrDocumentStore:
                 await request("POST", f"{self._core}/config", json_body=self._disable_schemaless_payload())
             schema = await request("GET", f"{self._core}/schema")
             self._verify_vector_field(schema)
+            self._warn_on_content_field_type_mismatch(schema)
             payload = self._pending_schema_payload(schema)
             if payload:
                 await request("POST", f"{self._core}/schema", json_body=payload)

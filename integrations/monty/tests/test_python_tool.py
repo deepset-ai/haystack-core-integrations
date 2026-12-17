@@ -202,8 +202,6 @@ class TestDefaultDescriptionMatchesMonty:
     @pytest.mark.parametrize(
         "code",
         [
-            pytest.param("class A:\n    pass\nclass B(A):\n    pass", id="class inheritance"),
-            pytest.param("class MyError(Exception):\n    pass", id="custom exception class"),
             pytest.param("def gen():\n    yield 1", id="generators"),
             pytest.param("x = 1\ndel x", id="del"),
             pytest.param("class A:\n    @property\n    def x(self):\n        return 1", id="property"),
@@ -213,6 +211,10 @@ class TestDefaultDescriptionMatchesMonty:
     def test_unsupported_features(self, tool, code):
         assert "NotImplementedError: The monty syntax parser does not yet support" in tool.invoke(code=code)
 
+    def test_custom_exception_class(self, tool):
+        code = "class MyError(Exception):\n    pass"
+        assert "TypeError: Monty does not support subclassing 'Exception'" in tool.invoke(code=code)
+
     def test_listed_modules_are_importable(self, tool):
         listed = _DEFAULT_DESCRIPTION.split("some of them partially: ", 1)[1].split(".\n", 1)[0].split(", ")
 
@@ -220,7 +222,7 @@ class TestDefaultDescriptionMatchesMonty:
             assert tool.invoke(code=f"import {module}") == "The code ran successfully and produced no output."
 
     # Commonly used standard library modules that Monty doesn't implement yet
-    @pytest.mark.parametrize("module", ["enum", "heapq", "operator", "statistics", "string"])
+    @pytest.mark.parametrize("module", ["enum", "heapq", "operator", "string"])
     def test_unlisted_modules_are_not_importable(self, tool, module):
         assert f"ModuleNotFoundError: No module named '{module}'" in tool.invoke(code=f"import {module}")
 

@@ -49,20 +49,24 @@ class TestFAISSDocumentStoreUnit:
         with pytest.raises(ValueError, match="iterable of objects of type Document"):
             ds.write_documents(bad_input)
 
-    def test_write_documents_fail_policy_raises_on_duplicate(self):
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.NONE])
+    def test_write_documents_fail_policy_raises_on_duplicate(self, policy):
         ds = FAISSDocumentStore(embedding_dim=3)
         ds.write_documents([Document(id="dup", content="first")])
         with pytest.raises(DuplicateDocumentError, match="already exists"):
-            ds.write_documents([Document(id="dup", content="second")], policy=DuplicatePolicy.FAIL)
+            ds.write_documents([Document(id="dup", content="second")], policy=policy)
 
-    def test_write_documents_fail_policy_raises_on_duplicate_in_same_batch(self):
+        assert ds.filter_documents()[0].content == "first"
+
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.NONE])
+    def test_write_documents_fail_policy_raises_on_duplicate_in_same_batch(self, policy):
         ds = FAISSDocumentStore(embedding_dim=2)
         docs = [
             Document(id="a", content="old", embedding=[0.0, 0.0]),
             Document(id="a", content="new", embedding=[0.1, 0.1]),
         ]
         with pytest.raises(DuplicateDocumentError, match="already exists"):
-            ds.write_documents(docs, policy=DuplicatePolicy.FAIL)
+            ds.write_documents(docs, policy=policy)
 
         # The check runs before anything is written, so a failed batch leaves the store untouched
         assert ds.count_documents() == 0
