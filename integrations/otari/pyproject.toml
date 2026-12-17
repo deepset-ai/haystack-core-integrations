@@ -79,6 +79,7 @@ types = """mypy -p haystack_integrations.components.generators.otari \
 -p haystack_integrations.components.embedders.otari \
 -p haystack_integrations.components.rankers.otari \
 -p haystack_integrations.components.websearch.otari \
+-p haystack_integrations.components.fetchers.otari \
 -p haystack_integrations.common.otari -p haystack_integrations.tools.otari {args}"""
 
 [tool.mypy]

@@ -19,7 +19,7 @@ from .conftest import OTARI_API_BASE_URL, requires_api_key
 
 HELPER_MODULES = (
     "haystack_integrations.components.websearch.otari.websearch",
-    "haystack_integrations.tools.otari.web_tools",
+    "haystack_integrations.components.fetchers.otari.fetcher",
 )
 
 
