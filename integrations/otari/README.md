@@ -11,14 +11,14 @@
 
 Run [Haystack](https://haystack.deepset.ai/) pipelines through [Otari](https://github.com/mozilla-ai/otari),
 an open-source AI gateway. Use one key across providers, set a
-[spending limit](https://github.com/mozilla-ai/otari/blob/main/docs/api-keys.md#cap-a-keys-spend)
+[spending limit](https://docs.otari.ai/guides/control/api-keys#cap-a-keys-spend)
 and see which model answered each request.
 
 [Chat](#quickstart) · [Spend and routing](#track-spend-and-fallbacks) · [Models](#discover-models-and-capabilities) · [Web tools](#give-an-agent-web-access) · [Retrieval](#embed-and-rerank-documents)
 
 ## Quickstart
 
-Use Python 3.11+ and an [Otari API key](https://github.com/mozilla-ai/otari/blob/main/docs/api-keys.md#create-a-key)
+Use Python 3.11+ and an [Otari API key](https://docs.otari.ai/guides/control/api-keys#create-a-key)
 with access to the selected model.
 
 ```bash
@@ -46,7 +46,7 @@ print(reply.text)
 print(reply.meta["usage"])
 ```
 
-Select a [model](https://github.com/mozilla-ai/otari/blob/main/docs/models.md) with `provider:model`,
+Select a [model](https://docs.otari.ai/reference/gateway/models) with `provider:model`,
 use `vendor/model` for automatic provider selection, or pass an alias or routing policy.
 The generator supports `run_async`, streaming callbacks, tools and structured output on compatible models.
 
@@ -98,7 +98,7 @@ for model in catalog.list_models():
 Use `catalog.get_model(model_id)` to inspect one entry, or await `list_models_async()` and `get_model_async(model_id)`.
 Pass the selected ID to `OtariChatGenerator(model=model_id)`. Missing capabilities are unknown.
 Aliases and routing policies have empty profiles. Private-only models require the
-[encrypted relay](https://github.com/mozilla-ai/otari/blob/main/docs/private-inference-reference.md).
+[encrypted relay](https://docs.otari.ai/reference/gateway/private-inference-reference).
 
 ## Give an agent web access
 
