@@ -9,6 +9,8 @@ from pydantic import ValidationError
 
 from haystack_integrations.common.otari import OtariCatalog, OtariModel
 
+from .conftest import OTARI_API_BASE_URL, requires_api_key
+
 
 @pytest.mark.asyncio
 async def test_catalog(monkeypatch):
@@ -100,3 +102,15 @@ def test_partial_profiles():
     assert partial.model_copy(update={"type": "embedding"}).profile == {}
     with pytest.raises(ValidationError):
         OtariModel(id="invalid", owned_by="vendor", context_window=-1)
+
+
+@requires_api_key
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_live_catalog():
+    catalog = OtariCatalog(api_base_url=OTARI_API_BASE_URL)
+    models = catalog.list_models()
+    assert models
+    entry = await catalog.get_model_async(models[0].id)
+    assert entry.id == models[0].id
+    assert entry.owned_by == models[0].owned_by

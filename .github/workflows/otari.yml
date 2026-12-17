@@ -106,8 +106,10 @@ jobs:
       # The integration tests call a local Otari gateway that routes to OpenAI, Cohere, and Anthropic, which consumes API
       # credits, so run them only on Linux and on the minimum Python version supported
       - name: Start Otari
+        id: gateway
         if: matrix.python-version == '3.11' && runner.os == 'Linux'
         env:
+          FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -117,17 +119,25 @@ jobs:
           export OTARI_API_KEY
           echo "::add-mask::$OTARI_API_KEY"
           echo "OTARI_API_KEY=$OTARI_API_KEY" >> "$GITHUB_ENV"
+          # Forks have no provider secrets. A placeholder exposes the configured model for local catalog tests.
+          if [ "$FORK_PR" = "true" ]; then
+            export OPENAI_API_KEY="catalog-only"
+          fi
           docker compose up -d --wait
 
+      - name: Test catalog against local Otari on forks
+        if: steps.gateway.outcome == 'success' && github.event.pull_request.head.repo.fork
+        run: hatch run test:integration-cov-append-retry tests/test_catalog.py
+
       - name: Run integration tests
-        if: matrix.python-version == '3.11' && runner.os == 'Linux'
+        if: steps.gateway.outcome == 'success' && !github.event.pull_request.head.repo.fork
         run: hatch run test:integration-cov-append-retry
 
       # Run the chat generator and embedder tests against otari.ai as well. The ranker and the Cohere and Anthropic
       # reasoning tests are left out because the otari.ai organization has no Cohere or Anthropic key. The key belongs to otari.ai's EU region, which has its own host.
       # OTARI_API_KEY already holds the local gateway's key in this job, so the otari.ai key gets its own name here.
       - name: Run chat generator and embedder integration tests against otari.ai
-        if: matrix.python-version == '3.11' && runner.os == 'Linux'
+        if: steps.gateway.outcome == 'success' && !github.event.pull_request.head.repo.fork
         env:
           OTARI_AI_API_KEY: ${{ secrets.OTARI_API_KEY }}
         run: |
