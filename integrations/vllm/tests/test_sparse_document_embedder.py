@@ -245,6 +245,23 @@ class TestRun:
         assert all(d.embedding is None for d in result["documents"])
         assert result["meta"] == {"model": "fake-model", "usage": {"prompt_tokens": 3, "total_tokens": 3}}
 
+    def test_run_rejects_response_with_wrong_number_of_embeddings(self):
+        embedder = VLLMSparseDocumentEmbedder(model=MODEL, progress_bar=False)
+        embedder._client = MagicMock()
+        embedder._client.embeddings.create.return_value = _fake_response([[0.1]])
+
+        with pytest.raises(ValueError, match="Expected 2 sparse embeddings, got 1"):
+            embedder.run([Document(content="first"), Document(content="second")])
+
+    @pytest.mark.asyncio
+    async def test_run_async_rejects_response_with_wrong_number_of_embeddings(self):
+        embedder = VLLMSparseDocumentEmbedder(model=MODEL, progress_bar=False)
+        embedder._async_client = MagicMock()
+        embedder._async_client.embeddings.create = AsyncMock(return_value=_fake_response([[0.1]]))
+
+        with pytest.raises(ValueError, match="Expected 2 sparse embeddings, got 1"):
+            await embedder.run_async([Document(content="first"), Document(content="second")])
+
     def test_run_preserves_documents_with_duplicate_ids(self):
         embedder = VLLMSparseDocumentEmbedder(model=MODEL, progress_bar=False)
         embedder._client = MagicMock()
