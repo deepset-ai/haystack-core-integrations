@@ -15,6 +15,8 @@ from haystack.utils import Secret
 from haystack_integrations.components.generators.otari import OtariChatGenerator
 from haystack_integrations.tools.otari import OtariWebFetchTool, OtariWebSearchTool
 
+from .conftest import OTARI_API_BASE_URL, requires_api_key
+
 HELPER_MODULES = (
     "haystack_integrations.components.websearch.otari.websearch",
     "haystack_integrations.tools.otari.web_tools",
@@ -188,3 +190,16 @@ async def test_errors_do_not_expose_private_data(monkeypatch, request_mock, capl
         assert "project-secret" not in str(exc.value)
         assert "private" not in str(exc.value)
     assert f"Otari search failed (HTTP 403): {response.text}" in caplog.text
+
+
+# CI picks the tests it runs against otari.ai by name, and "chat_generator" selects this one
+@requires_api_key
+@pytest.mark.skipif("otari.ai" not in OTARI_API_BASE_URL, reason="The local gateway has no web search or fetch.")
+@pytest.mark.integration
+def test_live_web_tools_from_chat_generator():
+    chat = OtariChatGenerator(api_base_url=OTARI_API_BASE_URL)
+    result = OtariWebSearchTool.from_chat(chat, top_k=2).invoke(query="What is Haystack by deepset?")
+    assert 1 <= len(result["documents"]) <= 2
+    assert result["documents"][0].content
+    assert result["links"][0].startswith("http")
+    assert "Example Domain" in OtariWebFetchTool.from_chat(chat).invoke(url="https://example.com")
