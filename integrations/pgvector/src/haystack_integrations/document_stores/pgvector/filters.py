@@ -148,10 +148,10 @@ def _treat_meta_field(field: str, value: Any) -> Composed:
 
     Examples:
     >>> _treat_meta_field(field="meta.number", value=9)
-    Composed([SQL('(meta->>'), Literal('number'), SQL(')::numeric')])
+    Composed([SQL('('), SQL('meta'), SQL('->>'), Literal('number'), SQL(')::numeric')])
 
     >>> _treat_meta_field(field="meta.name", value="my_name")
-    Composed([SQL('meta->>'), Literal('name')])
+    Composed([SQL('meta'), SQL('->>'), Literal('name')])
 
     """
     composed = _meta_key_path(field, accessor="->>")
@@ -180,7 +180,7 @@ def _treat_meta_field_as_jsonb(field: str) -> Composed:
 
     Example:
     >>> _treat_meta_field_as_jsonb(field="meta.tags")
-    Composed([SQL('meta->'), Literal('tags')])
+    Composed([SQL('meta'), SQL('->'), Literal('tags')])
     """
     return _meta_key_path(field, accessor="->")
 
@@ -197,17 +197,14 @@ def _meta_key_path(field: str, accessor: Literal["->", "->>"]) -> Composed:
 
     Examples:
     >>> _meta_key_path(field="meta.name", accessor="->>")
-    Composed([SQL('meta->>'), Literal('name')])
+    Composed([SQL('meta'), SQL('->>'), Literal('name')])
 
     >>> _meta_key_path(field="meta.author.team", accessor="->>")
-    Composed([SQL('meta->'), Literal('author'), SQL('->>'), Literal('team')])
+    Composed([SQL('meta'), SQL('->'), Literal('author'), SQL('->>'), Literal('team')])
     """
     *parents, leaf = field.split(".")[1:]
-    if not parents:
-        return SQL(f"meta{accessor}") + SQLLiteral(leaf)
-
-    composed: Composed = SQL("meta->") + SQLLiteral(parents[0])
-    for key in parents[1:]:
+    composed: Composable = SQL("meta")
+    for key in parents:
         composed += SQL("->") + SQLLiteral(key)
     return composed + SQL(accessor) + SQLLiteral(leaf)
 

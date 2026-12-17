@@ -9,8 +9,7 @@ import pytest
 from haystack.dataclasses.document import Document
 from haystack.testing.document_store import FilterDocumentsTest
 from psycopg.adapt import PyFormat, Transformer
-from psycopg.sql import SQL, Composed
-from psycopg.sql import Literal as SQLLiteral
+from psycopg.sql import Composed
 from psycopg.types.json import Jsonb
 
 from haystack_integrations.document_stores.pgvector.filters import (
@@ -346,42 +345,25 @@ class TestFilters(FilterDocumentsTest):
 
 
 def test_treat_meta_field():
-    cast_numeric = SQL("(") + SQL("meta->>") + SQLLiteral("number") + SQL(")::numeric")
-    no_cast_name = SQL("meta->>") + SQLLiteral("name")
-    cast_boolean = SQL("(") + SQL("meta->>") + SQLLiteral("bool") + SQL(")::boolean")
+    cast_numeric = "(meta->>'number')::numeric"
+    no_cast_name = "meta->>'name'"
+    cast_boolean = "(meta->>'bool')::boolean"
 
-    assert _treat_meta_field(field="meta.number", value=9) == cast_numeric
-    assert _treat_meta_field(field="meta.number", value=[1, 2, 3]) == cast_numeric
-    assert _treat_meta_field(field="meta.name", value="my_name") == no_cast_name
-    assert _treat_meta_field(field="meta.name", value=["my_name"]) == no_cast_name
-    assert _treat_meta_field(field="meta.number", value=1.1) == cast_numeric
-    assert _treat_meta_field(field="meta.number", value=[1.1, 2.2]) == cast_numeric
-    assert _treat_meta_field(field="meta.bool", value=True) == cast_boolean
-    assert _treat_meta_field(field="meta.bool", value=[True, False]) == cast_boolean
-
-
-@pytest.mark.parametrize("operator", ["in", "not in"])
-def test_in_mixed_int_float_list_is_sent_as_numeric(operator):
-    # psycopg cannot dump a list that mixes int and float. Send all-numeric lists as
-    # Decimal so they adapt as numeric[] and match the ::numeric meta cast.
-    filters = {"field": "meta.score", "operator": operator, "value": [-2.5, -2]}
-    _, params = _convert_filters_to_where_clause_and_params(filters)
-    assert params == ([[Decimal("-2.5"), Decimal("-2")]],)
-    Transformer().get_dumper(params[0], PyFormat.AUTO).dump(params[0])
-
-
-def test_in_boolean_list_is_not_converted_to_numeric():
-    # bool is a subclass of int, but bool lists must stay as boolean[]
-    filters = {"field": "meta.flag", "operator": "in", "value": [True, False]}
-    _, params = _convert_filters_to_where_clause_and_params(filters)
-    assert params == ([[True, False]],)
+    assert _render(_treat_meta_field(field="meta.number", value=9)) == cast_numeric
+    assert _render(_treat_meta_field(field="meta.number", value=[1, 2, 3])) == cast_numeric
+    assert _render(_treat_meta_field(field="meta.name", value="my_name")) == no_cast_name
+    assert _render(_treat_meta_field(field="meta.name", value=["my_name"])) == no_cast_name
+    assert _render(_treat_meta_field(field="meta.number", value=1.1)) == cast_numeric
+    assert _render(_treat_meta_field(field="meta.number", value=[1.1, 2.2])) == cast_numeric
+    assert _render(_treat_meta_field(field="meta.bool", value=True)) == cast_boolean
+    assert _render(_treat_meta_field(field="meta.bool", value=[True, False])) == cast_boolean
 
 
 def test_treat_meta_field_sql_injection_is_safely_escaped():
     # SQL injection attempts are safely escaped by SQLLiteral rather than rejected
     result = _treat_meta_field(field="meta.name' OR 1=1 --", value="x")
     assert isinstance(result, Composed)
-    assert result == SQL("meta->>") + SQLLiteral("name' OR 1=1 --")
+    assert _render(result) == "meta->>'name'' OR 1=1 --'"
 
 
 def test_treat_meta_field_resolves_nested_keys():
@@ -399,13 +381,30 @@ def test_treat_meta_field_nested_sql_injection_is_safely_escaped():
 
 def test_treat_meta_field_as_jsonb():
     # array operators access the meta value as JSONB (->) without a cast, unlike _treat_meta_field (->>)
-    assert _treat_meta_field_as_jsonb(field="meta.tags") == SQL("meta->") + SQLLiteral("tags")
+    assert _render(_treat_meta_field_as_jsonb(field="meta.tags")) == "meta->'tags'"
 
 
 def test_treat_meta_field_as_jsonb_sql_injection_is_safely_escaped():
     result = _treat_meta_field_as_jsonb(field="meta.tags' OR 1=1 --")
     assert isinstance(result, Composed)
-    assert result == SQL("meta->") + SQLLiteral("tags' OR 1=1 --")
+    assert _render(result) == "meta->'tags'' OR 1=1 --'"
+
+
+@pytest.mark.parametrize("operator", ["in", "not in"])
+def test_in_mixed_int_float_list_is_sent_as_numeric(operator):
+    # psycopg cannot dump a list that mixes int and float. Send all-numeric lists as
+    # Decimal so they adapt as numeric[] and match the ::numeric meta cast.
+    filters = {"field": "meta.score", "operator": operator, "value": [-2.5, -2]}
+    _, params = _convert_filters_to_where_clause_and_params(filters)
+    assert params == ([[Decimal("-2.5"), Decimal("-2")]],)
+    Transformer().get_dumper(params[0], PyFormat.AUTO).dump(params[0])
+
+
+def test_in_boolean_list_is_not_converted_to_numeric():
+    # bool is a subclass of int, but bool lists must stay as boolean[]
+    filters = {"field": "meta.flag", "operator": "in", "value": [True, False]}
+    _, params = _convert_filters_to_where_clause_and_params(filters)
+    assert params == ([[True, False]],)
 
 
 def test_array_contains_condition():
