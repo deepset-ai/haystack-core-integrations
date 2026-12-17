@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 @component
 class PresidioDocumentCleaner:
     """
-    Anonymizes PII in Haystack Documents using [Microsoft Presidio](https://microsoft.github.io/presidio/).
+    Anonymizes PII in Haystack Documents using [Microsoft Presidio](https://presidio.dataprivacystack.org/).
 
     Accepts a list of Documents, detects personally identifiable information (PII) in their
     text content, and returns new Documents with PII replaced by entity type placeholders
@@ -64,14 +64,14 @@ class PresidioDocumentCleaner:
             For languages in the built-in mapping (e.g. `"de"`, `"fr"`, `"es"`), the appropriate
             spaCy model is loaded automatically at warm-up time — no need to set `models`.
             For unsupported languages, use the `models` parameter to configure a custom model.
-            See [Presidio supported languages](https://microsoft.github.io/presidio/analyzer/languages/).
+            See [Presidio supported languages](https://presidio.dataprivacystack.org/analyzer/languages/).
         :param entities:
             List of PII entity types to detect and anonymize (e.g. `["PERSON", "EMAIL_ADDRESS"]`).
             If `None`, all supported entity types are used.
-            See [Presidio supported entities](https://microsoft.github.io/presidio/supported_entities/).
+            See [Presidio supported entities](https://presidio.dataprivacystack.org/supported_entities/).
         :param score_threshold:
             Minimum confidence score (0-1) for a detected entity to be anonymized. Defaults to `0.35`.
-            See [Presidio analyzer documentation](https://microsoft.github.io/presidio/analyzer/).
+            See [Presidio analyzer documentation](https://presidio.dataprivacystack.org/analyzer/).
         :param models:
             Advanced override: list of spaCy model configurations.
             Each entry must contain `"lang_code"` and `"model_name"` keys,

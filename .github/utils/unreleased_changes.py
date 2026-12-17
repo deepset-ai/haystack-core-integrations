@@ -150,18 +150,20 @@ def _git(*args: str, repo_root: Path) -> subprocess.CompletedProcess:
 
 
 def last_release_tag(
-    name: str, *, repo_root: Path, ref: str = "HEAD", published: set[str] | None = None
+    name: str, *, repo_root: Path, ref: str | None = "HEAD", published: set[str] | None = None
 ) -> str | None:
     """
     Return the release tag of an integration with the highest version that is reachable from `ref`.
 
     Tags that are not ancestors of `ref`, like the ones of a backport release, are ignored on purpose.
 
+    :param ref: The commit that the tag has to be reachable from. With None, all tags of the integration count.
     :param published: If given, only tags with one of these versions count.
     :returns: The tag, or None if there is none.
     """
     prefix = f"integrations/{name}-v"
-    result = _git("tag", "--merged", ref, "--list", f"{prefix}[0-9]*", repo_root=repo_root)
+    reachable = ["--merged", ref] if ref is not None else []
+    result = _git("tag", *reachable, "--list", f"{prefix}[0-9]*", repo_root=repo_root)
     result.check_returncode()
     candidates = []
     for tag in result.stdout.split():
@@ -173,9 +175,14 @@ def last_release_tag(
 
 
 def _requirements(name: str, *, revision: str, repo_root: Path) -> dict | None:
-    pyproject = _git("show", f"{revision}:integrations/{name}/pyproject.toml", repo_root=repo_root)
-    if pyproject.returncode != 0:
+    path = f"integrations/{name}/pyproject.toml"
+    # Not the exit code of `git show`: in a partial clone it is also non-zero if the file cannot be fetched
+    if not _git("ls-tree", "--name-only", revision, path, repo_root=repo_root).stdout.strip():
         return None
+    pyproject = _git("show", f"{revision}:{path}", repo_root=repo_root)
+    if pyproject.returncode != 0:
+        msg = f"git show failed for {revision}:{path}: {pyproject.stderr.strip()}"
+        raise RuntimeError(msg)
     project = tomllib.loads(pyproject.stdout).get("project", {})
     return {key: project.get(key) for key in _REQUIREMENT_KEYS}
 
@@ -292,6 +299,11 @@ def to_markdown(report: Report) -> str:
     return "\n".join(lines)
 
 
+def slack_escape(text: str) -> str:
+    """Escape the characters that have a special meaning in Slack messages."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _slack_entry(item: Unreleased) -> str:
     relevant = item.relevant_commits
     waiting = _age(relevant[0].timestamp)
@@ -300,7 +312,7 @@ def _slack_entry(item: Unreleased) -> str:
     by_bump = sorted(relevant, key=lambda commit: (-BUMPS.index(commit.bump), commit.timestamp))
     shown = by_bump[:_MAX_COMMITS_PER_INTEGRATION]
     for commit in shown:
-        subject = commit.subject.strip().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        subject = slack_escape(commit.subject.strip())
         subject = _PR_NUMBER_REGEX.sub(lambda match: f"(<{REPO_URL}/pull/{match[1]}|#{match[1]}>)", subject)
         lines.append(f"      {subject}{commit.note}")
     if hidden := len(relevant) - len(shown):

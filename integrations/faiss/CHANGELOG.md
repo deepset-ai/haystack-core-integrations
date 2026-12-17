@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/faiss-v4.0.1] - 2026-12-16
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Treat DuplicatePolicy.NONE as FAIL in write_documents (#4475)
+
+
 ## [integrations/faiss-v4.0.0] - 2026-12-10
 
 ### 🐛 Bug Fixes
