@@ -4,8 +4,8 @@
 
 | Name                                                                                     |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |----------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/preprocessors/hanlp/chinese\_document\_splitter.py |      237 |        7 |       90 |        8 |     95% |166-\>169, 179-\>181, 182, 284-\>269, 299-305, 317-\>315, 398-\>403, 407 |
-| **TOTAL**                                                                                |  **237** |    **7** |   **90** |    **8** | **95%** |           |
+| src/haystack\_integrations/components/preprocessors/hanlp/chinese\_document\_splitter.py |      237 |        2 |       90 |        6 |     98% |166-\>169, 179-\>181, 182, 320-\>318, 401-\>406, 410 |
+| **TOTAL**                                                                                |  **237** |    **2** |   **90** |    **6** | **98%** |           |
 
 
 ## Setup coverage badge
