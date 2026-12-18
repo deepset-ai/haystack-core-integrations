@@ -1472,23 +1472,14 @@ class TestWeaviateDocumentStore(
             )
 
     def test_count_unique_metadata_by_filter_more_than_100_values(self, document_store):
-        # Weaviate's GroupByAggregate returns at most 100 groups by default
         document_store.write_documents([Document(content=f"Doc {i}", meta={"category": f"c{i}"}) for i in range(150)])
         result = document_store.count_unique_metadata_by_filter(filters={}, metadata_fields=["category"])
         assert result == {"category": 150}
 
-    def test_get_metadata_field_unique_values_list_field_more_values_than_docs(self, document_store):
-        document_store.write_documents(
-            [
-                Document(content="Doc 1", meta={"tags": ["a", "b", "c"]}),
-                Document(content="Doc 2", meta={"tags": ["d"]}),
-            ]
-        )
-        values, total_count = document_store.get_metadata_field_unique_values(
-            metadata_field="tags", filters={"field": "content", "operator": "==", "value": "Doc 1"}
-        )
-        assert sorted(values) == ["a", "b", "c"]
-        assert total_count == 3
+    def test_get_metadata_field_unique_values_more_than_100_values(self, document_store):
+        document_store.write_documents([Document(content="Doc", meta={"tags": [f"t{i}" for i in range(150)]})])
+        _, total_count = document_store.get_metadata_field_unique_values(metadata_field="tags")
+        assert total_count == 150
 
     # --- Overrides of mixin tests to account for Weaviate-specific behaviour ---
 
