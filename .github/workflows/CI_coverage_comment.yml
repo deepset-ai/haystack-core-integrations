@@ -98,6 +98,7 @@ on:
       - "Test / sqlalchemy"
       - "Test / stackit"
       - "Test / supabase"
+      - "Test / supermemory"
       - "Test / tavily"
       - "Test / tika"
       - "Test / togetherai"
