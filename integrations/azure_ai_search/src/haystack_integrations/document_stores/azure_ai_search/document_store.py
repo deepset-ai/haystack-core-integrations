@@ -202,7 +202,18 @@ class AzureAISearchDocumentStore:
 
     @property
     def client(self) -> SearchClient:
-        """Return the Azure SearchClient, creating the index if it does not exist."""
+        """
+        Return the Azure `SearchClient` for the index.
+
+        The client is created on first access, which also creates the index if it does not exist and stores its
+        field names. Later accesses reuse it until `close()` is called.
+
+        :raises AzureAISearchDocumentStoreConfigError: If listing the indexes or creating the index fails with an
+            HTTP or authentication error.
+        """
+        if self._client is not None:
+            return self._client
+
         resolved_endpoint = self._azure_endpoint.resolve_value()
         resolved_key = self._api_key.resolve_value()
 
@@ -668,13 +679,13 @@ class AzureAISearchDocumentStore:
         """
         Deletes all documents with a matching document_ids from the search index.
 
+        IDs that do not match any document are ignored.
+
         :param document_ids: ids of the documents to be deleted.
         """
-        if self.count_documents() == 0:
+        if not document_ids:
             return
-        documents = self._get_raw_documents_by_id(document_ids)
-        if documents:
-            self.client.delete_documents([dict(doc) for doc in documents])
+        self.client.delete_documents(documents=[{"id": doc_id} for doc_id in document_ids])
 
     def delete_all_documents(self, recreate_index: bool = False) -> None:  # noqa: FBT002, FBT001
         """
