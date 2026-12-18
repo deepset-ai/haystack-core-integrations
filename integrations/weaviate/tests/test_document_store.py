@@ -1471,6 +1471,16 @@ class TestWeaviateDocumentStore(
                 metadata_fields=["nonexistent_field"],
             )
 
+    def test_count_unique_metadata_by_filter_more_than_100_values(self, document_store):
+        document_store.write_documents([Document(content=f"Doc {i}", meta={"category": f"c{i}"}) for i in range(150)])
+        result = document_store.count_unique_metadata_by_filter(filters={}, metadata_fields=["category"])
+        assert result == {"category": 150}
+
+    def test_get_metadata_field_unique_values_more_than_100_values(self, document_store):
+        document_store.write_documents([Document(content="Doc", meta={"tags": [f"t{i}" for i in range(150)]})])
+        _, total_count = document_store.get_metadata_field_unique_values(metadata_field="tags")
+        assert total_count == 150
+
     # --- Overrides of mixin tests to account for Weaviate-specific behaviour ---
 
     def test_get_metadata_field_unique_values_preserves_type(self, document_store):
