@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/weaviate-v8.2.2] - 2026-12-18
+
+### 🐛 Bug Fixes
+
+- *(weaviate)* Return all unique values in metadata methods (#4498)
+
+
 ## [integrations/weaviate-v8.2.1] - 2026-12-17
 
 ### 🐛 Bug Fixes
