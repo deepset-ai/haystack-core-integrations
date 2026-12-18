@@ -6,7 +6,7 @@
 |---------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/connectors/github/file\_editor.py     |      135 |        2 |       28 |        4 |     96% |119-\>123, 210, 280-\>283, 291 |
 | src/haystack\_integrations/components/connectors/github/issue\_commenter.py |       65 |        1 |       12 |        2 |     96% |72-\>76, 122 |
-| src/haystack\_integrations/components/connectors/github/issue\_viewer.py    |       76 |        0 |       14 |        1 |     99% |105-\>exit |
+| src/haystack\_integrations/components/connectors/github/issue\_viewer.py    |       81 |        0 |       16 |        1 |     99% |109-\>exit |
 | src/haystack\_integrations/components/connectors/github/pr\_checkout.py     |      184 |        6 |       64 |        2 |     97% |64-65, 74, 220-222, 321-\>328 |
 | src/haystack\_integrations/components/connectors/github/pr\_creator.py      |      140 |       16 |       20 |        1 |     87% |74-\>78, 195-199, 211-221 |
 | src/haystack\_integrations/components/connectors/github/repo\_forker.py     |      125 |        2 |       24 |        3 |     97% |89-\>93, 160, 296 |
@@ -29,7 +29,7 @@
 | src/haystack\_integrations/tools/github/repo\_forker\_tool.py               |       27 |        0 |        0 |        0 |    100% |           |
 | src/haystack\_integrations/tools/github/repo\_viewer\_tool.py               |       30 |        0 |        0 |        0 |    100% |           |
 | src/haystack\_integrations/tools/github/utils.py                            |       40 |        0 |       26 |        0 |    100% |           |
-| **TOTAL**                                                                   | **1090** |   **28** |  **216** |   **15** | **96%** |           |
+| **TOTAL**                                                                   | **1095** |   **28** |  **218** |   **15** | **96%** |           |
 
 
 ## Setup coverage badge
