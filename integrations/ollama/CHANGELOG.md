@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/ollama-v7.2.5] - 2026-12-18
+
+### 🐛 Bug Fixes
+
+- *(ollama)* Preserve chat replies when token counts are missing (#4446)
+
+
 ## [integrations/ollama-v7.2.4] - 2026-12-17
 
 ### 🐛 Bug Fixes
