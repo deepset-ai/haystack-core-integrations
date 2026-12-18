@@ -7,9 +7,9 @@
 | src/haystack\_integrations/components/retrievers/chroma/retriever.py  |       63 |        0 |        4 |        0 |    100% |           |
 | src/haystack\_integrations/document\_stores/chroma/document\_store.py |      601 |       28 |      204 |       13 |     95% |222-\>exit, 268-269, 421, 717, 788, 839, 842-\>844, 845, 856-858, 887, 890-\>892, 893, 903-905, 943-945, 969, 985-987, 1027-1029, 1068-1070, 1495-\>1498 |
 | src/haystack\_integrations/document\_stores/chroma/errors.py          |        8 |        0 |        0 |        0 |    100% |           |
-| src/haystack\_integrations/document\_stores/chroma/filters.py         |       83 |        1 |       36 |        1 |     98% |        59 |
+| src/haystack\_integrations/document\_stores/chroma/filters.py         |       85 |        1 |       38 |        1 |     98% |        59 |
 | src/haystack\_integrations/document\_stores/chroma/utils.py           |       11 |        0 |        0 |        0 |    100% |           |
-| **TOTAL**                                                             |  **766** |   **29** |  **244** |   **14** | **96%** |           |
+| **TOTAL**                                                             |  **768** |   **29** |  **246** |   **14** | **96%** |           |
 
 
 ## Setup coverage badge
