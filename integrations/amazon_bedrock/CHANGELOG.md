@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/amazon_bedrock-v9.3.0] - 2026-12-18
+
+### 🚀 Features
+
+- *(amazon-bedrock)* Support Cohere v4 output_dimension and inference profile ARNs in embedders (#4075)
+
+
 ## [integrations/amazon_bedrock-v9.2.0] - 2026-12-11
 
 ### 🚀 Features
