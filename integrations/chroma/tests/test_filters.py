@@ -92,3 +92,70 @@ def test_invalid_filters_wrap_chroma_validation_errors(condition, category):
         _convert_filters(condition)
 
     assert isinstance(exception_info.value.__cause__, ValueError)
+
+
+@pytest.mark.parametrize(
+    ("operator", "value", "negated"),
+    [
+        ("==", "target", "$ne"),
+        ("!=", "target", "$eq"),
+        ("in", ["target"], "$nin"),
+        ("not in", ["target"], "$in"),
+    ],
+)
+def test_not_operator_negates_single_condition(operator, value, negated):
+    result = _convert_filters(
+        {"operator": "NOT", "conditions": [{"field": "meta.name", "operator": operator, "value": value}]}
+    )
+
+    assert result.where == {"name": {negated: value}}
+
+
+def test_not_operator_with_several_conditions_negates_their_conjunction():
+    result = _convert_filters(
+        {
+            "operator": "NOT",
+            "conditions": [
+                {"field": "meta.number", "operator": "==", "value": 100},
+                {"field": "meta.name", "operator": "==", "value": "name_0"},
+            ],
+        }
+    )
+
+    assert result.where == {"$or": [{"number": {"$ne": 100}}, {"name": {"$ne": "name_0"}}]}
+
+
+def test_not_operator_applies_de_morgan_to_nested_logical_conditions():
+    result = _convert_filters(
+        {
+            "operator": "NOT",
+            "conditions": [
+                {
+                    "operator": "OR",
+                    "conditions": [
+                        {"field": "meta.name", "operator": "==", "value": "a"},
+                        {"field": "meta.name", "operator": "==", "value": "b"},
+                    ],
+                }
+            ],
+        }
+    )
+
+    assert result.where == {"$and": [{"name": {"$ne": "a"}}, {"name": {"$ne": "b"}}]}
+
+
+def test_not_operator_on_content_uses_not_contains():
+    result = _convert_filters(
+        {"operator": "NOT", "conditions": [{"field": "content", "operator": "contains", "value": "foo"}]}
+    )
+
+    assert result.where is None
+    assert result.where_document == {"$not_contains": "foo"}
+
+
+@pytest.mark.parametrize("operator", [">", ">=", "<", "<="])
+def test_not_operator_on_range_comparison_raises(operator):
+    with pytest.raises(ChromaDocumentStoreFilterError, match="The NOT operator can't be applied"):
+        _convert_filters(
+            {"operator": "NOT", "conditions": [{"field": "meta.number", "operator": operator, "value": 1}]}
+        )
