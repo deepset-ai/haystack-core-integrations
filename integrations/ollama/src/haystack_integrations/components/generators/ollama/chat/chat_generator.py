@@ -163,6 +163,7 @@ def _convert_ollama_meta_to_openai_format(input_response_dict: dict) -> dict[str
     """
     Map Ollama metadata keys onto the OpenAI-compatible names Haystack expects.
 
+    Only build `usage` when both token counts are available. Otherwise, keep any reported count in the Ollama metadata.
     All fields that are not part of the OpenAI metadata are left unchanged in the returned dict.
 
     Example Ollama metadata:
@@ -201,7 +202,7 @@ def _convert_ollama_meta_to_openai_format(input_response_dict: dict) -> dict[str
         meta["finish_reason"] = FINISH_REASON_MAPPING.get(meta.pop("done_reason") or "")
     if "created_at" in meta:
         meta["completion_start_time"] = meta.pop("created_at")
-    if "eval_count" in meta and "prompt_eval_count" in meta:
+    if meta.get("eval_count") is not None and meta.get("prompt_eval_count") is not None:
         eval_count = meta.pop("eval_count")
         prompt_eval_count = meta.pop("prompt_eval_count")
         meta["usage"] = {

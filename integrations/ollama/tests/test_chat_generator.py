@@ -192,6 +192,29 @@ class TestUtils:
 
         assert observed.meta == expected_data
 
+    @pytest.mark.parametrize("counts", [{}, {"prompt_eval_count": 7}, {"eval_count": 3}])
+    def test_response_with_incomplete_token_counts(self, counts):
+        response = ChatResponse(
+            message=Message(role="assistant", content="Hello"), done=True, done_reason="stop", **counts
+        )
+
+        reply = _convert_ollama_response_to_chatmessage(response)
+
+        assert reply.text == "Hello"
+        assert reply.meta["finish_reason"] == "stop"
+        assert "usage" not in reply.meta
+        for key, value in counts.items():
+            assert reply.meta[key] == value
+
+    def test_streaming_response_with_zero_completion_tokens(self):
+        response = ChatResponse(
+            message=Message(role="assistant", content=""), done=True, prompt_eval_count=7, eval_count=0
+        )
+
+        result = OllamaChatGenerator()._handle_streaming_response(iter([response]), None)
+
+        assert result["replies"][0].meta["usage"] == {"prompt_tokens": 7, "completion_tokens": 0, "total_tokens": 7}
+
     def test_convert_ollama_response_to_chatmessage_with_tools(self):
         model = "some_model"
 
