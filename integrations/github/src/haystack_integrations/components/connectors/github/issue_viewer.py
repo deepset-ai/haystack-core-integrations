@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2023-present deepset GmbH <info@deepset.ai>
 #
 # SPDX-License-Identifier: Apache-2.0
+import math
 import re
 from typing import Any
 
@@ -12,6 +13,8 @@ from haystack.utils.auth import Secret
 from haystack_integrations.components.connectors.github.utils import _validate_repo_part
 
 logger = logging.getLogger(__name__)
+
+_COMMENTS_PER_PAGE = 100
 
 
 @component
@@ -93,18 +96,19 @@ class GitHubIssueViewer:
         _validate_repo_part(repo)
         return owner, repo, int(issue_number)
 
-    def _get_with_retry(self, url: str) -> Any:
+    def _get_with_retry(self, url: str, params: dict[str, int] | None = None) -> Any:
         """
         GET a GitHub API URL using the same retry loop as GitHubIssueCommenter.
 
         :param url: Request URL
+        :param params: Query parameters of the request
         :return: Parsed JSON response
         :raises requests.exceptions.RequestException: If all retry attempts fail
         """
         attempts = max(0, self.retry_attempts) + 1
         for attempt in range(attempts):
             try:
-                response = requests.get(url, headers=self._get_request_headers(), timeout=10)
+                response = requests.get(url, params=params, headers=self._get_request_headers(), timeout=10)
                 response.raise_for_status()
                 return response.json()
             except requests.exceptions.RequestException as e:
@@ -124,14 +128,18 @@ class GitHubIssueViewer:
         url = f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}"
         return self._get_with_retry(url)
 
-    def _fetch_comments(self, comments_url: str) -> Any:
+    def _fetch_comments(self, comments_url: str, comment_count: int) -> list[dict[str, Any]]:
         """
-        Fetch issue comments from GitHub API.
+        Fetch every comment of an issue from GitHub API, one page at a time.
 
         :param comments_url: URL for issue comments
+        :param comment_count: Number of comments of the issue, used to know how many pages to request
         :return: List of comment dictionaries
         """
-        return self._get_with_retry(comments_url)
+        comments: list[dict[str, Any]] = []
+        for page in range(1, math.ceil(comment_count / _COMMENTS_PER_PAGE) + 1):
+            comments += self._get_with_retry(comments_url, params={"per_page": _COMMENTS_PER_PAGE, "page": page})
+        return comments
 
     def _create_issue_document(self, issue_data: dict) -> Document:
         """
@@ -216,7 +224,7 @@ class GitHubIssueViewer:
 
             # Fetch and process comments if they exist
             if issue_data["comments"] > 0:
-                comments = self._fetch_comments(issue_data["comments_url"])
+                comments = self._fetch_comments(issue_data["comments_url"], issue_data["comments"])
                 documents.extend(self._create_comment_document(comment, issue_number) for comment in comments)
 
             return {"documents": documents}
