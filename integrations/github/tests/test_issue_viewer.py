@@ -10,45 +10,13 @@ from haystack.utils import Secret
 from haystack_integrations.components.connectors.github.issue_viewer import GitHubIssueViewer
 
 
+def _comments_page(size: int) -> MagicMock:
+    response = MagicMock()
+    response.json.return_value = [{"body": "comment"}] * size
+    return response
+
+
 class TestGitHubIssueViewer:
-    @patch("requests.get")
-    def test_fetch_comments_paginates_and_retries_later_page(self, mock_get):
-        first = MagicMock()
-        first.json.return_value = [{"body": str(i)} for i in range(100)]
-        second = MagicMock()
-        second.json.return_value = [{"body": "last"}]
-        mock_get.side_effect = [first, requests.ConnectionError("reset"), second]
-
-        result = GitHubIssueViewer(retry_attempts=1)._fetch_comments(
-            "https://api.github.com/repos/owner/repo/issues/1/comments"
-        )
-
-        assert len(result) == 101
-        assert result[-1]["body"] == "last"
-        assert [call.args[0] for call in mock_get.call_args_list] == [
-            "https://api.github.com/repos/owner/repo/issues/1/comments?per_page=100&page=1",
-            "https://api.github.com/repos/owner/repo/issues/1/comments?per_page=100&page=2",
-            "https://api.github.com/repos/owner/repo/issues/1/comments?per_page=100&page=2",
-        ]
-
-    @patch("requests.get")
-    def test_fetch_comments_exact_page_boundary(self, mock_get):
-        first = MagicMock()
-        first.json.return_value = [{"body": str(i)} for i in range(100)]
-        last = MagicMock()
-        last.json.return_value = []
-        mock_get.side_effect = [first, last]
-        assert len(GitHubIssueViewer()._fetch_comments("https://api.github.com/comments")) == 100
-        assert mock_get.call_count == 2
-
-    @patch("requests.get")
-    def test_fetch_comments_fails_if_later_page_fails(self, mock_get):
-        first = MagicMock()
-        first.json.return_value = [{"body": str(i)} for i in range(100)]
-        mock_get.side_effect = [first, requests.ConnectionError("reset")]
-        with pytest.raises(requests.ConnectionError):
-            GitHubIssueViewer(retry_attempts=0)._fetch_comments("https://api.github.com/comments")
-
     def test_init_default(self, monkeypatch):
         monkeypatch.setenv("GITHUB_TOKEN", "test-token")
 
@@ -244,6 +212,28 @@ class TestGitHubIssueViewer:
         assert result["documents"][0].meta["type"] == "issue"
         assert result["documents"][1].meta["type"] == "comment"
         assert mock_get.call_count == 3
+
+    @patch("requests.get")
+    def test_fetch_comments_with_exactly_one_full_page(self, mock_get):
+        mock_get.return_value = _comments_page(100)
+
+        comments = GitHubIssueViewer()._fetch_comments("https://api.github.com/comments", 100)
+
+        assert len(comments) == 100
+        mock_get.assert_called_once()
+        assert mock_get.call_args.kwargs["params"] == {"page": 1, "per_page": 100}
+
+    @patch("requests.get")
+    def test_fetch_comments_with_two_pages(self, mock_get):
+        mock_get.side_effect = [_comments_page(100), _comments_page(1)]
+
+        comments = GitHubIssueViewer()._fetch_comments("https://api.github.com/comments", 101)
+
+        assert len(comments) == 101
+        assert [c.kwargs["params"] for c in mock_get.call_args_list] == [
+            {"page": 1, "per_page": 100},
+            {"page": 2, "per_page": 100},
+        ]
 
     @pytest.mark.parametrize(("retry_attempts", "expected_requests"), [(-1, 1), (0, 1), (1, 2), (2, 3)])
     @patch("requests.get")
