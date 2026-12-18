@@ -116,7 +116,8 @@ class AmazonBedrockDocumentImageEmbedder:
         :param progress_bar:
             If `True`, shows a progress bar when embedding documents.
         :param include_content: Whether to embed `Document.content` together with the image. Currently supported only
-            for models whose identifier contains `cohere.embed-v4`.
+            for Cohere Embed v4. If `model` doesn't name the model and `model_family` is `"cohere"`, the model can't be
+            checked, so set it only if the inference profile uses Cohere Embed v4.
         :param meta_fields_to_embed: Metadata fields to include with `Document.content` when `include_content=True`.
         :param embedding_separator: Separator used to concatenate metadata values and `Document.content`.
         :param boto3_config: Dictionary of configuration options for the underlying Boto3 client.
@@ -129,8 +130,8 @@ class AmazonBedrockDocumentImageEmbedder:
         :param kwargs: Additional parameters to pass for model inference.
             For example, `embeddingConfig` for Amazon Titan models, and `embedding_types` and
             `output_dimension` (Cohere Embed v4 only) for Cohere models.
-        :raises ValueError: If the model is not supported, `model_family` is invalid, or multiple `embedding_types`
-            are provided.
+        :raises ValueError: If the model is not supported, `model_family` is invalid, `include_content` is set for a
+            model other than Cohere Embed v4, or multiple `embedding_types` are provided.
         :raises AmazonBedrockConfigurationError: If the AWS environment is not configured correctly.
         """
         self._resolved_model_family = _resolve_model_family(model, model_family)
@@ -148,7 +149,11 @@ class AmazonBedrockDocumentImageEmbedder:
         self.aws_profile_name = aws_profile_name
         self.image_size = image_size
         self.progress_bar = progress_bar
-        if include_content and "cohere.embed-v4" not in model:
+        # An ID that doesn't name a Cohere embedding model, such as an application inference profile ARN, can't be
+        # checked, so `include_content` is rejected only for Titan and for IDs that name another Cohere model.
+        if include_content and (
+            self._resolved_model_family != "cohere" or ("cohere.embed" in model and "cohere.embed-v4" not in model)
+        ):
             msg = "include_content=True is currently supported only for Cohere Embed v4."
             raise ValueError(msg)
         self.include_content = include_content
@@ -297,11 +302,8 @@ class AmazonBedrockDocumentImageEmbedder:
         # the pdf_images_by_doc_idx has base64 images but mypy cant detect that
         for doc_idx, base64_image in pdf_images_by_doc_idx.items():  # type: ignore[assignment]
             pdf_image_uri = (
-                f"data:application/pdf;base64,{base64_image}"
-                if self._resolved_model_family == "cohere"
-                else base64_image
+                f"data:image/jpeg;base64,{base64_image}" if self._resolved_model_family == "cohere" else base64_image
             )
-            pdf_image_uri = f"data:image/jpeg;base64,{base64_image}" if "cohere" in self.model else base64_image
             images_to_embed[doc_idx] = pdf_image_uri
 
         none_images_doc_ids = [documents[doc_idx].id for doc_idx, image in enumerate(images_to_embed) if image is None]
@@ -310,11 +312,7 @@ class AmazonBedrockDocumentImageEmbedder:
             raise RuntimeError(msg)
 
         if self._resolved_model_family == "cohere":
-            embeddings = self._embed_cohere(image_uris=images_to_embed)
-        if "cohere" in self.model:
             embeddings = self._embed_cohere(image_uris=images_to_embed, documents=documents)
-        elif "titan" in self.model:
-            embeddings = self._embed_titan(images=images_to_embed)
         else:
             embeddings = self._embed_titan(images=images_to_embed)
 

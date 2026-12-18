@@ -70,6 +70,18 @@ class TestAmazonBedrockDocumentImageEmbedder:
         with pytest.raises(ValueError, match="only for Cohere Embed v4"):
             AmazonBedrockDocumentImageEmbedder(model=model, include_content=True)
 
+    def test_init_with_include_content_and_application_inference_profile(self):
+        # the ARN doesn't name the model, so only the family can be checked
+        embedder = AmazonBedrockDocumentImageEmbedder(
+            model=APPLICATION_INFERENCE_PROFILE_ARN, model_family="cohere", include_content=True
+        )
+        assert embedder.include_content
+
+        with pytest.raises(ValueError, match="only for Cohere Embed v4"):
+            AmazonBedrockDocumentImageEmbedder(
+                model=APPLICATION_INFERENCE_PROFILE_ARN, model_family="titan", include_content=True
+            )
+
     @pytest.mark.parametrize("boto3_config", [None, {"read_timeout": 1000}])
     def test_to_dict(self, boto3_config: dict[str, Any] | None):
         embedder = AmazonBedrockDocumentImageEmbedder(
@@ -279,7 +291,7 @@ class TestAmazonBedrockDocumentImageEmbedder:
 
         with patch.object(embedder, "_client") as mock_client:
             mock_client.invoke_model.return_value = {"body": io.StringIO('{"embeddings": {"float": [[0.1]]}}')}
-            embedder._embed_cohere(image_uris=["data:image/png;base64,fake_base64"])
+            embedder._embed_cohere(image_uris=["data:image/png;base64,fake_base64"], documents=[Document(content="")])
 
         mock_client.invoke_model.assert_called_once_with(
             body='{"images": ["data:image/png;base64,fake_base64"], "input_type": "image", "output_dimension": 1024}',
@@ -421,6 +433,17 @@ class TestAmazonBedrockDocumentImageEmbedder:
         assert result["documents"][0].embedding == [0.9]
         body_sent = mock_client.invoke_model.call_args.kwargs["body"]
         assert "data:image/jpeg;base64," in body_sent
+
+    def test_run_with_pdf_application_inference_profile(self, image_paths):
+        embedder = AmazonBedrockDocumentImageEmbedder(model=APPLICATION_INFERENCE_PROFILE_ARN, model_family="cohere")
+
+        with patch.object(embedder, "_client") as mock_client:
+            mock_client.invoke_model.return_value = {"body": io.StringIO('{"embeddings": [[0.9]]}')}
+            pdf_doc = Document(content="pdf", meta={"file_path": str(image_paths[2]), "page_number": 1})
+            result = embedder.run(documents=[pdf_doc])
+
+        assert result["documents"][0].embedding == [0.9]
+        assert "data:image/jpeg;base64," in mock_client.invoke_model.call_args.kwargs["body"]
 
     def test_embed_titan_with_embedding_config(self, image_paths):
         embedder = AmazonBedrockDocumentImageEmbedder(
