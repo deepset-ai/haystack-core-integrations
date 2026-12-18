@@ -9,8 +9,8 @@
 | src/haystack\_integrations/components/retrievers/weaviate/hybrid\_retriever.py    |       51 |        0 |        8 |        0 |    100% |           |
 | src/haystack\_integrations/document\_stores/weaviate/\_filters.py                 |      166 |        1 |       72 |        1 |     99% |       119 |
 | src/haystack\_integrations/document\_stores/weaviate/auth.py                      |       85 |        0 |        6 |        0 |    100% |           |
-| src/haystack\_integrations/document\_stores/weaviate/document\_store.py           |      689 |       41 |      226 |       16 |     94% |617, 667, 695-\>699, 920-\>930, 931, 983-985, 993-995, 1166, 1195, 1213-1214, 1229-\>1211, 1268-\>1248, 1392, 1441-1447, 1509-1514, 1584-1585, 1604-1605, 1632, 1652-\>1655, 1661-1665, 1668-1671, 1679-1684 |
-| **TOTAL**                                                                         | **1078** |   **42** |  **322** |   **17** | **96%** |           |
+| src/haystack\_integrations/document\_stores/weaviate/document\_store.py           |      687 |       41 |      226 |       15 |     94% |622, 672, 914-\>924, 925, 977-979, 987-989, 1160, 1189, 1207-1208, 1223-\>1205, 1262-\>1242, 1386, 1435-1441, 1503-1508, 1578-1579, 1598-1599, 1626, 1646-\>1649, 1655-1659, 1662-1665, 1673-1678 |
+| **TOTAL**                                                                         | **1076** |   **42** |  **322** |   **16** | **96%** |           |
 
 
 ## Setup coverage badge
