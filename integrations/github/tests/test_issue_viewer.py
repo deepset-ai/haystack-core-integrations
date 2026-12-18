@@ -11,6 +11,44 @@ from haystack_integrations.components.connectors.github.issue_viewer import GitH
 
 
 class TestGitHubIssueViewer:
+    @patch("requests.get")
+    def test_fetch_comments_paginates_and_retries_later_page(self, mock_get):
+        first = MagicMock()
+        first.json.return_value = [{"body": str(i)} for i in range(100)]
+        second = MagicMock()
+        second.json.return_value = [{"body": "last"}]
+        mock_get.side_effect = [first, requests.ConnectionError("reset"), second]
+
+        result = GitHubIssueViewer(retry_attempts=1)._fetch_comments(
+            "https://api.github.com/repos/owner/repo/issues/1/comments"
+        )
+
+        assert len(result) == 101
+        assert result[-1]["body"] == "last"
+        assert [call.args[0] for call in mock_get.call_args_list] == [
+            "https://api.github.com/repos/owner/repo/issues/1/comments?per_page=100&page=1",
+            "https://api.github.com/repos/owner/repo/issues/1/comments?per_page=100&page=2",
+            "https://api.github.com/repos/owner/repo/issues/1/comments?per_page=100&page=2",
+        ]
+
+    @patch("requests.get")
+    def test_fetch_comments_exact_page_boundary(self, mock_get):
+        first = MagicMock()
+        first.json.return_value = [{"body": str(i)} for i in range(100)]
+        last = MagicMock()
+        last.json.return_value = []
+        mock_get.side_effect = [first, last]
+        assert len(GitHubIssueViewer()._fetch_comments("https://api.github.com/comments")) == 100
+        assert mock_get.call_count == 2
+
+    @patch("requests.get")
+    def test_fetch_comments_fails_if_later_page_fails(self, mock_get):
+        first = MagicMock()
+        first.json.return_value = [{"body": str(i)} for i in range(100)]
+        mock_get.side_effect = [first, requests.ConnectionError("reset")]
+        with pytest.raises(requests.ConnectionError):
+            GitHubIssueViewer(retry_attempts=0)._fetch_comments("https://api.github.com/comments")
+
     def test_init_default(self, monkeypatch):
         monkeypatch.setenv("GITHUB_TOKEN", "test-token")
 

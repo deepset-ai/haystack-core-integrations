@@ -131,7 +131,16 @@ class GitHubIssueViewer:
         :param comments_url: URL for issue comments
         :return: List of comment dictionaries
         """
-        return self._get_with_retry(comments_url)
+        comments = []
+        page = 1
+        page_size = 100
+        while True:
+            separator = "&" if "?" in comments_url else "?"
+            batch = self._get_with_retry(f"{comments_url}{separator}per_page={page_size}&page={page}")
+            comments.extend(batch)
+            if len(batch) < page_size:
+                return comments
+            page += 1
 
     def _create_issue_document(self, issue_data: dict) -> Document:
         """
