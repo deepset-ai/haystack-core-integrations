@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/chroma-v6.0.2] - 2026-12-18
+
+### 🐛 Bug Fixes
+
+- *(chroma)* Accept AND/OR filters with a single condition (#4501)
+
+
 ## [integrations/chroma-v6.0.1] - 2026-12-17
 
 ### 🐛 Bug Fixes
