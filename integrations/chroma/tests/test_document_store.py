@@ -658,6 +658,24 @@ class TestDocumentStore(
             ],
         )
 
+    @pytest.mark.parametrize("operator", ["AND", "OR"])
+    def test_logical_operator_with_single_condition(
+        self, document_store: ChromaDocumentStore, filterable_docs: list[Document], operator: str
+    ):
+        document_store.write_documents(filterable_docs)
+        filters = {
+            "operator": "AND",
+            "conditions": [
+                {"field": "meta.number", "operator": "==", "value": 2},
+                {"operator": operator, "conditions": [{"field": "meta.chapter", "operator": "==", "value": "intro"}]},
+            ],
+        }
+        result = document_store.filter_documents(filters=filters)
+        self.assert_documents_are_equal(
+            result,
+            [doc for doc in filterable_docs if doc.meta.get("number") == 2 and doc.meta.get("chapter") == "intro"],
+        )
+
     @pytest.mark.skip(reason="Chroma does not support comparison with null values")
     def test_comparison_equal_with_none(self, document_store, filterable_docs):
         pass

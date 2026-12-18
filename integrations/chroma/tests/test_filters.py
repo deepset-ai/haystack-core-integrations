@@ -38,6 +38,33 @@ def test_parse_logical_condition_errors(condition, match):
         _parse_logical_condition(condition)
 
 
+@pytest.mark.parametrize("operator", ["AND", "OR"])
+@pytest.mark.parametrize(
+    ("condition", "where", "where_document"),
+    [
+        ({"field": "meta.number", "operator": "==", "value": 1}, {"number": {"$eq": 1}}, None),
+        ({"field": "content", "operator": "contains", "value": "FOO"}, None, {"$contains": "FOO"}),
+        (
+            {
+                "operator": "AND",
+                "conditions": [
+                    {"field": "meta.number", "operator": "==", "value": 1},
+                    {"field": "meta.page", "operator": "==", "value": "123"},
+                ],
+            },
+            {"$and": [{"number": {"$eq": 1}}, {"page": {"$eq": "123"}}]},
+            None,
+        ),
+    ],
+    ids=["metadata", "content", "nested_logical"],
+)
+def test_logical_operator_with_single_condition_is_unwrapped(operator, condition, where, where_document):
+    result = _convert_filters({"operator": operator, "conditions": [condition]})
+
+    assert result.where == where
+    assert result.where_document == where_document
+
+
 @pytest.mark.parametrize(
     ("condition", "match"),
     [
