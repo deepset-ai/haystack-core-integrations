@@ -1,7 +1,7 @@
 import inspect
 import itertools
 import json
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import replace
 from typing import Any, Literal
 
@@ -13,6 +13,7 @@ from haystack.dataclasses import (
     ChatRole,
     StreamingCallbackT,
     SyncStreamingCallbackT,
+    TextContent,
     ToolCall,
     select_streaming_callback,
 )
@@ -123,7 +124,24 @@ def _convert_chatmessage_to_ollama_format(message: ChatMessage) -> dict[str, Any
 
     if tool_call_results:
         # Ollama does not provide a way to communicate errors in tool invocations, so we ignore the error field
-        ollama_msg["content"] = tool_call_results[0].result
+        tool_result = tool_call_results[0].result
+        if isinstance(tool_result, str):
+            content = tool_result
+        elif isinstance(tool_result, Sequence):
+            text_parts: list[str] = []
+            for part in tool_result:
+                if not isinstance(part, TextContent):
+                    msg = (
+                        "For Ollama compatibility, `ToolCallResult.result` must be a `str` "
+                        "or a sequence of `TextContent`."
+                    )
+                    raise ValueError(msg)
+                text_parts.append(part.text)
+            content = "".join(text_parts)
+        else:
+            msg = "For Ollama compatibility, `ToolCallResult.result` must be a `str` or a sequence of `TextContent`."
+            raise ValueError(msg)
+        ollama_msg["content"] = content
         # `tool_name` tells the model which tool produced the result
         ollama_msg["tool_name"] = tool_call_results[0].origin.tool_name
         return ollama_msg
