@@ -96,6 +96,26 @@ class LangfuseConnector:
     print(response["tracer"]["trace_id"])
     ```
 
+    To link a generation to a prompt from [Langfuse Prompt Management](https://langfuse.com/docs/prompts),
+    add a `langfuse_prompt` entry with the prompt's `name` and an optional `version` or `label` to the meta of one
+    of the template messages. `ChatPromptBuilder` keeps the meta when it renders the template, and the tracer links
+    the ChatGenerator's generation to that prompt version. Messages without the entry are traced as before.
+
+    ```python
+    from langfuse import get_client
+
+    langfuse_prompt = get_client().get_prompt("support-agent", label="production", type="chat")
+    prompt_reference = {"name": langfuse_prompt.name, "version": langfuse_prompt.version}
+
+    messages = [
+        ChatMessage.from_system(
+            langfuse_prompt.prompt[0]["content"],
+            meta={"langfuse_prompt": prompt_reference},
+        ),
+        ChatMessage.from_user("Tell me about {{location}}"),
+    ]
+    ```
+
     For advanced use cases, you can also customize how spans are created and processed by providing a custom
     SpanHandler. This allows you to add custom metrics, set warning levels, or attach additional metadata to your
     Langfuse traces:

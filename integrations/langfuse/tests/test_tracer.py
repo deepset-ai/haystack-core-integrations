@@ -763,6 +763,123 @@ class TestDefaultSpanHandler:
         }
 
 
+class TestLangfusePromptLinking:
+    @staticmethod
+    def _chat_generator_span(messages):
+        mock_span = Mock()
+        mock_span.raw_span.return_value = mock_span
+        mock_span.get_data.return_value = {
+            "haystack.component.type": "OpenAIChatGenerator",
+            "haystack.component.input": {"messages": messages},
+            "haystack.component.output": {"replies": [ChatMessage.from_assistant("reply", meta={"model": "m"})]},
+        }
+        return mock_span
+
+    @staticmethod
+    def _handler():
+        handler = DefaultSpanHandler()
+        handler.tracer = Mock()
+        handler.tracer.get_prompt.return_value = "prompt_client"
+        return handler
+
+    def test_links_prompt_by_version(self):
+        messages = [
+            ChatMessage.from_system(
+                "You are helpful", meta={"langfuse_prompt": {"name": "support-agent", "version": 3}}
+            ),
+            ChatMessage.from_user("Hi"),
+        ]
+        mock_span = self._chat_generator_span(messages)
+        handler = self._handler()
+
+        handler.handle(mock_span, component_type="OpenAIChatGenerator")
+
+        handler.tracer.get_prompt.assert_called_once_with("support-agent", version=3, label=None)
+        assert mock_span.update.call_args[1]["prompt"] == "prompt_client"
+
+    def test_links_prompt_by_label(self):
+        reference = {"name": "support-agent", "label": "staging"}
+        messages = [ChatMessage.from_user("Hi", meta={"langfuse_prompt": reference})]
+        mock_span = self._chat_generator_span(messages)
+        handler = self._handler()
+
+        handler.handle(mock_span, component_type="OpenAIChatGenerator")
+
+        handler.tracer.get_prompt.assert_called_once_with("support-agent", version=None, label="staging")
+        assert mock_span.update.call_args[1]["prompt"] == "prompt_client"
+
+    def test_first_reference_wins(self):
+        messages = [
+            ChatMessage.from_system("system", meta={"langfuse_prompt": {"name": "first"}}),
+            ChatMessage.from_user("user", meta={"langfuse_prompt": {"name": "second"}}),
+        ]
+        handler = self._handler()
+
+        handler.handle(self._chat_generator_span(messages), component_type="OpenAIChatGenerator")
+
+        handler.tracer.get_prompt.assert_called_once_with("first", version=None, label=None)
+
+    def test_no_reference_does_not_fetch_prompt(self):
+        mock_span = self._chat_generator_span([ChatMessage.from_user("Hi")])
+        handler = self._handler()
+
+        handler.handle(mock_span, component_type="OpenAIChatGenerator")
+
+        handler.tracer.get_prompt.assert_not_called()
+        assert "prompt" not in mock_span.update.call_args[1]
+
+    def test_fetch_error_logs_warning_and_keeps_other_details(self, caplog):
+        messages = [ChatMessage.from_user("Hi", meta={"langfuse_prompt": {"name": "missing"}})]
+        mock_span = self._chat_generator_span(messages)
+        handler = self._handler()
+        handler.tracer.get_prompt.side_effect = RuntimeError("not found")
+
+        with caplog.at_level(logging.WARNING):
+            handler.handle(mock_span, component_type="OpenAIChatGenerator")
+
+        assert "Failed to fetch Langfuse prompt 'missing'" in caplog.text
+        assert "prompt" not in mock_span.update.call_args[1]
+        assert mock_span.update.call_args[1]["model"] == "m"
+
+    @pytest.mark.parametrize("reference", ["support-agent", {"version": 3}, {"name": ""}])
+    def test_invalid_reference_is_ignored(self, reference, caplog):
+        mock_span = self._chat_generator_span([ChatMessage.from_user("Hi", meta={"langfuse_prompt": reference})])
+        handler = self._handler()
+
+        with caplog.at_level(logging.WARNING):
+            handler.handle(mock_span, component_type="OpenAIChatGenerator")
+
+        handler.tracer.get_prompt.assert_not_called()
+        assert "Ignoring 'langfuse_prompt'" in caplog.text
+        assert "prompt" not in mock_span.update.call_args[1]
+
+    def test_links_prompt_for_agent_llm_step(self):
+        mock_span = Mock()
+        mock_span.raw_span.return_value = mock_span
+        mock_span.get_data.return_value = {
+            "haystack.agent.step.llm.input": {
+                "messages": [
+                    ChatMessage.from_system("system", meta={"langfuse_prompt": {"name": "agent", "version": 1}})
+                ]
+            },
+            "haystack.agent.step.llm.output": {"replies": [ChatMessage.from_assistant("reply")]},
+        }
+        handler = self._handler()
+
+        handler.handle(mock_span, component_type=None)
+
+        handler.tracer.get_prompt.assert_called_once_with("agent", version=1, label=None)
+        assert mock_span.update.call_args[1]["prompt"] == "prompt_client"
+
+    def test_no_tracer_skips_prompt_link(self):
+        messages = [ChatMessage.from_user("Hi", meta={"langfuse_prompt": {"name": "support-agent"}})]
+        mock_span = self._chat_generator_span(messages)
+
+        DefaultSpanHandler().handle(mock_span, component_type="OpenAIChatGenerator")
+
+        assert "prompt" not in mock_span.update.call_args[1]
+
+
 class TestCustomSpanHandler:
     def test_handle(self):
         mock_span = Mock()
