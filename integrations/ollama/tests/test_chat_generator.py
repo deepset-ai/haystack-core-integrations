@@ -85,6 +85,45 @@ class TestUtils:
             "tool_name": "weather",
         }
 
+    def test_convert_chatmessage_to_ollama_format_tool_result_text_content(self):
+        origin = ToolCall(tool_name="lookup", arguments={})
+
+        single_block = ChatMessage.from_tool(tool_result=[TextContent(text="Paris")], origin=origin)
+        assert _convert_chatmessage_to_ollama_format(single_block) == {
+            "role": "tool",
+            "content": "Paris",
+            "tool_name": "lookup",
+        }
+
+        multi_block = ChatMessage.from_tool(
+            tool_result=[TextContent(text="Pa"), TextContent(text="ris")],
+            origin=origin,
+        )
+        assert _convert_chatmessage_to_ollama_format(multi_block) == {
+            "role": "tool",
+            "content": "Paris",
+            "tool_name": "lookup",
+        }
+
+        empty_blocks = ChatMessage.from_tool(tool_result=[], origin=origin)
+        assert _convert_chatmessage_to_ollama_format(empty_blocks) == {
+            "role": "tool",
+            "content": "",
+            "tool_name": "lookup",
+        }
+
+    def test_convert_chatmessage_to_ollama_format_tool_result_non_text_raises(self):
+        base64_image_string = (
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        )
+        origin = ToolCall(tool_name="lookup", arguments={})
+        message = ChatMessage.from_tool(
+            tool_result=[TextContent(text="Paris"), ImageContent(base64_image=base64_image_string)],
+            origin=origin,
+        )
+        with pytest.raises(ValueError, match="TextContent"):
+            _convert_chatmessage_to_ollama_format(message)
+
     def test_convert_chatmessage_to_ollama_format_image(self):
         base64_image_string = (
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
@@ -1724,6 +1763,72 @@ class TestRun:
 
         _, kwargs = mock_async_client_instance.chat.call_args
         assert kwargs["tools"] is None
+
+    def test_run_with_text_content_tool_result(self):
+        origin = ToolCall(tool_name="lookup", arguments={})
+        messages = [
+            ChatMessage.from_user("Find the city"),
+            ChatMessage.from_assistant(tool_calls=[origin]),
+            ChatMessage.from_tool(
+                tool_result=[TextContent(text="Pa"), TextContent(text="ris")],
+                origin=origin,
+            ),
+        ]
+        response = httpx.Response(
+            200,
+            request=httpx.Request("POST", "http://127.0.0.1:1/api/chat"),
+            json={
+                "model": "test",
+                "message": {"role": "assistant", "content": "Done"},
+                "done": True,
+                "done_reason": "stop",
+                "eval_count": 1,
+                "prompt_eval_count": 5,
+            },
+        )
+        generator = OllamaChatGenerator(model="test", url="http://127.0.0.1:1")
+        try:
+            with patch.object(httpx.Client, "send", autospec=True, return_value=response) as mock_send:
+                result = generator.run(messages=messages)
+        finally:
+            generator.close()
+
+        assert result["replies"][0].text == "Done"
+        payload = json.loads(mock_send.call_args.args[1].content)
+        assert payload["messages"][-1] == {"role": "tool", "content": "Paris", "tool_name": "lookup"}
+
+    async def test_run_async_with_text_content_tool_result(self):
+        origin = ToolCall(tool_name="lookup", arguments={})
+        messages = [
+            ChatMessage.from_user("Find the city"),
+            ChatMessage.from_assistant(tool_calls=[origin]),
+            ChatMessage.from_tool(
+                tool_result=[TextContent(text="Pa"), TextContent(text="ris")],
+                origin=origin,
+            ),
+        ]
+        response = httpx.Response(
+            200,
+            request=httpx.Request("POST", "http://127.0.0.1:1/api/chat"),
+            json={
+                "model": "test",
+                "message": {"role": "assistant", "content": "Done"},
+                "done": True,
+                "done_reason": "stop",
+                "eval_count": 1,
+                "prompt_eval_count": 5,
+            },
+        )
+        generator = OllamaChatGenerator(model="test", url="http://127.0.0.1:1")
+        try:
+            with patch.object(httpx.AsyncClient, "send", new_callable=AsyncMock, return_value=response) as mock_send:
+                result = await generator.run_async(messages=messages)
+        finally:
+            await generator.close_async()
+
+        assert result["replies"][0].text == "Done"
+        payload = json.loads(mock_send.call_args.args[0].content)
+        assert payload["messages"][-1] == {"role": "tool", "content": "Paris", "tool_name": "lookup"}
 
     @patch("haystack_integrations.components.generators.ollama.chat.chat_generator.Client")
     def test_run_streaming_at_runtime(self, mock_client):
