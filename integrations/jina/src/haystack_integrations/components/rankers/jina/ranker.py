@@ -228,7 +228,7 @@ class JinaRanker:
             If `top_k` is not > 0.
         """
         data, top_k, score_threshold = self._prepare_request_data(query, documents, top_k, score_threshold)
-        
+
         if not documents:
             return {"documents": [], "meta": {}}
 
