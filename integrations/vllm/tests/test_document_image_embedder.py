@@ -275,3 +275,41 @@ class TestRunAsync:
 
         with pytest.raises(APIError):
             await embedder.run_async(documents=[Document(meta={"file_path": str(image_files["png"])})])
+
+
+# CLIP is small enough for CPU runners; it takes image-only inputs, so no instruction is sent
+LIVE_MODEL = "openai/clip-vit-base-patch32"
+LIVE_API_BASE_URL = "http://localhost:8004/v1"
+
+
+class TestIntegration:
+    @staticmethod
+    def _documents(image_files) -> list[Document]:
+        return [
+            Document(content="red image", meta={"file_path": str(image_files["png"])}),
+            Document(content="pdf page", meta={"file_path": str(image_files["pdf"]), "page_number": 2}),
+        ]
+
+    @staticmethod
+    def _assert_embedded(result: dict, num_docs: int) -> None:
+        assert len(result["documents"]) == num_docs
+        for doc in result["documents"]:
+            assert isinstance(doc.embedding, list)
+            assert len(doc.embedding) > 0
+            assert all(isinstance(value, float) for value in doc.embedding)
+            assert doc.meta["embedding_source"] == {"type": "image", "file_path_meta_field": "file_path"}
+        assert result["meta"]["model"] == LIVE_MODEL
+        assert result["meta"]["usage"]["prompt_tokens"] > 0
+
+    @pytest.mark.integration
+    def test_live_run(self, image_files):
+        embedder = VLLMDocumentImageEmbedder(model=LIVE_MODEL, api_base_url=LIVE_API_BASE_URL, raise_on_failure=True)
+        result = embedder.run(documents=self._documents(image_files))
+        self._assert_embedded(result, num_docs=2)
+
+    @pytest.mark.integration
+    @pytest.mark.asyncio
+    async def test_live_run_async(self, image_files):
+        embedder = VLLMDocumentImageEmbedder(model=LIVE_MODEL, api_base_url=LIVE_API_BASE_URL, raise_on_failure=True)
+        result = await embedder.run_async(documents=self._documents(image_files))
+        self._assert_embedded(result, num_docs=2)
