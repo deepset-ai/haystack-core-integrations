@@ -253,7 +253,6 @@ class TestJinaRanker:
             with pytest.raises(RuntimeError, match="Internal error"):
                 ranker.run(query="q", documents=[Document(content="doc")])
 
-
     def test_run_with_score_threshold_filters_results(self):
         docs = [Document(content=f"doc {i}") for i in range(4)]
 
