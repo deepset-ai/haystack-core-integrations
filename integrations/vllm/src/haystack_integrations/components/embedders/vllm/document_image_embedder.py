@@ -240,7 +240,8 @@ class VLLMDocumentImageEmbedder:
         )
 
     def _handle_failure(self, doc: Document, exc: APIError) -> None:
-        logger.exception("Failed embedding of document {doc_id} caused by {exc}", doc_id=doc.id, exc=exc)
+        # exc_info is passed explicitly because run_async calls this outside an except block
+        logger.error("Failed embedding of document {doc_id} caused by {exc}", doc_id=doc.id, exc=exc, exc_info=exc)
         if self.raise_on_failure:
             raise exc
 
