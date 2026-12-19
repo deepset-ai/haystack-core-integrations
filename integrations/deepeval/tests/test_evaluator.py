@@ -407,6 +407,36 @@ async def test_invoke_deepeval_async(monkeypatch):
         assert test_result.metrics_data[0].reason == "looks good"
 
 
+def test_run_keeps_results_in_input_order(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-api-key")
+
+    responses = ["first", "second", "third"]
+
+    # In async mode, DeepEval returns results in the order the test cases finish,
+    # and records each result's input position in `TestResult.index`.
+    def fake_evaluate(test_cases, **_kwargs):
+        out = [
+            TestResult(
+                name="",
+                success=True,
+                metrics_data=[MockResult(float(i), test_case.actual_output)],  # type: ignore
+                conversational=False,
+                index=i,
+                input=test_case.input,
+                actual_output=test_case.actual_output,
+            )
+            for i, test_case in enumerate(test_cases)
+        ]
+        return EvaluationResult(test_results=out[::-1], confident_link=None, test_run_id=None)
+
+    monkeypatch.setattr(deepeval_evaluator_module, "evaluate", fake_evaluate)
+    evaluator = DeepEvalEvaluator(DeepEvalMetric.ANSWER_RELEVANCY, metric_params={"model": "gpt-4o"})
+    results = evaluator.run(questions=["q1", "q2", "q3"], contexts=[["c"]] * 3, responses=responses)["results"]
+
+    assert [r[0]["explanation"] for r in results] == responses
+    assert [r[0]["score"] for r in results] == [0.0, 1.0, 2.0]
+
+
 # This integration test validates the evaluator by running it against the
 # OpenAI API. It is parameterized by the metric, the inputs to the evalutor
 # and the metric parameters.
