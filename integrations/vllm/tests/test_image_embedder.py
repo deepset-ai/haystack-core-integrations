@@ -127,3 +127,31 @@ class TestRun:
         embedder = VLLMImageEmbedder(model=MODEL)
         with pytest.raises(TypeError, match="VLLMDocumentImageEmbedder"):
             await embedder.run_async(image="not an image")
+
+
+# CLIP is small enough for CPU runners; it takes image-only inputs, so no instruction is sent
+LIVE_MODEL = "openai/clip-vit-base-patch32"
+LIVE_API_BASE_URL = "http://localhost:8004/v1"
+
+
+class TestIntegration:
+    @pytest.mark.integration
+    def test_live_run(self, image):
+        embedder = VLLMImageEmbedder(model=LIVE_MODEL, api_base_url=LIVE_API_BASE_URL)
+        result = embedder.run(image=image)
+
+        assert isinstance(result["embedding"], list)
+        assert len(result["embedding"]) > 0
+        assert all(isinstance(value, float) for value in result["embedding"])
+        assert result["meta"]["model"] == LIVE_MODEL
+
+    @pytest.mark.integration
+    @pytest.mark.asyncio
+    async def test_live_run_async(self, image):
+        embedder = VLLMImageEmbedder(model=LIVE_MODEL, api_base_url=LIVE_API_BASE_URL)
+        result = await embedder.run_async(image=image)
+
+        assert isinstance(result["embedding"], list)
+        assert len(result["embedding"]) > 0
+        assert all(isinstance(value, float) for value in result["embedding"])
+        assert result["meta"]["model"] == LIVE_MODEL
