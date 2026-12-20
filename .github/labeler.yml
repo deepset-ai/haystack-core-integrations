@@ -445,6 +445,11 @@ integration:sentence-transformers:
       - any-glob-to-any-file: "integrations/sentence_transformers/**/*"
       - any-glob-to-any-file: ".github/workflows/sentence_transformers.yml"
 
+integration:serpent:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/serpent/**/*"
+      - any-glob-to-any-file: ".github/workflows/serpent.yml"
+
 integration:serperdev:
   - changed-files:
       - any-glob-to-any-file: "integrations/serperdev/**/*"
