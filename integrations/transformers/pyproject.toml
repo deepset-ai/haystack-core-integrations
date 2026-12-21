@@ -22,12 +22,20 @@ classifiers = [
   "Programming Language :: Python :: Implementation :: CPython",
   "Programming Language :: Python :: Implementation :: PyPy",
 ]
-dependencies = ["haystack-ai>=3.7.0", "transformers[torch,sentencepiece]>=5.0.0"]
+# TEMPORARY: test CI against the unreleased core change; revert to "haystack-ai>=3.7.0" before merging
+dependencies = [
+  "haystack-ai @ git+https://github.com/deepset-ai/haystack.git@main",
+  "transformers[torch,sentencepiece]>=5.0.0",
+]
 
 [project.urls]
 Documentation = "https://github.com/deepset-ai/haystack-core-integrations/tree/main/integrations/transformers#readme"
 Issues = "https://github.com/deepset-ai/haystack-core-integrations/issues"
 Source = "https://github.com/deepset-ai/haystack-core-integrations/tree/main/integrations/transformers"
+
+# TEMPORARY: needed for the git dependency above; remove before merging
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/haystack_integrations"]
