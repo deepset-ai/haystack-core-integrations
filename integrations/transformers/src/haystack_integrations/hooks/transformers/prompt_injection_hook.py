@@ -5,8 +5,12 @@
 from typing import Any
 
 from haystack import default_from_dict, default_to_dict
-from haystack.hooks.prompt_injection import PromptInjectionHook
-from haystack.hooks.prompt_injection.hooks import _DEFAULT_BLOCK_MESSAGE, InjectionAction, InjectionErrorAction
+from haystack.hooks.prompt_injection import (
+    DEFAULT_BLOCK_MESSAGE,
+    InjectionAction,
+    InjectionErrorAction,
+    PromptInjectionHook,
+)
 from haystack.utils import ComponentDevice, Secret
 from haystack.utils.hf import deserialize_hf_model_kwargs
 
@@ -84,7 +88,7 @@ class TransformersPromptInjectionHook(PromptInjectionHook):
         threshold: float = 0.5,
         action: InjectionAction = "block",
         on_error: InjectionErrorAction = "block",
-        block_message: str = _DEFAULT_BLOCK_MESSAGE,
+        block_message: str = DEFAULT_BLOCK_MESSAGE,
         device: ComponentDevice | None = None,
         token: Secret | None = Secret.from_env_var(["HF_API_TOKEN", "HF_TOKEN"], strict=False),
         huggingface_pipeline_kwargs: dict[str, Any] | None = None,
