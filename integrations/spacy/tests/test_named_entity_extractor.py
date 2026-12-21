@@ -43,8 +43,8 @@ def spacy_annotations() -> list:
 
 
 def test_named_entity_extractor_init():
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
-    assert extractor.model_name_or_path == "en_core_web_trf"
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
+    assert extractor.model_name_or_path == "en_core_web_sm"
     assert extractor.pipeline_kwargs == {}
     assert not extractor.initialized
 
@@ -52,12 +52,12 @@ def test_named_entity_extractor_init():
 def test_init_raises_with_multiple_devices():
     device = ComponentDevice.from_multiple(DeviceMap.from_dict({"layer1": "cpu", "layer2": "cuda:0"}))
     with pytest.raises(ValueError, match="only supports inference on single devices"):
-        SpacyNamedEntityExtractor(model="en_core_web_trf", device=device)
+        SpacyNamedEntityExtractor(model="en_core_web_sm", device=device)
 
 
 def test_named_entity_extractor_to_dict():
     extractor = SpacyNamedEntityExtractor(
-        model="en_core_web_trf",
+        model="en_core_web_sm",
         device=ComponentDevice.from_str("cuda:1"),
     )
 
@@ -65,7 +65,7 @@ def test_named_entity_extractor_to_dict():
     assert serde_data == {
         "type": COMPONENT_TYPE,
         "init_parameters": {
-            "model": "en_core_web_trf",
+            "model": "en_core_web_sm",
             "device": {"type": "single", "device": "cuda:1"},
             "pipeline_kwargs": {},
         },
@@ -74,7 +74,7 @@ def test_named_entity_extractor_to_dict():
 
 def test_named_entity_extractor_to_dict_with_parameters():
     extractor = SpacyNamedEntityExtractor(
-        model="en_core_web_trf",
+        model="en_core_web_sm",
         device=ComponentDevice.from_str("cuda:1"),
         pipeline_kwargs={"n_process": 2},
     )
@@ -83,7 +83,7 @@ def test_named_entity_extractor_to_dict_with_parameters():
     assert serde_data == {
         "type": COMPONENT_TYPE,
         "init_parameters": {
-            "model": "en_core_web_trf",
+            "model": "en_core_web_sm",
             "device": {"type": "single", "device": "cuda:1"},
             "pipeline_kwargs": {"n_process": 2},
         },
@@ -94,31 +94,31 @@ def test_named_entity_extractor_from_dict():
     data = {
         "type": COMPONENT_TYPE,
         "init_parameters": {
-            "model": "en_core_web_trf",
+            "model": "en_core_web_sm",
             "device": None,
             "pipeline_kwargs": None,
         },
     }
     extractor = SpacyNamedEntityExtractor.from_dict(data)
 
-    assert extractor.model_name_or_path == "en_core_web_trf"
+    assert extractor.model_name_or_path == "en_core_web_sm"
     assert extractor.pipeline_kwargs == {}
 
 
 def test_named_entity_extractor_from_dict_no_default_parameters():
     data = {
         "type": COMPONENT_TYPE,
-        "init_parameters": {"model": "en_core_web_trf"},
+        "init_parameters": {"model": "en_core_web_sm"},
     }
     extractor = SpacyNamedEntityExtractor.from_dict(data)
 
-    assert extractor.model_name_or_path == "en_core_web_trf"
+    assert extractor.model_name_or_path == "en_core_web_sm"
     assert extractor.device == ComponentDevice.resolve_device(None)
 
 
 def test_named_entity_extractor_serde():
     extractor = SpacyNamedEntityExtractor(
-        model="en_core_web_trf",
+        model="en_core_web_sm",
         device=ComponentDevice.from_str("cuda:1"),
     )
 
@@ -134,7 +134,7 @@ def test_named_entity_extractor_serde():
 
 
 def test_named_entity_extractor_serde_none_device():
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf", device=None)
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm", device=None)
 
     serde_data = extractor.to_dict()
     new_extractor = SpacyNamedEntityExtractor.from_dict(serde_data)
@@ -145,7 +145,7 @@ def test_named_entity_extractor_serde_none_device():
 
 # tests for SpacyNamedEntityExtractor serialization/deserialization in a pipeline
 def test_named_entity_extractor_pipeline_serde(tmp_path):
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
     p = Pipeline()
     p.add_component(instance=extractor, name="extractor")
 
@@ -158,7 +158,7 @@ def test_named_entity_extractor_pipeline_serde(tmp_path):
 
 
 def test_warm_up_skips_when_already_warmed_up():
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
     extractor._warmed_up = True
 
     with patch(f"{MODULE}.spacy.load") as mock_load:
@@ -167,7 +167,7 @@ def test_warm_up_skips_when_already_warmed_up():
 
 
 def test_warm_up_fails_when_model_load_raises():
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
 
     with patch(f"{MODULE}.spacy") as mock_spacy:
         mock_spacy.load.side_effect = RuntimeError("boom")
@@ -177,7 +177,7 @@ def test_warm_up_fails_when_model_load_raises():
 
 
 def test_warm_up_fails_when_model_has_no_ner_component():
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
 
     with patch(f"{MODULE}.spacy") as mock_spacy:
         mock_spacy.load.return_value.has_pipe.return_value = False
@@ -198,7 +198,7 @@ def test_named_entity_extractor_run():
         ]
     ]
 
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
 
     with patch.object(extractor, "_annotate", return_value=expected_annotations) as mock_annotate:
         extractor.pipeline = "mocked_pipeline"
@@ -221,7 +221,7 @@ def test_named_entity_extractor_run():
 def test_named_entity_extractor_run_fails_with_wrong_number_of_annotations():
     documents = [Document(content="My name is Clara."), Document(content="I'm Merlin, the happy pig!")]
 
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
 
     with patch.object(extractor, "_annotate", return_value=[[]]):
         extractor._warmed_up = True
@@ -234,7 +234,7 @@ def test_run_triggers_warm_up_when_not_warmed_up():
     documents = [Document(content="My name is Clara and I live in Berkeley, California.")]
     expected_annotations = [[NamedEntityAnnotation(entity="PERSON", start=11, end=16)]]
 
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
 
     with (
         patch.object(extractor, "warm_up") as mock_warm_up,
@@ -247,7 +247,7 @@ def test_run_triggers_warm_up_when_not_warmed_up():
 
 
 def test_annotate_raises_when_not_initialized():
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
 
     with pytest.raises(ComponentError, match="was not initialized"):
         extractor._annotate(["My name is Clara."])
@@ -281,7 +281,7 @@ def test_spacy_backend_restores_device_state():
 
 @pytest.mark.integration
 def test_ner_extractor_init():
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
     extractor.warm_up()
     assert extractor.initialized
 
@@ -289,7 +289,7 @@ def test_ner_extractor_init():
 @pytest.mark.integration
 @pytest.mark.parametrize("batch_size", [1, 3])
 def test_ner_extractor(raw_texts, spacy_annotations, batch_size):
-    extractor = SpacyNamedEntityExtractor(model="en_core_web_trf")
+    extractor = SpacyNamedEntityExtractor(model="en_core_web_sm")
     extractor.warm_up()
 
     _extract_and_check_predictions(extractor, raw_texts, spacy_annotations, batch_size)
@@ -301,7 +301,7 @@ def test_ner_extractor_in_pipeline(raw_texts, spacy_annotations, batch_size):
     pipeline = Pipeline()
     pipeline.add_component(
         name="ner_extractor",
-        instance=SpacyNamedEntityExtractor(model="en_core_web_trf"),
+        instance=SpacyNamedEntityExtractor(model="en_core_web_sm"),
     )
 
     outputs = pipeline.run(
