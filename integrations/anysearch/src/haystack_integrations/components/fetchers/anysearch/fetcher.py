@@ -38,6 +38,9 @@ class AnySearchFetcher(_AnySearchComponent):
     """
     Extract public web page text as Haystack Documents.
 
+    Each Document keeps the returned text verbatim, including any truncation marker. AnySearch can truncate
+    JSON and Markdown at 50,000 Unicode characters without adding a marker.
+
     ### Usage example
 
     ```python
