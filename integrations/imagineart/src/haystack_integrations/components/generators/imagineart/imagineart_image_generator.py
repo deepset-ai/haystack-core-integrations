@@ -156,8 +156,7 @@ class ImagineArtImageGenerator:
         while generation.get("status") not in _TERMINAL_STATUSES:
             if time.monotonic() >= deadline:
                 msg = (
-                    f"ImagineArt generation {generation.get('id')} did not finish "
-                    f"within {self.max_poll_time} seconds."
+                    f"ImagineArt generation {generation.get('id')} did not finish within {self.max_poll_time} seconds."
                 )
                 raise TimeoutError(msg)
             time.sleep(self.poll_interval)
@@ -196,8 +195,7 @@ class ImagineArtImageGenerator:
         while generation.get("status") not in _TERMINAL_STATUSES:
             if time.monotonic() >= deadline:
                 msg = (
-                    f"ImagineArt generation {generation.get('id')} did not finish "
-                    f"within {self.max_poll_time} seconds."
+                    f"ImagineArt generation {generation.get('id')} did not finish within {self.max_poll_time} seconds."
                 )
                 raise TimeoutError(msg)
             await asyncio.sleep(self.poll_interval)
