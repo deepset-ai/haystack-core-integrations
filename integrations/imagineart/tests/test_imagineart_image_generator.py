@@ -39,8 +39,15 @@ class TestInit:
         with pytest.raises(ValueError, match="does not accept a style"):
             _generator(style="vivid")
 
-    def test_to_dict_from_dict_round_trip(self):
-        generator = _generator(model="imagineart-1.5", aspect_ratio="16:9", style="vivid", timeout=45)
+    def test_to_dict_from_dict_round_trip(self, monkeypatch):
+        monkeypatch.setenv("IMAGINE_API_KEY", "test-key")
+        generator = _generator(
+            api_key=Secret.from_env_var("IMAGINE_API_KEY"),
+            model="imagineart-1.5",
+            aspect_ratio="16:9",
+            style="vivid",
+            timeout=45,
+        )
         restored = ImagineArtImageGenerator.from_dict(generator.to_dict())
         assert restored.model == "imagineart-1.5"
         assert restored.aspect_ratio == "16:9"
