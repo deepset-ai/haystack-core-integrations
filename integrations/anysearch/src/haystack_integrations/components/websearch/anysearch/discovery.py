@@ -2,12 +2,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import re
 from collections.abc import Iterable
 from typing import Any, TypedDict
 
 from haystack import component
 
 from haystack_integrations.common.anysearch._client import AnySearchError, _AnySearchComponent
+
+_REQUIRED_WHEN = re.compile(r"Required when ([\w-]+=[\w-]+(?:,\s*[\w-]+=[\w-]+)*)")
 
 
 class _Catalog(TypedDict):
@@ -41,7 +44,7 @@ def _search_catalog_params(tags: Iterable[str]) -> list[tuple[str, str]]:
     return [("domain", domain) for domain in domains]
 
 
-def _vertical_parameters(catalog: dict[str, Any], tag: str) -> dict[str, bool]:
+def _vertical_parameters(catalog: dict[str, Any], tag: str) -> dict[str, dict[str, Any]]:
     for domain in _catalog(catalog)["domains"]:
         if domain.get("domain") != tag.partition(".")[0]:
             continue
@@ -59,9 +62,29 @@ def _vertical_parameters(catalog: dict[str, Any], tag: str) -> dict[str, bool]:
             ):
                 msg = f"AnySearch catalog has invalid parameter definitions for {tag!r}."
                 raise AnySearchError(msg)
-            return {name: definition.get("required", False) for name, definition in definitions.items()}
+            return definitions
     msg = f"AnySearch vertical {tag!r} was not found in the current catalog."
     raise ValueError(msg)
+
+
+def _parameter_condition(description: Any, params: dict[str, Any]) -> bool | None:
+    # The catalog has no structured conditions. Recognize its explicit "Required when key=value,...:" form.
+    if not isinstance(description, str):
+        return None
+    clause, separator, _ = description.partition(":")
+    match = _REQUIRED_WHEN.fullmatch(clause) if separator else None
+    if match is None:
+        return None
+
+    unresolved = False
+    for assignment in match[1].split(","):
+        key, _, expected = assignment.strip().partition("=")
+        actual = params.get(key)
+        if not isinstance(actual, str) or not actual.strip():
+            unresolved = True
+        elif actual != expected:
+            return False
+    return None if unresolved else True
 
 
 @component

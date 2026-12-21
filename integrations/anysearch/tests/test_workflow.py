@@ -19,6 +19,19 @@ from haystack_integrations.components.websearch.anysearch import (
 )
 
 _SOURCE_URL = "https://example.com/pipelines"
+_FILING_URL = "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/aapl-20240928.htm"
+_FILING_METADATA = json.dumps({"finalLink": _FILING_URL, "formType": "10-K"})
+_FILING_SEARCH = {
+    "query": "Apple 10-K filed November 1, 2024",
+    "tag": "finance.fundamental",
+    "params": {
+        "market": "US",
+        "type": "regulatory_filing",
+        "symbol": "AAPL",
+        "document_type": "10-K",
+        "date_range": "2024-11-01..2024-11-01",
+    },
+}
 
 
 @pytest.fixture
@@ -40,11 +53,37 @@ def provider(monkeypatch) -> Iterator[list[tuple[str, str, dict]]]:
                                     "params": {
                                         "library": {"required": False},
                                         "unused_filter": {"required": False},
-                                        "required_when_applicable": {"required": True},
+                                        "required_when_applicable": {
+                                            "required": True,
+                                            "description": "Required when library=haystack: a documented filter.",
+                                        },
                                     },
                                 }
                             ],
-                        }
+                        },
+                        {
+                            "domain": "finance",
+                            "sub_domains": [
+                                {
+                                    "sub_domain": "finance.fundamental",
+                                    "params": {
+                                        "market": {"required": True},
+                                        "type": {"required": True},
+                                        "symbol": {"required": True},
+                                        "date_range": {
+                                            "required": False,
+                                            "description": "Two inclusive dates YYYY-MM-DD..YYYY-MM-DD, no open ends. "
+                                            "Required only for US regulatory_filing by filing date.",
+                                        },
+                                        "document_type": {
+                                            "required": False,
+                                            "description": "Required when market=US,type=regulatory_filing: "
+                                            "annual or 10-K selects exact 10-K. Omit for every other type.",
+                                        },
+                                    },
+                                }
+                            ],
+                        },
                     ],
                 }
             )
@@ -52,10 +91,12 @@ def provider(monkeypatch) -> Iterator[list[tuple[str, str, dict]]]:
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(("POST", self.path, body))
-            if self.path == "/v1/search":
+            if self.path == "/v1/search" and body.get("tag") == "finance.fundamental":
+                self._reply({"results": [{"title": "Apple 10-K", "url": "", "metadata": _FILING_METADATA}]})
+            elif self.path == "/v1/search":
                 self._reply({"results": [{"title": "Pipeline", "url": _SOURCE_URL, "snippet": "Pipeline docs"}]})
             else:
-                self._reply({"title": "Pipeline", "url": _SOURCE_URL, "content": "Extracted pipeline docs"})
+                self._reply({"title": "Pipeline", "url": body["url"], "content": "Extracted pipeline docs"})
 
         def _reply(self, data):
             payload = json.dumps({"code": 0, "data": data}).encode()
@@ -140,12 +181,45 @@ def test_rejects_missing_required_field_before_search(provider):
     assert provider == [("GET", "/v1/sub-domains?domain=code", {})]
 
 
+@pytest.mark.parametrize("field", ["document_type", "symbol"])
+def test_filing_search_rejects_missing_applicable_filter(provider, field):
+    params = _FILING_SEARCH["params"].copy()
+    if field == "document_type":
+        del params[field]
+    else:
+        params[field] = ""
+    with pytest.raises(ValueError, match=rf"Missing required AnySearch parameters.*{field}"):
+        AnySearchWebSearch(api_key=None).run(**{**_FILING_SEARCH, "params": params})
+    assert provider == [("GET", "/v1/sub-domains?domain=finance", {})]
+
+
+def test_filing_type_is_optional_for_overview(provider):
+    params = {"market": "US", "type": "overview", "symbol": "AAPL", "document_type": ""}
+    AnySearchWebSearch(api_key=None).run(**{**_FILING_SEARCH, "params": params})
+    _, _, payload = provider[-1]
+    assert payload["params"] == {"market": "US", "type": "overview", "symbol": "AAPL"}
+
+
+def test_serialized_pipeline_extracts_filing_url_from_metadata(provider):
+    result = _pipeline().run({"search": _FILING_SEARCH}, include_outputs_from={"search"})
+    assert result["search"]["links"] == [_FILING_URL]
+    assert result["search"]["documents"][0].meta == {
+        "title": "Apple 10-K",
+        "url": _FILING_URL,
+        "metadata": _FILING_METADATA,
+    }
+    assert [(path, body) for method, path, body in provider if method == "POST" and path == "/v1/extract"] == [
+        ("/v1/extract", {"url": _FILING_URL})
+    ]
+    assert result["fetch"]["documents"][0].meta["url"] == _FILING_URL
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("async_batch", [False, True])
 async def test_batch_reuses_catalog_and_skips_invalid_search(provider, async_batch):
     batch = AnySearchBatchSearch(api_key=None)
     queries = [
-        {"query": "first", "tag": "code.doc", "params": {"required_when_applicable": ""}},
+        {"query": "first", "tag": "code.doc", "params": {"library": "other", "required_when_applicable": ""}},
         {"query": "missing", "tag": "code.doc"},
         {"query": "general"},
     ]
@@ -155,3 +229,18 @@ async def test_batch_reuses_catalog_and_skips_invalid_search(provider, async_bat
     assert "required_when_applicable" in missing["error"]
     assert provider.count(("GET", "/v1/sub-domains?domain=code", {})) == 1
     assert {body["query"] for method, _, body in provider if method == "POST"} == {"first", "general"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_batch", [False, True])
+async def test_batch_uses_filing_url_and_rejects_blank_required_filter(provider, async_batch):
+    batch = AnySearchBatchSearch(api_key=None)
+    invalid = {**_FILING_SEARCH, "params": {**_FILING_SEARCH["params"], "document_type": ""}}
+    queries = [invalid, _FILING_SEARCH]
+    result = await batch.run_async(queries) if async_batch else batch.run(queries)
+
+    rejected, accepted = result["results"]
+    assert "document_type" in rejected["error"]
+    assert accepted["links"] == [_FILING_URL]
+    assert accepted["documents"][0].meta["url"] == _FILING_URL
+    assert [body["params"] for method, _, body in provider if method == "POST"] == [_FILING_SEARCH["params"]]

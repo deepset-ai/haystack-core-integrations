@@ -16,7 +16,7 @@ from haystack_integrations.common.anysearch._client import (
     _is_http_url,
 )
 
-from .discovery import _search_catalog_params, _vertical_parameters
+from .discovery import _parameter_condition, _search_catalog_params, _vertical_parameters
 
 _MAX_RESULTS = 10
 
@@ -100,25 +100,32 @@ def _apply_catalog(payload: dict[str, Any], catalog: dict[str, Any] | AnySearchE
         return
     if isinstance(catalog, AnySearchError):
         raise catalog
-    required = _vertical_parameters(catalog, tag)
+    definitions = _vertical_parameters(catalog, tag)
     params = payload.get("params", {})
-    unknown = params.keys() - required.keys()
+    unknown = params.keys() - definitions.keys()
     if unknown:
         msg = f"Unknown AnySearch parameters for {tag!r}: {', '.join(sorted(unknown))}."
         raise ValueError(msg)
-    missing = [
-        name
-        for name, is_required in required.items()
-        if is_required and (name not in params or (isinstance(params[name], str) and params[name].isspace()))
-    ]
+    missing = []
+    normalized = {}
+    for name, definition in definitions.items():
+        value = params.get(name)
+        if value is not None and (not isinstance(value, str) or value.strip()):
+            normalized[name] = value
+            continue
+
+        condition = _parameter_condition(definition.get("description"), params)
+        if definition.get("required", False):
+            if value == "" and condition is False:
+                normalized[name] = value
+            else:
+                missing.append(name)
+        elif condition is True:
+            missing.append(name)
     if missing:
         msg = f"Missing required AnySearch parameters for {tag!r}: {', '.join(sorted(missing))}."
         raise ValueError(msg)
 
-    # Only the caller knows when a prose applicability condition is unmet.
-    normalized = {
-        name: value for name, value in params.items() if required[name] or not isinstance(value, str) or value.strip()
-    }
     if normalized:
         payload["params"] = normalized
     else:
@@ -209,9 +216,9 @@ class AnySearchWebSearch(_AnySearchComponent):
         :param query: Nonblank search text.
         :param top_k: Maximum results per query, between 1 and 10. Defaults to the instance setting.
         :param tag: Current vertical tag from `AnySearchDiscovery`. Omit for general search.
-        :param params: Vertical parameters, checked against the live catalog. Missing required fields fail before
-            search. Use an explicit empty string only when a required field's documented condition makes it
-            inapplicable. Blank optional fields are omitted. The caller interprets prose applicability conditions.
+        :param params: Vertical parameters checked against the live catalog's required flags and explicit
+            `Required when key=value` clauses. A required field proven inapplicable accepts an empty string.
+            Blank optional fields are omitted. Consult the catalog descriptions for other conditions.
         :param zone: AnySearch search region, such as `intl`.
         :param language: Preferred result language, such as `en`.
         :returns: A dictionary containing `documents` and valid source URL `links`.
@@ -242,9 +249,9 @@ class AnySearchWebSearch(_AnySearchComponent):
         :param query: Nonblank search text.
         :param top_k: Maximum results per query, between 1 and 10. Defaults to the instance setting.
         :param tag: Current vertical tag from `AnySearchDiscovery`. Omit for general search.
-        :param params: Vertical parameters, checked against the live catalog. Missing required fields fail before
-            search. Use an explicit empty string only when a required field's documented condition makes it
-            inapplicable. Blank optional fields are omitted. The caller interprets prose applicability conditions.
+        :param params: Vertical parameters checked against the live catalog's required flags and explicit
+            `Required when key=value` clauses. A required field proven inapplicable accepts an empty string.
+            Blank optional fields are omitted. Consult the catalog descriptions for other conditions.
         :param zone: AnySearch search region, such as `intl`.
         :param language: Preferred result language, such as `en`.
         :returns: A dictionary containing `documents` and valid source URL `links`.

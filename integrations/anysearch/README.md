@@ -21,10 +21,10 @@ result = pipeline.run({"search": {"query": "Haystack Pipeline documentation site
 print(result["fetch"]["documents"])
 ```
 
-For vertical search, use `AnySearchDiscovery` to browse available tags and their parameter descriptions. Search
-and batch search check the current catalog before dispatch. Required parameters must be present. Pass an explicit
-empty string only if the catalog describes a condition that makes a required parameter inapplicable. Blank optional
-parameters are omitted.
+For vertical search, use `AnySearchDiscovery` to browse available tags and their parameter descriptions. Search and
+batch search check required flags and explicit `Required when key=value` clauses before dispatch. If a clause makes a
+required parameter inapplicable, send it as an explicit empty string. Blank optional parameters are omitted. Consult the
+catalog descriptions for other conditions.
 
 ## Contributing
 
