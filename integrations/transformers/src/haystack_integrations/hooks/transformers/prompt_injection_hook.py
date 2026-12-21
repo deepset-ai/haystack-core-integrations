@@ -43,8 +43,9 @@ class TransformersPromptInjectionHook(PromptInjectionHook):
     # >> prompt_injection_detected
     ```
 
-    At `before_run`, the hook checks the last user message, skipping system reminders. At `after_tool`, it checks
-    every tool result of the step, so each result of parallel tool calls is checked. It checks text parts and the text
+    At `before_run`, the hook checks every user message after the last assistant message, skipping system reminders,
+    so all the input of the new turn is checked. At `after_tool`, it checks every tool result of the step, so each
+    result of parallel tool calls is checked. It checks text parts and the text
     of tool results; images, files, tool-call arguments, and reasoning are not checked. Checked messages get the
     classifier's `prompt_injection_detected`, `prompt_injection_score`, and `prompt_injection_label` metadata.
 
