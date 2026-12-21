@@ -191,3 +191,59 @@ class TestEmbeddingRetrieverIntegration:
         retriever = SolrEmbeddingRetriever(document_store=document_store)
         documents = (await retriever.run_async(query_embedding=[1.0, 0.0] + [0.0] * 766))["documents"]
         assert documents[0].id == "1"
+
+
+class TestScoreThreshold:
+    @staticmethod
+    def _docs():
+        return [
+            Document(content="high", score=0.9),
+            Document(content="mid", score=0.5),
+            Document(content="low", score=0.2),
+        ]
+
+    def test_default_is_none_and_keeps_all_documents(self, store):
+        store._embedding_retrieval = MagicMock(return_value=self._docs())
+        retriever = SolrEmbeddingRetriever(document_store=store)
+        assert retriever._score_threshold is None
+        assert [d.content for d in retriever.run(query_embedding=[0.1])["documents"]] == ["high", "mid", "low"]
+
+    def test_init_threshold_drops_documents_below_it(self, store):
+        store._embedding_retrieval = MagicMock(return_value=self._docs())
+        retriever = SolrEmbeddingRetriever(document_store=store, score_threshold=0.5)
+        assert [d.content for d in retriever.run(query_embedding=[0.1])["documents"]] == ["high", "mid"]
+
+    def test_runtime_threshold_overrides_init_threshold(self, store):
+        store._embedding_retrieval = MagicMock(return_value=self._docs())
+        retriever = SolrEmbeddingRetriever(document_store=store, score_threshold=0.1)
+        assert [d.content for d in retriever.run(query_embedding=[0.1], score_threshold=0.8)["documents"]] == ["high"]
+
+    def test_runtime_zero_threshold_overrides_init_threshold(self, store):
+        store._embedding_retrieval = MagicMock(return_value=[*self._docs(), Document(content="zero", score=0.0)])
+        retriever = SolrEmbeddingRetriever(document_store=store, score_threshold=0.8)
+        docs = retriever.run(query_embedding=[0.1], score_threshold=0.0)["documents"]
+        assert [d.content for d in docs] == ["high", "mid", "low", "zero"]
+
+    def test_documents_without_score_are_dropped_when_threshold_is_set(self, store):
+        store._embedding_retrieval = MagicMock(
+            return_value=[Document(content="no score"), Document(content="s", score=0.7)]
+        )
+        retriever = SolrEmbeddingRetriever(document_store=store, score_threshold=0.5)
+        assert [d.content for d in retriever.run(query_embedding=[0.1])["documents"]] == ["s"]
+
+    async def test_run_async_applies_threshold(self, store):
+        store._embedding_retrieval_async = AsyncMock(return_value=self._docs())
+        retriever = SolrEmbeddingRetriever(document_store=store)
+        docs = (await retriever.run_async(query_embedding=[0.1], score_threshold=0.5))["documents"]
+        assert [d.content for d in docs] == ["high", "mid"]
+
+    def test_serialization_round_trip(self, store):
+        retriever = SolrEmbeddingRetriever(document_store=store, score_threshold=0.42)
+        data = retriever.to_dict()
+        assert data["init_parameters"]["score_threshold"] == 0.42
+        assert SolrEmbeddingRetriever.from_dict(data)._score_threshold == 0.42
+
+    def test_from_dict_without_score_threshold_defaults_to_none(self, store):
+        data = SolrEmbeddingRetriever(document_store=store).to_dict()
+        del data["init_parameters"]["score_threshold"]
+        assert SolrEmbeddingRetriever.from_dict(data)._score_threshold is None
