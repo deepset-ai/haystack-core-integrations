@@ -16,7 +16,13 @@ from haystack_integrations.common.anysearch._client import (
     _is_http_url,
 )
 
-from .discovery import _parameter_condition, _search_catalog_params, _vertical_parameters
+from .discovery import (
+    _parameter_condition,
+    _parameter_conditions,
+    _parameter_is_inapplicable,
+    _search_catalog_params,
+    _vertical_parameters,
+)
 
 _MAX_RESULTS = 10
 
@@ -106,16 +112,22 @@ def _apply_catalog(payload: dict[str, Any], catalog: dict[str, Any] | AnySearchE
     if unknown:
         msg = f"Unknown AnySearch parameters for {tag!r}: {', '.join(sorted(unknown))}."
         raise ValueError(msg)
+    conditions, exclusions = _parameter_conditions(definitions)
     missing = []
     normalized = {}
     for name, definition in definitions.items():
         value = params.get(name)
+        is_required = definition.get("required", False)
+        assignments = conditions.get(name, ())
+        if not is_required and any(_parameter_condition(exclusion, params) for exclusion in exclusions.get(name, [])):
+            continue
         if value is not None and (not isinstance(value, str) or value.strip()):
-            normalized[name] = value
+            if is_required or not _parameter_is_inapplicable(definition.get("description"), assignments, params):
+                normalized[name] = value
             continue
 
-        condition = _parameter_condition(definition.get("description"), params)
-        if definition.get("required", False):
+        condition = _parameter_condition(assignments, params)
+        if is_required:
             if value == "" and condition is False:
                 normalized[name] = value
             else:
@@ -216,9 +228,9 @@ class AnySearchWebSearch(_AnySearchComponent):
         :param query: Nonblank search text.
         :param top_k: Maximum results per query, between 1 and 10. Defaults to the instance setting.
         :param tag: Current vertical tag from `AnySearchDiscovery`. Omit for general search.
-        :param params: Vertical parameters checked against the live catalog's required flags and explicit
-            `Required when key=value` clauses. A required field proven inapplicable accepts an empty string.
-            Blank optional fields are omitted. Consult the catalog descriptions for other conditions.
+        :param params: Vertical parameters checked against required flags and supported applicability clauses
+            from the live catalog. Use an empty string for a required field with a known unmet condition.
+            Blank and explicitly inapplicable optional fields are omitted. Consult the catalog for other rules.
         :param zone: AnySearch search region, such as `intl`.
         :param language: Preferred result language, such as `en`.
         :returns: A dictionary containing `documents` and valid source URL `links`.
@@ -249,9 +261,9 @@ class AnySearchWebSearch(_AnySearchComponent):
         :param query: Nonblank search text.
         :param top_k: Maximum results per query, between 1 and 10. Defaults to the instance setting.
         :param tag: Current vertical tag from `AnySearchDiscovery`. Omit for general search.
-        :param params: Vertical parameters checked against the live catalog's required flags and explicit
-            `Required when key=value` clauses. A required field proven inapplicable accepts an empty string.
-            Blank optional fields are omitted. Consult the catalog descriptions for other conditions.
+        :param params: Vertical parameters checked against required flags and supported applicability clauses
+            from the live catalog. Use an empty string for a required field with a known unmet condition.
+            Blank and explicitly inapplicable optional fields are omitted. Consult the catalog for other rules.
         :param zone: AnySearch search region, such as `intl`.
         :param language: Preferred result language, such as `en`.
         :returns: A dictionary containing `documents` and valid source URL `links`.

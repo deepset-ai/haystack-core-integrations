@@ -70,10 +70,13 @@ def provider(monkeypatch) -> Iterator[list[tuple[str, str, dict]]]:
                                         "market": {"required": True},
                                         "type": {"required": True},
                                         "symbol": {"required": True},
+                                        "report_period": {"required": False},
                                         "date_range": {
                                             "required": False,
                                             "description": "Two inclusive dates YYYY-MM-DD..YYYY-MM-DD, no open ends. "
-                                            "Required only for US regulatory_filing by filing date.",
+                                            "Required only for US regulatory_filing by filing date; omit report_period "
+                                            "there. Invalid for CN holder, all other market/types, fiscal "
+                                            "report-period selection and current fund_holding snapshots.",
                                         },
                                         "document_type": {
                                             "required": False,
@@ -181,10 +184,10 @@ def test_rejects_missing_required_field_before_search(provider):
     assert provider == [("GET", "/v1/sub-domains?domain=code", {})]
 
 
-@pytest.mark.parametrize("field", ["document_type", "symbol"])
+@pytest.mark.parametrize("field", ["document_type", "date_range", "symbol"])
 def test_filing_search_rejects_missing_applicable_filter(provider, field):
     params = _FILING_SEARCH["params"].copy()
-    if field == "document_type":
+    if field != "symbol":
         del params[field]
     else:
         params[field] = ""
@@ -193,15 +196,18 @@ def test_filing_search_rejects_missing_applicable_filter(provider, field):
     assert provider == [("GET", "/v1/sub-domains?domain=finance", {})]
 
 
-def test_filing_type_is_optional_for_overview(provider):
-    params = {"market": "US", "type": "overview", "symbol": "AAPL", "document_type": ""}
+def test_search_omits_inapplicable_filing_filters_for_overview(provider):
+    params = {**_FILING_SEARCH["params"], "type": "overview"}
     AnySearchWebSearch(api_key=None).run(**{**_FILING_SEARCH, "params": params})
     _, _, payload = provider[-1]
     assert payload["params"] == {"market": "US", "type": "overview", "symbol": "AAPL"}
 
 
 def test_serialized_pipeline_extracts_filing_url_from_metadata(provider):
-    result = _pipeline().run({"search": _FILING_SEARCH}, include_outputs_from={"search"})
+    search = {**_FILING_SEARCH, "params": {**_FILING_SEARCH["params"], "report_period": "2024"}}
+    result = _pipeline().run({"search": search}, include_outputs_from={"search"})
+    (request,) = [body for method, path, body in provider if method == "POST" and path == "/v1/search"]
+    assert request["params"] == _FILING_SEARCH["params"]
     assert result["search"]["links"] == [_FILING_URL]
     assert result["search"]["documents"][0].meta == {
         "title": "Apple 10-K",
@@ -235,12 +241,17 @@ async def test_batch_reuses_catalog_and_skips_invalid_search(provider, async_bat
 @pytest.mark.parametrize("async_batch", [False, True])
 async def test_batch_uses_filing_url_and_rejects_blank_required_filter(provider, async_batch):
     batch = AnySearchBatchSearch(api_key=None)
-    invalid = {**_FILING_SEARCH, "params": {**_FILING_SEARCH["params"], "document_type": ""}}
-    queries = [invalid, _FILING_SEARCH]
+    blank_form = {**_FILING_SEARCH, "params": {**_FILING_SEARCH["params"], "document_type": ""}}
+    missing_date = {
+        **_FILING_SEARCH,
+        "params": {k: v for k, v in _FILING_SEARCH["params"].items() if k != "date_range"},
+    }
+    queries = [blank_form, _FILING_SEARCH, missing_date]
     result = await batch.run_async(queries) if async_batch else batch.run(queries)
 
-    rejected, accepted = result["results"]
-    assert "document_type" in rejected["error"]
+    rejected_form, accepted, rejected_date = result["results"]
+    assert "document_type" in rejected_form["error"]
+    assert "date_range" in rejected_date["error"]
     assert accepted["links"] == [_FILING_URL]
     assert accepted["documents"][0].meta["url"] == _FILING_URL
     assert [body["params"] for method, _, body in provider if method == "POST"] == [_FILING_SEARCH["params"]]

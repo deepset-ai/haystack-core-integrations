@@ -10,7 +10,14 @@ from haystack import component
 
 from haystack_integrations.common.anysearch._client import AnySearchError, _AnySearchComponent
 
-_REQUIRED_WHEN = re.compile(r"Required when ([\w-]+=[\w-]+(?:,\s*[\w-]+=[\w-]+)*)")
+_REQUIRED_WHEN = re.compile(r"^Required when ([\w-]+=[\w-]+(?:,\s*[\w-]+=[\w-]+)*):")
+_REQUIRED_ONLY_FOR = re.compile(
+    r"(?:^|\. )Required only for ([\w-]+(?: [\w-]+)+) by [^.;]+(?:; omit ([\w-]+) there\.)?"
+)
+_OMIT_OTHER_VALUES = re.compile(r"\bOmit for every other ([\w-]+)\.")
+_INVALID_OTHER_COMBINATIONS = re.compile(r"\bInvalid for [^.]*\ball other market/types\b")
+
+_Assignments = tuple[tuple[str, str], ...]
 
 
 class _Catalog(TypedDict):
@@ -67,24 +74,59 @@ def _vertical_parameters(catalog: dict[str, Any], tag: str) -> dict[str, dict[st
     raise ValueError(msg)
 
 
-def _parameter_condition(description: Any, params: dict[str, Any]) -> bool | None:
-    # The catalog has no structured conditions. Recognize its explicit "Required when key=value,...:" form.
-    if not isinstance(description, str):
-        return None
-    clause, separator, _ = description.partition(":")
-    match = _REQUIRED_WHEN.fullmatch(clause) if separator else None
-    if match is None:
+def _parameter_conditions(
+    definitions: dict[str, dict[str, Any]],
+) -> tuple[dict[str, _Assignments], dict[str, list[_Assignments]]]:
+    conditions = {}
+    exclusions: dict[str, list[_Assignments]] = {}
+    descriptions = {
+        name: description
+        for name, definition in definitions.items()
+        if isinstance(description := definition.get("description"), str)
+    }
+    for name, description in descriptions.items():
+        if match := _REQUIRED_WHEN.match(description):
+            assignments = (assignment.strip().partition("=") for assignment in match[1].split(","))
+            condition = tuple((key, value) for key, _, value in assignments)
+            if all(key in definitions for key, _ in condition):
+                conditions[name] = condition
+
+    # Resolve a value-only clause only when the same live capability names one unique matching combination.
+    explicit = set(conditions.values())
+    for name, description in descriptions.items():
+        if name in conditions or not (match := _REQUIRED_ONLY_FOR.search(description)):
+            continue
+        values = tuple(match[1].split())
+        matching = {condition for condition in explicit if tuple(value for _, value in condition) == values}
+        if len(matching) == 1:
+            condition = matching.pop()
+            conditions[name] = condition
+            if match[2] in definitions:
+                exclusions.setdefault(match[2], []).append(condition)
+    return conditions, exclusions
+
+
+def _parameter_condition(assignments: _Assignments, params: dict[str, Any]) -> bool | None:
+    if not assignments:
         return None
 
     unresolved = False
-    for assignment in match[1].split(","):
-        key, _, expected = assignment.strip().partition("=")
+    for key, expected in assignments:
         actual = params.get(key)
         if not isinstance(actual, str) or not actual.strip():
             unresolved = True
         elif actual != expected:
             return False
     return None if unresolved else True
+
+
+def _parameter_is_inapplicable(description: Any, assignments: _Assignments, params: dict[str, Any]) -> bool:
+    if not assignments or not isinstance(description, str):
+        return False
+    if match := _OMIT_OTHER_VALUES.search(description):
+        relevant = tuple((key, value) for key, value in assignments if key == match[1])
+        return _parameter_condition(relevant, params) is False
+    return bool(_INVALID_OTHER_COMBINATIONS.search(description)) and _parameter_condition(assignments, params) is False
 
 
 @component

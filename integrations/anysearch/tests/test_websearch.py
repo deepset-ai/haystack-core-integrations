@@ -75,3 +75,35 @@ def test_vertical_search_uses_changed_requirements(monkeypatch):
     with pytest.raises(ValueError, match=r"Missing required AnySearch parameters.*library"):
         search.run("test", tag="code.doc")
     assert calls == ["GET", "POST", "GET"]
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_linked_requirement_uses_live_parameter_names(monkeypatch, ambiguous):
+    definitions = {
+        "region": {"required": True},
+        "category": {"required": True},
+        "selection": {"description": "Required when region=US,category=archive: select a collection."},
+        "window": {"description": "Required only for US archive by publication date."},
+    }
+    if ambiguous:
+        definitions["other_region"] = {"required": True}
+        definitions["other_filter"] = {"description": "Required when other_region=US,category=archive: another rule."}
+    tag = "library.records"
+    catalog = {"domains": [{"domain": "library", "sub_domains": [{"sub_domain": tag, "params": definitions}]}]}
+    methods = []
+
+    def request(**kwargs):
+        methods.append(kwargs["method"])
+        data = catalog if kwargs["method"] == "GET" else {"results": []}
+        return httpx.Response(200, json={"code": 0, "data": data})
+
+    monkeypatch.setattr(_client, "request_with_retry", request)
+    params = {"region": "US", "category": "archive", "selection": "public"}
+    search = AnySearchWebSearch(api_key=None)
+    if ambiguous:
+        search.run("records", tag=tag, params={**params, "other_region": "CA"})
+        assert methods == ["GET", "POST"]
+    else:
+        with pytest.raises(ValueError, match=r"Missing required AnySearch parameters.*window"):
+            search.run("records", tag=tag, params=params)
+        assert methods == ["GET"]
