@@ -13,6 +13,7 @@ from haystack.core.pipeline import Pipeline
 from haystack.dataclasses import ChatMessage
 from haystack.tools.errors import ToolInvocationError
 from haystack.tools.from_function import tool
+from mcp import types
 
 from haystack_integrations.tools.mcp import (
     MCPTool,
@@ -38,6 +39,11 @@ from .mcp_servers_fixtures import calculator_mcp, echo_mcp, image_mcp, state_cal
 def simple_haystack_tool(name: str) -> str:
     """A simple Haystack tool for comparison."""
     return f"Hello, {name}!"
+
+
+def _tools_page(*names: str, next_cursor: str | None = None) -> types.ListToolsResult:
+    tools = [{"name": name, "inputSchema": {"type": "object"}} for name in names]
+    return types.ListToolsResult.model_validate({"tools": tools, "nextCursor": next_cursor})
 
 
 # from https://modelcontextprotocol.io/specification/draft/server/tools#output-schema
@@ -466,6 +472,43 @@ class TestMCPTool:
             mock_enter.side_effect = RuntimeError("boom")
             with pytest.raises(MCPConnectionError, match="Failed to connect to ctx"):
                 await client._initialize_session_with_transport((MagicMock(), MagicMock()), "ctx")
+
+    @pytest.mark.asyncio
+    async def test_initialize_session_follows_next_cursor_across_pages(self):
+        session = AsyncMock()
+        session.__aenter__.return_value = session
+        session.list_tools.side_effect = [
+            _tools_page("add", next_cursor="page-2"),
+            _tools_page("subtract", next_cursor="page-3"),
+            _tools_page("echo"),
+        ]
+        client = StdioClient(command="echo")
+
+        with patch("haystack_integrations.tools.mcp.mcp_tool.ClientSession", return_value=session):
+            tools = await client._initialize_session_with_transport((MagicMock(), MagicMock()), "ctx")
+
+        assert [tool.name for tool in tools] == ["add", "subtract", "echo"]
+        assert [call.kwargs["params"].cursor for call in session.list_tools.call_args_list[1:]] == ["page-2", "page-3"]
+
+    @pytest.mark.asyncio
+    async def test_initialize_session_stops_at_the_tool_list_page_cap(self):
+        session = AsyncMock()
+        session.__aenter__.return_value = session
+        session.list_tools.side_effect = [
+            _tools_page("add", next_cursor="page-2"),
+            _tools_page("subtract", next_cursor="page-3"),
+            _tools_page("echo"),
+        ]
+        client = StdioClient(command="echo")
+
+        with (
+            patch("haystack_integrations.tools.mcp.mcp_tool.ClientSession", return_value=session),
+            patch("haystack_integrations.tools.mcp.mcp_tool._MAX_TOOL_LIST_PAGES", 2),
+        ):
+            tools = await client._initialize_session_with_transport((MagicMock(), MagicMock()), "ctx")
+
+        assert [tool.name for tool in tools] == ["add", "subtract"]
+        assert session.list_tools.call_count == 2
 
     def test_mcp_tool_eager_connect_surfaces_exception_group_inner_message(self):
         server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)

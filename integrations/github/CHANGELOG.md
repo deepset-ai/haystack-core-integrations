@@ -1,5 +1,19 @@
 # Changelog
 
+## [integrations/github-v4.0.2] - 2026-12-18
+
+### 🐛 Bug Fixes
+
+- *(github)* Keep an empty file empty in GitHubRepoViewer (#4468)
+
+
+## [integrations/github-v4.0.1] - 2026-12-18
+
+### 🐛 Bug Fixes
+
+- *(github)* Fetch all issue comment pages (#4502)
+
+
 ## [integrations/github-v4.0.0] - 2026-12-10
 
 ### 🐛 Bug Fixes

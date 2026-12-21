@@ -137,6 +137,9 @@ def _parse_logical_condition(condition: dict[str, Any]) -> dict[str, Any]:
     if operator not in OPERATORS:
         msg = f"Unknown operator {operator}"
         raise ChromaDocumentStoreFilterError(msg)
+    # Chroma requires at least two expressions in `$and`/`$or`; a single condition is the same filter on its own.
+    if len(conditions) == 1:
+        return conditions[0]
     return {OPERATORS[operator]: conditions}
 
 

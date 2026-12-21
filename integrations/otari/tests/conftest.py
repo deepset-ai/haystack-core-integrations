@@ -18,6 +18,11 @@ requires_api_key = pytest.mark.skipif(
 
 
 @pytest.fixture(autouse=True)
+def clear_otari_base_url(monkeypatch):
+    monkeypatch.delenv("OTARI_BASE_URL", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def allow_deserialization_of_test_modules(monkeypatch):
     """
     haystack-ai >= 3.0 refuses to deserialize classes and callables from modules outside its

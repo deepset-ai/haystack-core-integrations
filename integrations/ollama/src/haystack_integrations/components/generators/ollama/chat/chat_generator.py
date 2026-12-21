@@ -1,4 +1,5 @@
 import inspect
+import itertools
 import json
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import replace
@@ -63,7 +64,38 @@ def _is_retryable_exception(exc: BaseException) -> bool:
         return exc.status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (
             HTTP_STATUS_SERVER_ERROR_MIN <= exc.status_code < HTTP_STATUS_SERVER_ERROR_MAX_EXCLUSIVE
         )
-    return isinstance(exc, (ConnectionError, TimeoutError, httpx.TimeoutException))
+    # ollama turns `httpx.ConnectError` into `ConnectionError` only for non-streaming requests
+    return isinstance(exc, (ConnectionError, TimeoutError, httpx.TimeoutException, httpx.ConnectError))
+
+
+def _start_stream(stream: Iterator[ChatResponse]) -> Iterator[ChatResponse]:
+    """
+    Send the streaming request by reading its first chunk, and return the whole stream.
+
+    ollama only sends a streaming request once the returned iterator is first advanced, so reading the first chunk
+    here makes request failures raise where they can be retried.
+    """
+    first_chunk = next(stream, None)
+    return stream if first_chunk is None else itertools.chain([first_chunk], stream)
+
+
+async def _start_stream_async(stream: AsyncIterator[ChatResponse]) -> AsyncIterator[ChatResponse]:
+    """
+    Send the streaming request by reading its first chunk, and return the whole stream.
+
+    Async counterpart of `_start_stream`.
+    """
+    try:
+        first_chunk = await anext(stream)
+    except StopAsyncIteration:
+        return stream
+
+    async def _whole_stream() -> AsyncIterator[ChatResponse]:
+        yield first_chunk
+        async for chunk in stream:
+            yield chunk
+
+    return _whole_stream()
 
 
 def _convert_chatmessage_to_ollama_format(message: ChatMessage) -> dict[str, Any]:
@@ -131,6 +163,7 @@ def _convert_ollama_meta_to_openai_format(input_response_dict: dict) -> dict[str
     """
     Map Ollama metadata keys onto the OpenAI-compatible names Haystack expects.
 
+    Only build `usage` when both token counts are available. Otherwise, keep any reported count in the Ollama metadata.
     All fields that are not part of the OpenAI metadata are left unchanged in the returned dict.
 
     Example Ollama metadata:
@@ -169,7 +202,7 @@ def _convert_ollama_meta_to_openai_format(input_response_dict: dict) -> dict[str
         meta["finish_reason"] = FINISH_REASON_MAPPING.get(meta.pop("done_reason") or "")
     if "created_at" in meta:
         meta["completion_start_time"] = meta.pop("created_at")
-    if "eval_count" in meta and "prompt_eval_count" in meta:
+    if meta.get("eval_count") is not None and meta.get("prompt_eval_count") is not None:
         eval_count = meta.pop("eval_count")
         prompt_eval_count = meta.pop("prompt_eval_count")
         meta["usage"] = {
@@ -588,7 +621,7 @@ class OllamaChatGenerator:
         generation_kwargs: dict[str, Any],
     ) -> ChatResponse | Iterator[ChatResponse]:
         assert self._client is not None  # noqa: S101
-        return self._client.chat(
+        response = self._client.chat(
             model=self.model,
             messages=messages,
             tools=tools,
@@ -598,6 +631,8 @@ class OllamaChatGenerator:
             format=self.response_format,
             think=self.think,
         )
+        # Failures after the first chunk are not retried: its chunks may already have reached the callback.
+        return _start_stream(response) if isinstance(response, Iterator) else response
 
     @retry(
         reraise=True,
@@ -614,7 +649,7 @@ class OllamaChatGenerator:
         generation_kwargs: dict[str, Any],
     ) -> ChatResponse | AsyncIterator[ChatResponse]:
         assert self._async_client is not None  # noqa: S101
-        return await self._async_client.chat(
+        response = await self._async_client.chat(
             model=self.model,
             messages=messages,
             tools=tools,
@@ -624,6 +659,8 @@ class OllamaChatGenerator:
             format=self.response_format,
             think=self.think,
         )
+        # Failures after the first chunk are not retried: its chunks may already have reached the callback.
+        return await _start_stream_async(response) if isinstance(response, AsyncIterator) else response
 
     @component.output_types(replies=list[ChatMessage])
     def run(

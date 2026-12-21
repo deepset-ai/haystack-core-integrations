@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from haystack.dataclasses import ChatMessage, ChatRole, StreamingChunk
@@ -24,7 +24,10 @@ def mock_async_chat_completion():
     with patch(
         "openai.resources.chat.completions.AsyncCompletions.create", new_callable=AsyncMock
     ) as mock_chat_completion_create:
-        mock_chat_completion_create.return_value = ChatCompletion(
+        response = Mock()
+        mock_chat_completion_create.return_value = response
+        response.headers = {}
+        response.parse.return_value = ChatCompletion(
             id="foo",
             model="gpt-6.1-terra",
             object="chat.completion",
@@ -66,6 +69,7 @@ class TestOtariChatGeneratorAsync:
         assert kwargs["model"] == DEFAULT_MODEL
         assert kwargs["max_tokens"] == 10
         assert kwargs["temperature"] == 0.5
+        assert "stream_options" not in kwargs
 
         assert len(response["replies"]) == 1
         reply = response["replies"][0]
@@ -135,6 +139,7 @@ class TestOtariChatGeneratorAsync:
         tool_message = results["replies"][0]
         assert ChatMessage.is_from(tool_message, ChatRole.ASSISTANT)
         assert tool_message.meta["finish_reason"] == "tool_calls"
+        assert tool_message.meta["usage"]["total_tokens"] > 0
         tool_call = tool_message.tool_call
         assert tool_call.id
         assert tool_call.tool_name == "weather"

@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/whisper-v3.0.0] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- *(whisper)* [**breaking**] Store audio paths as strings in document metadata (#4479)
+
+
 ## [integrations/whisper-v2.0.0] - 2026-10-16
 
 ### 🧹 Chores

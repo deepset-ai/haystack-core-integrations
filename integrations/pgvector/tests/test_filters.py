@@ -9,8 +9,7 @@ import pytest
 from haystack.dataclasses.document import Document
 from haystack.testing.document_store import FilterDocumentsTest
 from psycopg.adapt import PyFormat, Transformer
-from psycopg.sql import SQL, Composed
-from psycopg.sql import Literal as SQLLiteral
+from psycopg.sql import Composed
 from psycopg.types.json import Jsonb
 
 from haystack_integrations.document_stores.pgvector.filters import (
@@ -278,20 +277,117 @@ class TestFilters(FilterDocumentsTest):
         )
         assert {doc.content for doc in result} == {"array meta"}
 
+    @pytest.fixture
+    def nested_meta_docs(self) -> list[Document]:
+        return [
+            Document(
+                id="ana",
+                content="ana",
+                meta={"author": {"team": "search", "level": 3, "tags": ["lead"], "info": {"city": "Berlin"}}},
+            ),
+            Document(id="bo", content="bo", meta={"author": {"team": "infra", "level": 1}}),
+            Document(id="empty", content="empty", meta={"author": {}}),
+            Document(id="none", content="none", meta={"author": None}),
+            Document(id="string", content="string", meta={"author": "carla"}),
+            Document(id="list", content="list", meta={"author": [{"team": "search"}]}),
+            Document(id="missing", content="missing", meta={"other": 1}),
+        ]
+
+    @pytest.mark.parametrize(
+        ("filters", "expected_ids"),
+        [
+            ({"field": "meta.author.team", "operator": "==", "value": "search"}, {"ana"}),
+            (
+                {"field": "meta.author.team", "operator": "!=", "value": "search"},
+                {"bo", "empty", "none", "string", "list", "missing"},
+            ),
+            ({"field": "meta.author.team", "operator": "in", "value": ["search", "infra"]}, {"ana", "bo"}),
+            (
+                {"field": "meta.author.team", "operator": "not in", "value": ["search", "infra"]},
+                {"empty", "none", "string", "list", "missing"},
+            ),
+            ({"field": "meta.author.level", "operator": ">", "value": 2}, {"ana"}),
+            ({"field": "meta.author.info.city", "operator": "==", "value": "Berlin"}, {"ana"}),
+            (
+                {"field": "meta.author.team", "operator": "==", "value": None},
+                {"empty", "none", "string", "list", "missing"},
+            ),
+            ({"field": "meta.author.tags", "operator": "array_contains", "value": ["lead"]}, {"ana"}),
+            (
+                {
+                    "operator": "AND",
+                    "conditions": [
+                        {"field": "meta.author.team", "operator": "==", "value": "infra"},
+                        {"field": "meta.author.level", "operator": "<", "value": 2},
+                    ],
+                },
+                {"bo"},
+            ),
+        ],
+        ids=["eq", "ne", "in", "not_in", "gt", "three_levels", "eq_none", "array_contains", "and"],
+    )
+    def test_nested_meta_filters(self, document_store, nested_meta_docs, filters, expected_ids):
+        document_store.write_documents(nested_meta_docs)
+
+        result = document_store.filter_documents(filters=filters)
+
+        assert {doc.id for doc in result} == expected_ids
+
+    def test_nested_meta_delete_by_filter(self, document_store, nested_meta_docs):
+        document_store.write_documents(nested_meta_docs)
+
+        deleted = document_store.delete_by_filter(
+            filters={"field": "meta.author.team", "operator": "!=", "value": "search"}
+        )
+
+        assert deleted == 6
+        assert [doc.id for doc in document_store.filter_documents()] == ["ana"]
+
 
 def test_treat_meta_field():
-    cast_numeric = SQL("(") + SQL("meta->>") + SQLLiteral("number") + SQL(")::numeric")
-    no_cast_name = SQL("meta->>") + SQLLiteral("name")
-    cast_boolean = SQL("(") + SQL("meta->>") + SQLLiteral("bool") + SQL(")::boolean")
+    cast_numeric = "(meta->>'number')::numeric"
+    no_cast_name = "meta->>'name'"
+    cast_boolean = "(meta->>'bool')::boolean"
 
-    assert _treat_meta_field(field="meta.number", value=9) == cast_numeric
-    assert _treat_meta_field(field="meta.number", value=[1, 2, 3]) == cast_numeric
-    assert _treat_meta_field(field="meta.name", value="my_name") == no_cast_name
-    assert _treat_meta_field(field="meta.name", value=["my_name"]) == no_cast_name
-    assert _treat_meta_field(field="meta.number", value=1.1) == cast_numeric
-    assert _treat_meta_field(field="meta.number", value=[1.1, 2.2]) == cast_numeric
-    assert _treat_meta_field(field="meta.bool", value=True) == cast_boolean
-    assert _treat_meta_field(field="meta.bool", value=[True, False]) == cast_boolean
+    assert _render(_treat_meta_field(field="meta.number", value=9)) == cast_numeric
+    assert _render(_treat_meta_field(field="meta.number", value=[1, 2, 3])) == cast_numeric
+    assert _render(_treat_meta_field(field="meta.name", value="my_name")) == no_cast_name
+    assert _render(_treat_meta_field(field="meta.name", value=["my_name"])) == no_cast_name
+    assert _render(_treat_meta_field(field="meta.number", value=1.1)) == cast_numeric
+    assert _render(_treat_meta_field(field="meta.number", value=[1.1, 2.2])) == cast_numeric
+    assert _render(_treat_meta_field(field="meta.bool", value=True)) == cast_boolean
+    assert _render(_treat_meta_field(field="meta.bool", value=[True, False])) == cast_boolean
+
+
+def test_treat_meta_field_sql_injection_is_safely_escaped():
+    # SQL injection attempts are safely escaped by SQLLiteral rather than rejected
+    result = _treat_meta_field(field="meta.name' OR 1=1 --", value="x")
+    assert isinstance(result, Composed)
+    assert _render(result) == "meta->>'name'' OR 1=1 --'"
+
+
+def test_treat_meta_field_resolves_nested_keys():
+    assert _render(_treat_meta_field(field="meta.author.team", value="search")) == "meta->'author'->>'team'"
+    assert (
+        _render(_treat_meta_field(field="meta.author.info.level", value=3))
+        == "(meta->'author'->'info'->>'level')::numeric"
+    )
+    assert _render(_treat_meta_field_as_jsonb(field="meta.author.tags")) == "meta->'author'->'tags'"
+
+
+def test_treat_meta_field_nested_sql_injection_is_safely_escaped():
+    assert _render(_treat_meta_field(field="meta.a' OR 1=1 --.b", value="x")) == "meta->'a'' OR 1=1 --'->>'b'"
+
+
+def test_treat_meta_field_as_jsonb():
+    # array operators access the meta value as JSONB (->) without a cast, unlike _treat_meta_field (->>)
+    assert _render(_treat_meta_field_as_jsonb(field="meta.tags")) == "meta->'tags'"
+
+
+def test_treat_meta_field_as_jsonb_sql_injection_is_safely_escaped():
+    result = _treat_meta_field_as_jsonb(field="meta.tags' OR 1=1 --")
+    assert isinstance(result, Composed)
+    assert _render(result) == "meta->'tags'' OR 1=1 --'"
 
 
 @pytest.mark.parametrize("operator", ["in", "not in"])
@@ -309,24 +405,6 @@ def test_in_boolean_list_is_not_converted_to_numeric():
     filters = {"field": "meta.flag", "operator": "in", "value": [True, False]}
     _, params = _convert_filters_to_where_clause_and_params(filters)
     assert params == ([[True, False]],)
-
-
-def test_treat_meta_field_sql_injection_is_safely_escaped():
-    # SQL injection attempts are safely escaped by SQLLiteral rather than rejected
-    result = _treat_meta_field(field="meta.name' OR 1=1 --", value="x")
-    assert isinstance(result, Composed)
-    assert result == SQL("meta->>") + SQLLiteral("name' OR 1=1 --")
-
-
-def test_treat_meta_field_as_jsonb():
-    # array operators access the meta value as JSONB (->) without a cast, unlike _treat_meta_field (->>)
-    assert _treat_meta_field_as_jsonb(field="meta.tags") == SQL("meta->") + SQLLiteral("tags")
-
-
-def test_treat_meta_field_as_jsonb_sql_injection_is_safely_escaped():
-    result = _treat_meta_field_as_jsonb(field="meta.tags' OR 1=1 --")
-    assert isinstance(result, Composed)
-    assert result == SQL("meta->") + SQLLiteral("tags' OR 1=1 --")
 
 
 def test_array_contains_condition():
