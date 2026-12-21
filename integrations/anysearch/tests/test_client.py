@@ -86,3 +86,33 @@ def test_blank_key_omits_auth(monkeypatch):
 
     monkeypatch.setattr(_client, "request_with_retry", request)
     AnySearchWebSearch().run("test")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_request", [False, True])
+@pytest.mark.parametrize(
+    ("status", "header", "retry_after"),
+    [(429, "30", "30"), (503, "Sunday, 06-Nov-94 08:49:37 GMT", "Sun, 06 Nov 1994 08:49:37 GMT")],
+)
+async def test_retry_after_is_returned_without_retry(monkeypatch, async_request, status, header, retry_after):
+    requests = []
+    client_type = httpx.AsyncClient if async_request else httpx.Client
+
+    def request(req):
+        requests.append(req)
+        return httpx.Response(status, headers={"Retry-After": header, "X-Request-ID": "retry-id"})
+
+    def create_client():
+        return client_type(transport=httpx.MockTransport(request))
+
+    monkeypatch.setattr(httpx, client_type.__name__, create_client)
+    search = AnySearchWebSearch(api_key=None, max_retries=1)
+    with pytest.raises(AnySearchError) as caught:
+        if async_request:
+            await search.run_async("test")
+        else:
+            search.run("test")
+    assert len(requests) == 1
+    assert caught.value.status_code == status
+    assert caught.value.request_id == "retry-id"
+    assert caught.value.retry_after == retry_after

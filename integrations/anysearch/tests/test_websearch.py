@@ -9,8 +9,15 @@ from haystack_integrations.common.anysearch import _client
 from haystack_integrations.components.websearch.anysearch import AnySearchWebSearch
 
 
-@pytest.mark.parametrize("unusable", [{"finalLink": "file:///tmp/other"}, "{broken", "[]"])
-def test_general_search_maps_request_and_results(monkeypatch, unusable):
+@pytest.mark.parametrize(
+    ("unusable", "invalid_primary"),
+    [
+        ({"finalLink": "file:///tmp/other"}, "https://example.com:bad/filing"),
+        ("{broken", "https://bad host/filing"),
+        ("[]", "https://example.com/first\nsecond"),
+    ],
+)
+def test_general_search_maps_request_and_results(monkeypatch, unusable, invalid_primary):
     monkeypatch.delenv("ANYSEARCH_API_KEY", raising=False)
     alternate = {"finalLink": "https://example.com/alternate"}
     filing = {"finalLink": "https://example.com/filing"}
@@ -35,7 +42,7 @@ def test_general_search_maps_request_and_results(monkeypatch, unusable):
                             "metadata": alternate,
                         },
                         {"title": "Other", "url": "https://[bad", "snippet": "A snippet", "metadata": unusable},
-                        {"title": "Filing", "url": "", "metadata": filing},
+                        {"title": "Filing", "url": invalid_primary, "metadata": filing},
                     ]
                 },
             },
