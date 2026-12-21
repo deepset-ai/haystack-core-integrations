@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2022-present deepset GmbH <info@deepset.ai>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+import httpx
+
+from haystack_integrations.common.anysearch import _client
+from haystack_integrations.components.websearch.anysearch import AnySearchWebSearch
+
+
+def test_general_search_maps_request_and_results(monkeypatch):
+    monkeypatch.delenv("ANYSEARCH_API_KEY", raising=False)
+
+    def request(**kwargs):
+        assert kwargs["url"] == "https://api.anysearch.com/v1/search"
+        assert kwargs["method"] == "POST"
+        assert kwargs["attempts"] == 1
+        assert kwargs["json"] == {"query": "Haystack pipelines", "max_results": 2}
+        assert "Authorization" not in kwargs["headers"]
+        assert kwargs["headers"]["X-Anysearch-Client"].startswith("haystack/")
+        return httpx.Response(
+            200,
+            json={
+                "code": 0,
+                "data": {
+                    "results": [
+                        {"title": "Pipelines", "url": "https://example.com/docs", "content": "Full text"},
+                        {"title": "Other", "url": "https://[bad", "content": "", "snippet": "A snippet"},
+                    ]
+                },
+            },
+        )
+
+    monkeypatch.setattr(_client, "request_with_retry", request)
+    result = AnySearchWebSearch().run(query="Haystack pipelines", top_k=2)
+
+    assert result["links"] == ["https://example.com/docs"]
+    assert [doc.content for doc in result["documents"]] == ["Full text", "A snippet"]
+    assert result["documents"][0].meta == {"title": "Pipelines", "url": "https://example.com/docs"}
+    assert result["documents"][1].meta == {"title": "Other"}
