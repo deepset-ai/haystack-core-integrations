@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import json
 from typing import Any, NotRequired
 
 from haystack import Document, component
@@ -136,6 +137,15 @@ def _search_result(data: dict[str, Any], top_k: int) -> _SearchResult:
         content = result.get("content") or result.get("snippet")
         title = result.get("title")
         url = result.get("url")
+        if not _is_http_url(url):
+            metadata = result.get("metadata")
+            if isinstance(metadata, str):
+                try:
+                    metadata = json.loads(metadata)
+                except (ValueError, RecursionError):
+                    metadata = None
+            if isinstance(metadata, dict):
+                url = metadata.get("finalLink")
         meta: dict[str, Any] = {"title": title if isinstance(title, str) else ""}
         if _is_http_url(url):
             meta["url"] = url
