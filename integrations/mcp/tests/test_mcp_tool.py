@@ -231,32 +231,31 @@ class TestMCPTool:
         tool_dict = tool.to_dict()
 
         # Verify serialization format
-        assert tool_dict["type"] == "haystack_integrations.tools.mcp.mcp_tool.MCPTool"
-        assert tool_dict["data"]["name"] == "add"
-        assert tool_dict["data"]["description"] == "Addition tool for serde testing"
-        assert tool_dict["data"]["server_info"]["type"] == "tests.mcp_memory_transport.InMemoryServerInfo"
-
         # MCP Tool does not preserve the parameters field, but recreates it from mcp server on re-initialization
-        # see below for more details
-        assert "parameters" not in tool_dict["data"]
+        assert tool_dict == {
+            "type": "haystack_integrations.tools.mcp.mcp_tool.MCPTool",
+            "data": {
+                "name": "add",
+                "description": "Addition tool for serde testing",
+                "server_info": server_info.to_dict(),
+                "connection_timeout": 30,
+                "invocation_timeout": 30,
+                "eager_connect": True,
+                "outputs_to_string": None,
+                "inputs_from_state": None,
+                "outputs_to_state": None,
+            },
+        }
 
         # Test deserialization (from_dict)
         new_tool = MCPTool.from_dict(tool_dict)
         mcp_tool_cleanup(new_tool)
 
-        assert new_tool.name == "add"
-        assert new_tool.description == "Addition tool for serde testing"
+        assert new_tool.to_dict() == tool_dict
 
         # Recreated parameters from mcp server on re-initialization
         assert new_tool.parameters is not None
-        assert new_tool.parameters == {
-            "properties": {"a": {"title": "A", "type": "integer"}, "b": {"title": "B", "type": "integer"}},
-            "required": ["a", "b"],
-            "title": "addArguments",
-            "type": "object",
-        }
-
-        assert isinstance(new_tool._server_info, InMemoryServerInfo)
+        assert new_tool.parameters == tool.parameters
 
     def test_mcp_tool_state_mapping_parameters(self, mcp_tool_cleanup):
         """Test that MCPTool correctly initializes with state-mapping parameters."""
