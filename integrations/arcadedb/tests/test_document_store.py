@@ -702,6 +702,28 @@ class TestArcadeDBDocumentStore(
         assert values == []
         assert total == 0
 
+    @pytest.mark.parametrize(
+        "search_term,expected",
+        [
+            ("50%", ["50% off"]),
+            ("what?", ["what?"]),
+            ("\\", ["back\\slash"]),
+            ("PLAIN", ["plain"]),
+            ("15", [15, 150]),
+        ],
+    )
+    def test_get_metadata_field_unique_values_search_term_is_literal(
+        self, document_store: ArcadeDBDocumentStore, search_term: str, expected: list
+    ):
+        """% and ? in the search term match only themselves, not any text."""
+        values = ["50% off", "500 off", "what?", "whats", "back\\slash", "plain", 15, 150]
+        document_store.write_documents([Document(content=str(v), meta={"tag": v}) for v in values])
+
+        found, total = document_store.get_metadata_field_unique_values("tag", search_term=search_term)
+
+        assert found == expected
+        assert total == len(expected)
+
     def test_write_documents_none_embedding_is_zero_padded(self, document_store: ArcadeDBDocumentStore):
         """Documents written without an embedding get a zero vector of the correct dimension."""
         dim = document_store._embedding_dimension

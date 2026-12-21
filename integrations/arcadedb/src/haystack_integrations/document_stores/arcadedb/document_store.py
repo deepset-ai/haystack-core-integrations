@@ -659,8 +659,9 @@ class ArcadeDBDocumentStore:
             conditions.append(filters_where)
 
         if search_term:
-            search_val = _sql_str(f"%{search_term}%")
-            conditions.append(f"{field_ref} ILIKE {search_val}")
+            # ILIKE reads % and ? in the term as wildcards and has no working escape for a backslash,
+            # so the term is matched as a plain substring of the value's text instead
+            conditions.append(f"{field_ref}.asString().toLowerCase().indexOf({_sql_str(search_term.lower())}) > -1")
 
         where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
 
