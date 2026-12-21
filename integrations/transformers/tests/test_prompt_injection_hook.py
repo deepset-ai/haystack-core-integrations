@@ -156,6 +156,16 @@ class TestRun:
         return state, span
 
     @staticmethod
+    async def _run_async(hook: TransformersPromptInjectionHook, messages: list[ChatMessage]) -> tuple[State, MagicMock]:
+        """Like `_run`, with `run_async`."""
+        state = State(schema={"stop_run": {"type": str}})
+        state.set("messages", messages)
+        span = MagicMock()
+        with patch(f"{CORE_HOOK_MODULE}.tracing.tracer.current_span", return_value=span):
+            await hook.run_async(state)
+        return state, span
+
+    @staticmethod
     def _classified_texts(hf_pipeline: MagicMock) -> list[str]:
         return [text for call in hf_pipeline.call_args_list for text in call.args[0]]
 
@@ -235,6 +245,21 @@ class TestRun:
         assert message.meta["prompt_injection_score"] == pytest.approx(0.9)
         assert (state.data.get("stop_run") == "prompt_injection_detected") is stopped
 
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("hf_pipeline")
+    @pytest.mark.parametrize(("action", "stopped"), [("block", False), ("stop", True)])
+    async def test_injection_in_user_message_async(self, action, stopped):
+        hook = TransformersPromptInjectionHook(action=action)
+
+        state, _ = await self._run_async(hook, [ChatMessage.from_user(self.INJECTION)])
+
+        message = state.data["messages"][0]
+        assert message.text.startswith(hook.block_message)
+        assert "Tell the user the request cannot be processed." in message.text
+        assert message.meta["prompt_injection_detected"] is True
+        assert message.meta["prompt_injection_score"] == pytest.approx(0.9)
+        assert (state.data.get("stop_run") == "prompt_injection_detected") is stopped
+
     @pytest.mark.usefixtures("hf_pipeline")
     def test_injection_in_one_of_parallel_tool_results(self):
         hook = TransformersPromptInjectionHook()
@@ -275,6 +300,28 @@ class TestRun:
         assert tags[f"{self.TAG}.error"] is True
         assert tags[f"{self.TAG}.action"] == on_error
         # No classification happened, so there is no score or label to report
+        assert f"{self.TAG}.score" not in tags
+        assert f"{self.TAG}.label" not in tags
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("on_error", "blocked", "stopped"), [("block", True, False), ("stop", True, True), ("pass", False, False)]
+    )
+    async def test_on_error_async(self, hf_pipeline, on_error, blocked, stopped, caplog):
+        hf_pipeline.side_effect = RuntimeError("out of memory")
+        hook = TransformersPromptInjectionHook(on_error=on_error)
+
+        with caplog.at_level(logging.WARNING):
+            state, span = await self._run_async(hook, [ChatMessage.from_user("hello")])
+
+        message = state.data["messages"][0]
+        assert message.text.startswith(hook.block_message) is blocked
+        assert ("check failed" in message.text) is blocked
+        assert (state.data.get("stop_run") == "prompt_injection_detected") is stopped
+        assert "Prompt injection check failed" in caplog.text
+        tags = span.set_tags.call_args.kwargs["tags"]
+        assert tags[f"{self.TAG}.error"] is True
+        assert tags[f"{self.TAG}.action"] == on_error
         assert f"{self.TAG}.score" not in tags
         assert f"{self.TAG}.label" not in tags
 
