@@ -24,11 +24,9 @@ classifiers = [
 ]
 dependencies = [
   "haystack-ai>=2.22.0",
-  "hanlp>=2.1.1",
-  # the following pins can be removed once HanLP supports transformers 5
-  "transformers>=4.1.1,<5",
-  # tokenizers is a dependency of transformers. The following version is the first one which supports Python 3.14.
-  "tokenizers>=0.21.0",
+  "hanlp>=2.1.4",
+  # https://github.com/hankcs/HanLP/issues/1977
+  "torch<2.16",
 ]
 
 [project.urls]
