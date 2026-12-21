@@ -89,7 +89,7 @@ def test_live_keyless_pipeline_and_vertical_batch():
             {
                 "query": "How do I connect two Haystack pipeline components?",
                 "tag": code_vertical["sub_domain"],
-                "params": {"library": "deepset-ai/haystack"},
+                "params": {"library": "deepset-ai/haystack", "precision": ""},
                 "top_k": 1,
             },
             {
@@ -113,7 +113,8 @@ def test_live_keyless_pipeline_and_vertical_batch():
     assert any("fao.org/faostat" in link.lower() for link in agriculture["links"])
     assert "wheat" in agriculture["documents"][0].content.lower()
     assert not invalid["documents"]
-    assert "MISSING_REQUIRED_PARAMS" in invalid["error"]
+    assert "Missing required AnySearch parameters" in invalid["error"]
+    assert "item" in invalid["error"]
 
     logger.info(
         "Verified sources general={general} extracted_chars={characters} code={code} agriculture={agriculture}",

@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import httpx
+import pytest
 
 from haystack_integrations.common.anysearch import _client
 from haystack_integrations.components.websearch.anysearch import AnySearchWebSearch
@@ -38,3 +39,25 @@ def test_general_search_maps_request_and_results(monkeypatch):
     assert [doc.content for doc in result["documents"]] == ["Full text", "A snippet"]
     assert result["documents"][0].meta == {"title": "Pipelines", "url": "https://example.com/docs"}
     assert result["documents"][1].meta == {"title": "Other"}
+
+
+def test_vertical_search_uses_changed_requirements(monkeypatch):
+    schema = iter([False, True])
+    calls = []
+
+    def request(**kwargs):
+        calls.append(kwargs["method"])
+        if kwargs["method"] == "GET":
+            params = {"library": {"required": next(schema)}}
+            data = {"domains": [{"domain": "code", "sub_domains": [{"sub_domain": "code.doc", "params": params}]}]}
+        else:
+            assert "params" not in kwargs["json"]
+            data = {"results": []}
+        return httpx.Response(200, json={"code": 0, "data": data})
+
+    monkeypatch.setattr(_client, "request_with_retry", request)
+    search = AnySearchWebSearch()
+    assert search.run("test", tag="code.doc", params={"library": ""}) == {"documents": [], "links": []}
+    with pytest.raises(ValueError, match=r"Missing required AnySearch parameters.*library"):
+        search.run("test", tag="code.doc")
+    assert calls == ["GET", "POST", "GET"]

@@ -21,9 +21,10 @@ result = pipeline.run({"search": {"query": "Haystack Pipeline documentation site
 print(result["fetch"]["documents"])
 ```
 
-For vertical search, call `AnySearchDiscovery` to read the current tags and parameters, then pass the chosen tag and
-parameters to `AnySearchWebSearch`. For example, request the `code` domain, find `code.doc`, and use the `library`
-parameter to scope the search to a repository. `AnySearchBatchSearch` accepts one to five searches.
+For vertical search, use `AnySearchDiscovery` to browse available tags and their parameter descriptions. Search
+and batch search check the current catalog before dispatch. Required parameters must be present. Pass an explicit
+empty string only if the catalog describes a condition that makes a required parameter inapplicable. Blank optional
+parameters are omitted.
 
 ## Contributing
 

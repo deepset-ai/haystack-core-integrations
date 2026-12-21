@@ -12,7 +12,11 @@ from haystack import Pipeline
 
 from haystack_integrations.common.anysearch import _client
 from haystack_integrations.components.fetchers.anysearch import AnySearchFetcher
-from haystack_integrations.components.websearch.anysearch import AnySearchDiscovery, AnySearchWebSearch
+from haystack_integrations.components.websearch.anysearch import (
+    AnySearchBatchSearch,
+    AnySearchDiscovery,
+    AnySearchWebSearch,
+)
 
 _SOURCE_URL = "https://example.com/pipelines"
 
@@ -35,6 +39,7 @@ def provider(monkeypatch) -> Iterator[list[tuple[str, str, dict]]]:
                                     "sub_domain": "code.doc",
                                     "params": {
                                         "library": {"required": False},
+                                        "unused_filter": {"required": False},
                                         "required_when_applicable": {"required": True},
                                     },
                                 }
@@ -93,7 +98,7 @@ async def test_catalog_parameters_reach_serialized_pipeline(provider, async_pipe
     search = {
         "query": "Haystack pipelines",
         "tag": vertical["sub_domain"],
-        "params": {"library": "deepset-ai/haystack", "required_when_applicable": ""},
+        "params": {"library": "deepset-ai/haystack", "required_when_applicable": "", "unused_filter": " "},
     }
     data = {"search": search}
     if async_pipeline:
@@ -101,7 +106,13 @@ async def test_catalog_parameters_reach_serialized_pipeline(provider, async_pipe
     else:
         result = pipeline.run(data)
     assert provider.count(("GET", "/v1/sub-domains?domain=code&domain=academic", {})) == 1
-    assert ("POST", "/v1/search", {**search, "max_results": 1}) in provider
+    payload = next(body for method, path, body in provider if method == "POST" and path == "/v1/search")
+    assert payload == {
+        **search,
+        "max_results": 1,
+        "params": {"library": "deepset-ai/haystack", "required_when_applicable": ""},
+    }
+    assert ("GET", "/v1/sub-domains?domain=code", {}) in provider
     assert ("POST", "/v1/extract", {"url": _SOURCE_URL}) in provider
     document = result["fetch"]["documents"][0]
     assert document.content == "Extracted pipeline docs"
@@ -121,3 +132,26 @@ def test_explicit_null_parameter_fails_before_dispatch(provider):
     with pytest.raises(ValueError, match="must not be null"):
         AnySearchWebSearch().run("test", tag="code.doc", params={"library": None})
     assert provider == []
+
+
+def test_rejects_missing_required_field_before_search(provider):
+    with pytest.raises(ValueError, match="required_when_applicable"):
+        AnySearchWebSearch().run("test", tag="code.doc", params={"library": "haystack"})
+    assert provider == [("GET", "/v1/sub-domains?domain=code", {})]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_batch", [False, True])
+async def test_batch_reuses_catalog_and_skips_invalid_search(provider, async_batch):
+    batch = AnySearchBatchSearch(api_key=None)
+    queries = [
+        {"query": "first", "tag": "code.doc", "params": {"required_when_applicable": ""}},
+        {"query": "missing", "tag": "code.doc"},
+        {"query": "general"},
+    ]
+    result = await batch.run_async(queries) if async_batch else batch.run(queries)
+    ok, missing, general = result["results"]
+    assert ok["links"] == general["links"] == [_SOURCE_URL]
+    assert "required_when_applicable" in missing["error"]
+    assert provider.count(("GET", "/v1/sub-domains?domain=code", {})) == 1
+    assert {body["query"] for method, _, body in provider if method == "POST"} == {"first", "general"}

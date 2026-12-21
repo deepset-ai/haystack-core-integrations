@@ -15,6 +15,8 @@ from haystack_integrations.common.anysearch._client import (
     _is_http_url,
 )
 
+from .discovery import _search_catalog_params, _vertical_parameters
+
 _MAX_RESULTS = 10
 
 
@@ -58,6 +60,14 @@ def _search_body(
         msg = "query must not be blank."
         raise ValueError(msg)
     _validate_top_k(top_k)
+    if tag is not None:
+        if not isinstance(tag, str):
+            msg = "tag must be a string."
+            raise TypeError(msg)
+        domain, _, capability = tag.partition(".")
+        if not domain.strip() or not capability.strip():
+            msg = "tag must be a complete AnySearch vertical such as 'code.doc'."
+            raise ValueError(msg)
     if params is not None:
         if not isinstance(params, dict):
             msg = "params must be a dictionary."
@@ -65,6 +75,9 @@ def _search_body(
         if not tag:
             msg = "params require a vertical search tag."
             raise ValueError(msg)
+        if any(not isinstance(name, str) for name in params):
+            msg = "Vertical search parameter names must be strings."
+            raise TypeError(msg)
         if any(value is None for value in params.values()):
             msg = "Vertical search parameters must not be null."
             raise ValueError(msg)
@@ -78,6 +91,37 @@ def _search_body(
         }
     )
     return body
+
+
+def _apply_catalog(payload: dict[str, Any], catalog: dict[str, Any] | AnySearchError) -> None:
+    tag = payload.get("tag")
+    if tag is None:
+        return
+    if isinstance(catalog, AnySearchError):
+        raise catalog
+    required = _vertical_parameters(catalog, tag)
+    params = payload.get("params", {})
+    unknown = params.keys() - required.keys()
+    if unknown:
+        msg = f"Unknown AnySearch parameters for {tag!r}: {', '.join(sorted(unknown))}."
+        raise ValueError(msg)
+    missing = [
+        name
+        for name, is_required in required.items()
+        if is_required and (name not in params or (isinstance(params[name], str) and params[name].isspace()))
+    ]
+    if missing:
+        msg = f"Missing required AnySearch parameters for {tag!r}: {', '.join(sorted(missing))}."
+        raise ValueError(msg)
+
+    # Only the caller knows when a prose applicability condition is unmet.
+    normalized = {
+        name: value for name, value in params.items() if required[name] or not isinstance(value, str) or value.strip()
+    }
+    if normalized:
+        payload["params"] = normalized
+    else:
+        payload.pop("params", None)
 
 
 def _search_result(data: dict[str, Any], top_k: int) -> _SearchResult:
@@ -155,15 +199,20 @@ class AnySearchWebSearch(_AnySearchComponent):
         :param query: Nonblank search text.
         :param top_k: Maximum results per query, between 1 and 10. Defaults to the instance setting.
         :param tag: Current vertical tag from `AnySearchDiscovery`. Omit for general search.
-        :param params: Vertical parameters from the current catalog. Omit inapplicable optional fields and pass an
-            empty string only for a required field whose catalog conditions make it inapplicable.
+        :param params: Vertical parameters, checked against the live catalog. Missing required fields fail before
+            search. Use an explicit empty string only when a required field's documented condition makes it
+            inapplicable. Blank optional fields are omitted. The caller interprets prose applicability conditions.
         :param zone: AnySearch search region, such as `intl`.
         :param language: Preferred result language, such as `en`.
         :returns: A dictionary containing `documents` and valid source URL `links`.
+        :raises ValueError: A vertical tag or supplied parameters violate the current catalog.
         :raises AnySearchError: The HTTP request failed or AnySearch returned an invalid response.
         """
         limit = self.top_k if top_k is None else top_k
         payload = _search_body(query, limit, tag, params, zone, language)
+        if tag is not None:
+            catalog = self._request("GET", "sub-domains", params=_search_catalog_params([tag]))
+            _apply_catalog(payload, catalog)
         return _search_result(self._request("POST", "search", json=payload), limit)
 
     @component.output_types(documents=list[Document], links=list[str])
@@ -183,13 +232,18 @@ class AnySearchWebSearch(_AnySearchComponent):
         :param query: Nonblank search text.
         :param top_k: Maximum results per query, between 1 and 10. Defaults to the instance setting.
         :param tag: Current vertical tag from `AnySearchDiscovery`. Omit for general search.
-        :param params: Vertical parameters from the current catalog. Omit inapplicable optional fields and pass an
-            empty string only for a required field whose catalog conditions make it inapplicable.
+        :param params: Vertical parameters, checked against the live catalog. Missing required fields fail before
+            search. Use an explicit empty string only when a required field's documented condition makes it
+            inapplicable. Blank optional fields are omitted. The caller interprets prose applicability conditions.
         :param zone: AnySearch search region, such as `intl`.
         :param language: Preferred result language, such as `en`.
         :returns: A dictionary containing `documents` and valid source URL `links`.
+        :raises ValueError: A vertical tag or supplied parameters violate the current catalog.
         :raises AnySearchError: The HTTP request failed or AnySearch returned an invalid response.
         """
         limit = self.top_k if top_k is None else top_k
         payload = _search_body(query, limit, tag, params, zone, language)
+        if tag is not None:
+            catalog = await self._request_async("GET", "sub-domains", params=_search_catalog_params([tag]))
+            _apply_catalog(payload, catalog)
         return _search_result(await self._request_async("POST", "search", json=payload), limit)

@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from collections.abc import Iterable
 from typing import Any, TypedDict
 
 from haystack import component
@@ -33,6 +34,34 @@ def _catalog(data: dict[str, Any]) -> _Catalog:
         raise AnySearchError(msg)
     topology_version = data.get("topology_version")
     return {"domains": domains, "topology_version": topology_version if type(topology_version) is int else None}
+
+
+def _search_catalog_params(tags: Iterable[str]) -> list[tuple[str, str]]:
+    domains = dict.fromkeys(tag.partition(".")[0] for tag in tags)
+    return [("domain", domain) for domain in domains]
+
+
+def _vertical_parameters(catalog: dict[str, Any], tag: str) -> dict[str, bool]:
+    for domain in _catalog(catalog)["domains"]:
+        if domain.get("domain") != tag.partition(".")[0]:
+            continue
+        entries = domain.get("sub_domains", [])
+        if not isinstance(entries, list):
+            msg = f"AnySearch catalog has an invalid sub_domains list for {tag!r}."
+            raise AnySearchError(msg)
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("sub_domain") != tag:
+                continue
+            definitions = entry.get("params", {})
+            if not isinstance(definitions, dict) or any(
+                not isinstance(definition, dict) or type(definition.get("required", False)) is not bool
+                for definition in definitions.values()
+            ):
+                msg = f"AnySearch catalog has invalid parameter definitions for {tag!r}."
+                raise AnySearchError(msg)
+            return {name: definition.get("required", False) for name, definition in definitions.items()}
+    msg = f"AnySearch vertical {tag!r} was not found in the current catalog."
+    raise ValueError(msg)
 
 
 @component

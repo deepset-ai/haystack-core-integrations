@@ -93,3 +93,51 @@ async def test_batch_failed_warm_up_is_a_configuration_error(monkeypatch, async_
             await batch.run_async(_QUERIES)
         else:
             batch.run(_QUERIES)
+
+
+def test_catalog_failure_affects_only_vertical_queries(monkeypatch):
+    def request(**kwargs):
+        if kwargs["method"] == "GET":
+            return httpx.Response(502, json={"code": -1, "request_id": "catalog-id"})
+        return _reply(kwargs["json"]["query"])
+
+    monkeypatch.setattr(_client, "request_with_retry", request)
+    result = AnySearchBatchSearch().run([{"query": "vertical", "tag": "code.doc"}, {"query": "first"}])
+    vertical, general = result["results"]
+    assert "catalog-id" in vertical["error"]
+    assert general["links"] == ["https://example.com/first"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_batch", [False, True])
+async def test_unknown_domain_does_not_block_other_verticals(monkeypatch, async_batch):
+    catalog_calls = []
+
+    def request(**kwargs):
+        if kwargs["method"] == "GET":
+            domains = tuple(value for _, value in kwargs["params"])
+            catalog_calls.append(domains)
+            if "unknown" in domains:
+                return httpx.Response(400, json={"code": -1, "request_id": "bad-domain"})
+            data = {"domains": [{"domain": "code", "sub_domains": [{"sub_domain": "code.doc"}]}]}
+            return httpx.Response(200, json={"code": 0, "data": data})
+        return _reply(kwargs["json"]["query"])
+
+    async def request_async(**kwargs):
+        return request(**kwargs)
+
+    monkeypatch.setattr(_client, "request_with_retry", request)
+    monkeypatch.setattr(_client, "async_request_with_retry", request_async)
+    batch = AnySearchBatchSearch()
+    queries = [
+        {"query": "first", "tag": "code.doc"},
+        {"query": "failed", "tag": "unknown.domain"},
+        {"query": "first"},
+    ]
+    outcome = await batch.run_async(queries) if async_batch else batch.run(queries)
+    vertical, unknown, general = outcome["results"]
+
+    assert vertical["links"] == general["links"] == ["https://example.com/first"]
+    assert "bad-domain" in unknown["error"]
+    assert catalog_calls[0] == ("code", "unknown")
+    assert set(catalog_calls[1:]) == {("code",), ("unknown",)}
