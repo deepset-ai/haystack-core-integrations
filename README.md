@@ -2,11 +2,10 @@
 
 [Full report](https://htmlpreview.github.io/?https://github.com/deepset-ai/haystack-core-integrations/blob/python-coverage-comment-action-data-togetherai-combined/htmlcov/index.html)
 
-| Name                                                                                |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
-|------------------------------------------------------------------------------------ | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/generators/togetherai/chat/chat\_generator.py |       22 |        0 |        2 |        0 |    100% |           |
-| src/haystack\_integrations/components/generators/togetherai/generator.py            |       54 |        5 |        4 |        0 |     91% |   212-219 |
-| **TOTAL**                                                                           |   **76** |    **5** |    **6** |    **0** | **94%** |           |
+| Name                                                                                |    Stmts |     Miss |   Branch |   BrPart |    Cover |   Missing |
+|------------------------------------------------------------------------------------ | -------: | -------: | -------: | -------: | -------: | --------: |
+| src/haystack\_integrations/components/generators/togetherai/chat/chat\_generator.py |       22 |        0 |        2 |        0 |     100% |           |
+| **TOTAL**                                                                           |   **22** |    **0** |    **2** |    **0** | **100%** |           |
 
 
 ## Setup coverage badge
