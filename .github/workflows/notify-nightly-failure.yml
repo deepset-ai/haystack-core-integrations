@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/utils
 
-      - name: Find the first failed step
+      - name: Find the first failed step and extract its error
         id: failure_details
         if: steps.checkout.outcome == 'success'
         continue-on-error: true
@@ -44,5 +44,8 @@ jobs:
                   text: |
                     ${{ github.repository }} - *${{ github.workflow }}* failed on `${{ github.ref_name }}`
                     ${{ inputs.mention-channel && '<!channel>' || '' }}
-                    ${{ steps.failure_details.outputs.details }}
-                    <${{ steps.failure_details.outputs.url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}|View Logs>
+                    ${{ steps.failure_details.outputs.job && format('*Job:* {0}', steps.failure_details.outputs.job) || '' }}
+                    ${{ steps.failure_details.outputs.step && format('*Step:* {0}', steps.failure_details.outputs.step) || '' }}
+                    ${{ steps.failure_details.outputs.error_message && format('*Error:* ```{0}```', steps.failure_details.outputs.error_message) || '' }}
+
+                    <${{ steps.failure_details.outputs.url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}|View logs>
