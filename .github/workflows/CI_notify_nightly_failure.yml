@@ -31,7 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MENTION_CHANNEL: ${{ inputs.mention-channel }}
-        run: python3 .github/utils/nightly_failure.py "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+        run: python3 .github/utils/prepare_nightly_notification.py "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
 
       - name: Send Slack notification
         uses: slackapi/slack-github-action@45a88b9581bfab2566dc881e2cd66d334e621e2c # v3.0.3

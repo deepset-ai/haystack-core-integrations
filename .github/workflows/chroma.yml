@@ -18,8 +18,8 @@ on:
       - "integrations/chroma/**"
       - "!integrations/chroma/*.md"
       - ".github/workflows/chroma.yml"
-      - ".github/workflows/notify-nightly-failure.yml"
-      - ".github/utils/nightly_failure.py"
+      - ".github/workflows/CI_notify_nightly_failure.yml"
+      - ".github/utils/prepare_nightly_notification.py"
 
 defaults:
   run:
@@ -151,7 +151,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: ./.github/workflows/notify-nightly-failure.yml
+    uses: ./.github/workflows/CI_notify_nightly_failure.yml
     with:
       mention-channel: false
     secrets:
