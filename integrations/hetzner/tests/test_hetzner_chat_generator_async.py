@@ -13,7 +13,7 @@ from openai.types.completion_usage import CompletionUsage
 
 from haystack_integrations.components.generators.hetzner.chat.chat_generator import HetznerChatGenerator
 
-DEFAULT_MODEL = "Qwen/Qwen3.6-35B-A3B-FP8"
+DEFAULT_MODEL = "Qwen/Qwen4-35B-A3B"
 
 requires_api_key = pytest.mark.skipif(
     not os.environ.get("HETZNER_API_KEY", None),
@@ -70,8 +70,7 @@ class TestHetznerChatGeneratorAsync:
         assert len(results["replies"]) == 1
         message = results["replies"][0]
         assert "Paris" in message.text
-        # the API reports the served model without the "-FP8" quantization suffix of the requested model ID
-        assert DEFAULT_MODEL.removesuffix("-FP8") in message.meta["model"]
+        assert message.meta["model"] == DEFAULT_MODEL
         assert message.meta["finish_reason"] == "stop"
 
     @requires_api_key
