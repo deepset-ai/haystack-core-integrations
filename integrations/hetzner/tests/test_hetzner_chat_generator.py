@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from haystack_integrations.components.generators.hetzner.chat.chat_generator import HetznerChatGenerator
 
-DEFAULT_MODEL = "Qwen/Qwen3.6-35B-A3B-FP8"
+DEFAULT_MODEL = "Qwen/Qwen4-35B-A3B"
 DEFAULT_API_BASE_URL = "https://inference.hetzner.com/v1"
 COMPONENT_TYPE = "haystack_integrations.components.generators.hetzner.chat.chat_generator.HetznerChatGenerator"
 
@@ -96,7 +96,7 @@ class TestHetznerChatGenerator:
         monkeypatch.setenv("ENV_VAR", "test-api-key")
         component = HetznerChatGenerator(
             api_key=Secret.from_env_var("ENV_VAR"),
-            model="Qwen3.8-27B",
+            model="zai-org/GLM-5.3-Flash",
             streaming_callback=print_streaming_chunk,
             api_base_url="test-base-url",
             generation_kwargs={"max_tokens": 10, "response_format": CalendarEvent},
@@ -107,7 +107,7 @@ class TestHetznerChatGenerator:
         init_parameters = component.to_dict()["init_parameters"]
 
         assert init_parameters["api_key"] == {"env_vars": ["ENV_VAR"], "strict": True, "type": "env_var"}
-        assert init_parameters["model"] == "Qwen3.8-27B"
+        assert init_parameters["model"] == "zai-org/GLM-5.3-Flash"
         assert init_parameters["streaming_callback"] == "haystack.components.generators.utils.print_streaming_chunk"
         assert init_parameters["api_base_url"] == "test-base-url"
         assert init_parameters["timeout"] == 10
@@ -200,8 +200,7 @@ class TestHetznerChatGenerator:
         assert len(results["replies"]) == 1
         message = results["replies"][0]
         assert "Paris" in message.text
-        # the API reports the served model without the "-FP8" quantization suffix of the requested model ID
-        assert DEFAULT_MODEL.removesuffix("-FP8") in message.meta["model"]
+        assert message.meta["model"] == DEFAULT_MODEL
         assert message.meta["finish_reason"] == "stop"
 
     @requires_api_key
