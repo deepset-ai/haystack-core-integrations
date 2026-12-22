@@ -125,7 +125,7 @@ class TestTogetherAIChatGenerator:
         monkeypatch.setenv("ENV_VAR", "test-api-key")
         component = TogetherAIChatGenerator(api_key=Secret.from_env_var("ENV_VAR"))
         assert component.api_key.resolve_value() == "test-api-key"
-        assert component.model == "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+        assert component.model == "zai-org/GLM-5.3-Flash"
         assert component.api_base_url == "https://api.together.xyz/v1"
         assert component.streaming_callback is None
         assert not component.generation_kwargs
@@ -167,7 +167,7 @@ class TestTogetherAIChatGenerator:
 
         expected_params = {
             "api_key": {"env_vars": ["TOGETHER_API_KEY"], "strict": True, "type": "env_var"},
-            "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+            "model": "zai-org/GLM-5.3-Flash",
             "streaming_callback": None,
             "api_base_url": "https://api.together.xyz/v1",
             "generation_kwargs": {},
@@ -309,7 +309,7 @@ class TestTogetherAIChatGenerator:
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
-        assert "meta-llama/Llama-3.3-70B-Instruct-Turbo" in message.meta["model"]
+        assert component.model in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
     @pytest.mark.skipif(
@@ -345,7 +345,7 @@ class TestTogetherAIChatGenerator:
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
 
-        assert "meta-llama/Llama-3.3-70B-Instruct-Turbo" in message.meta["model"]
+        assert component.model in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
         assert callback.counter > 1
@@ -381,7 +381,7 @@ class TestTogetherAIChatGenerator:
         Integration test that the TogetherAIChatGenerator component can run with tools and get a response.
         """
         initial_messages = [ChatMessage.from_user("What's the weather like in Paris and Berlin?")]
-        component = TogetherAIChatGenerator(model="openai/gpt-oss-120b", tools=tools)
+        component = TogetherAIChatGenerator(tools=tools)
         results = component.run(messages=initial_messages, generation_kwargs={"tool_choice": "auto"})
 
         assert len(results["replies"]) == 1
@@ -481,9 +481,7 @@ class TestTogetherAIChatGenerator:
         """
         Integration test that the TogetherAIChatGenerator component can run with tools and streaming.
         """
-        component = TogetherAIChatGenerator(
-            model="openai/gpt-oss-120b", tools=tools, streaming_callback=print_streaming_chunk
-        )
+        component = TogetherAIChatGenerator(tools=tools, streaming_callback=print_streaming_chunk)
         results = component.run(
             [ChatMessage.from_user("What's the weather like in Paris and Berlin?")],
             generation_kwargs={"tool_choice": "auto"},
@@ -548,7 +546,7 @@ class TestTogetherAIChatGenerator:
                     "type": "haystack_integrations.components.generators.togetherai.chat.chat_generator.TogetherAIChatGenerator",  # noqa: E501
                     "init_parameters": {
                         "api_key": {"type": "env_var", "env_vars": ["ENV_VAR"], "strict": True},
-                        "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                        "model": "zai-org/GLM-5.3-Flash",
                         "streaming_callback": "haystack.components.generators.utils.print_streaming_chunk",
                         "api_base_url": "https://api.together.xyz/v1",
                         "generation_kwargs": {"temperature": 0.7},
@@ -619,7 +617,7 @@ class TestTogetherAIChatGenerator:
         initial_messages = [
             ChatMessage.from_user("What's the weather like in Paris and what is the population of Berlin?")
         ]
-        component = TogetherAIChatGenerator(model="moonshotai/Kimi-K2.6", tools=mixed_tools)
+        component = TogetherAIChatGenerator(tools=mixed_tools)
         results = component.run(messages=initial_messages)
 
         assert len(results["replies"]) > 0, "No replies received"
