@@ -4,7 +4,7 @@
 
 from copy import deepcopy
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 from haystack import Document, Pipeline
@@ -107,6 +107,8 @@ class TestOpenSearchHybridRetriever:
         embedder = OpenAITextEmbedder(model="text-embedding-3-small")
         hybrid_retriever = OpenSearchHybridRetriever(document_store=doc_store, embedder=embedder)
         result = hybrid_retriever.to_dict()
+        # OpenAI defaults vary across Haystack versions
+        serialised["init_parameters"]["embedder"]["init_parameters"].update(timeout=ANY, max_retries=ANY)
         assert result == serialised
 
     def test_from_dict(self, serialised):
@@ -123,6 +125,8 @@ class TestOpenSearchHybridRetriever:
         )
         result = hybrid_retriever.to_dict()
         expected = deepcopy(serialised)
+        # OpenAI defaults vary across Haystack versions
+        expected["init_parameters"]["embedder"]["init_parameters"].update(timeout=ANY, max_retries=ANY)
         expected["init_parameters"]["embedding_retriever"] = {"raise_on_failure": True}
         assert result == expected
 
