@@ -15,8 +15,9 @@ from operator import itemgetter
 
 def _extract_error_message(log: str) -> str | None:
     """Return one diagnostic line from a failed step, preferring the pytest summary."""
-    # Step 1. Strip runner timestamps, terminal colors and carriage returns.
-    log = re.sub(r"(?m)^\d{4}-\d\d-\d\dT\S+Z |\x1b\[[\d;]*m", "", log).replace("\r", "")
+    # Step 1. Strip timestamps, colors and control characters while preserving lines and indentation.
+    log = re.sub(r"(?m)^\d{4}-\d\d-\d\dT\S+Z |\x1b\[[\d;]*m", "", log)
+    log = "".join(char for char in log.expandtabs() if char.isprintable() or char == "\n")
 
     # Python exceptions can appear on their own or with pytest's "E" prefix.
     exception_pattern = r"^(?:E +)?([\w.]+(?:Error|Exception): .+)"
@@ -83,13 +84,15 @@ def _failure_details(run_id: int, attempt: int | None) -> dict[str, str]:
             }
             endpoint = f"repos/{repo}/actions/jobs/{job['id']}/steps/{step['number']}/logs"
             try:
+                # Capture colored logs for parsing without printing them to the terminal.
                 log = subprocess.check_output(
-                    ["gh", "api", "-H", "X-GitHub-Api-Version: 2026-03-10", endpoint], timeout=30
+                    ["gh", "api", "--allow-escape-sequences", "-H", "X-GitHub-Api-Version: 2026-03-10", endpoint],
+                    timeout=30,
                 )
             except (subprocess.SubprocessError, OSError):
                 # The step link is still useful if GitHub cannot serve the log.
                 return details
-            message = _extract_error_message(log.decode("utf-8", errors="replace"))
+            message = _extract_error_message(log.decode("utf-8-sig", errors="replace"))
             if message:
                 details["error_message"] = message
             return details
