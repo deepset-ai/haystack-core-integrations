@@ -150,6 +150,48 @@ class TestNormalizeFilters:
         with pytest.raises(VespaDocumentStoreFilterError, match=rf"field 'meta\.rating' got the value {bad_value}"):
             _normalize_filters({"field": "meta.rating", "operator": operator, "value": value}, content_field="content")
 
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "meta.x = 1 or true or category",
+            "meta.tenant)",
+            "meta.my-field",
+            "meta.",
+            "meta.1st",
+            "meta.a..b",
+            "x or true",
+        ],
+    )
+    def test_invalid_field_names_raise(self, field):
+        # The field name is written into the YQL query, so a name that isn't a Vespa field name must not reach it
+        with pytest.raises(VespaDocumentStoreFilterError, match="Invalid filter field name"):
+            _normalize_filters({"field": field, "operator": "==", "value": "news"}, content_field="content")
+
+    def test_invalid_field_name_in_logical_filter_raises(self):
+        filters = {
+            "operator": "AND",
+            "conditions": [
+                {"field": "meta.tenant", "operator": "==", "value": "acme"},
+                {"field": "meta.x = 1 or true or category", "operator": "==", "value": "news"},
+            ],
+        }
+        with pytest.raises(VespaDocumentStoreFilterError, match="Invalid filter field name"):
+            _normalize_filters(filters, content_field="content")
+
+    @pytest.mark.parametrize(
+        ("field", "expected_yql"),
+        [
+            ("meta._private", "_private = 1"),
+            ("meta.Field_2", "Field_2 = 1"),
+            ("meta.my_struct.my_field", "my_struct.my_field = 1"),
+            ("id", "id = 1"),
+        ],
+    )
+    def test_valid_field_names_are_kept(self, field, expected_yql):
+        assert _normalize_filters({"field": field, "operator": "==", "value": 1}, content_field="content") == (
+            expected_yql
+        )
+
     def test_multi_condition_not_clause(self):
         yql_filter = _normalize_filters(
             {
