@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import copy
+import json
 import tempfile
 from unittest.mock import MagicMock, patch
 
@@ -12,6 +13,7 @@ from haystack.utils.auth import Secret
 from huggingface_hub.utils import RepositoryNotFoundError
 
 from haystack_integrations.components.embedders.optimum import OptimumDocumentEmbedder
+from haystack_integrations.components.embedders.optimum._backend import _pooling_from_model_config
 from haystack_integrations.components.embedders.optimum.optimization import (
     OptimumEmbedderOptimizationConfig,
     OptimumEmbedderOptimizationMode,
@@ -22,11 +24,13 @@ from haystack_integrations.components.embedders.optimum.quantization import (
     OptimumEmbedderQuantizationMode,
 )
 
+BACKEND_MODULE = "haystack_integrations.components.embedders.optimum._backend"
+
 
 @pytest.fixture
 def mock_check_valid_model():
     with patch(
-        "haystack_integrations.components.embedders.optimum._backend.check_valid_model",
+        f"{BACKEND_MODULE}.check_valid_model",
         MagicMock(return_value=None),
     ) as mock:
         yield mock
@@ -301,6 +305,47 @@ class TestRun:
             assert embedder._backend is not None
             assert embedder._backend.parameters.model == "sentence-transformers/all-minilm-l6-v2"
             assert embedder._backend.parameters.pooling_mode == pooling_mode
+
+    @pytest.mark.parametrize(
+        ("name", "legacy_name", "expected"),
+        [
+            ("cls", "pooling_mode_cls_token", OptimumEmbedderPooling.CLS),
+            ("mean", "pooling_mode_mean_tokens", OptimumEmbedderPooling.MEAN),
+            ("max", "pooling_mode_max_tokens", OptimumEmbedderPooling.MAX),
+            ("mean_sqrt_len_tokens", "pooling_mode_mean_sqrt_len_tokens", OptimumEmbedderPooling.MEAN_SQRT_LEN),
+            ("weightedmean", "pooling_mode_weightedmean_tokens", OptimumEmbedderPooling.WEIGHTED_MEAN),
+            ("lasttoken", "pooling_mode_lasttoken", OptimumEmbedderPooling.LAST_TOKEN),
+        ],
+    )
+    def test_infer_pooling_mode_from_config(self, tmp_path, name, legacy_name, expected):
+        config_path = tmp_path / "config.json"
+        for config in (
+            {"embedding_dimension": 384, "pooling_mode": name, "include_prompt": True},
+            {"embedding_dimension": 384, "pooling_mode": [name], "include_prompt": True},
+            {"word_embedding_dimension": 384, "pooling_mode_other": False, legacy_name: True},
+        ):
+            config_path.write_text(json.dumps(config))
+            with patch(f"{BACKEND_MODULE}.hf_hub_download", return_value=str(config_path)):
+                assert _pooling_from_model_config("model") == expected
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"pooling_mode": ["cls", "mean"]},
+            {"pooling_mode": "unknown"},
+            {"pooling_mode_cls_token": True, "pooling_mode_mean_tokens": True},
+            {"pooling_mode_cls_token": False},
+        ],
+    )
+    def test_unsupported_pooling_mode_in_config(self, mock_check_valid_model, tmp_path, config):  # noqa: ARG002
+        config_path = tmp_path / "config.json"
+        config_path.write_text(json.dumps(config))
+        embedder = OptimumDocumentEmbedder(model="model")
+        with (
+            patch(f"{BACKEND_MODULE}.hf_hub_download", return_value=str(config_path)),
+            pytest.raises(ValueError, match="Pooling mode not found"),
+        ):
+            embedder.warm_up()
 
     @pytest.mark.integration
     def test_default_pooling_mode_when_config_not_found(self, mock_check_valid_model):  # noqa: ARG002
