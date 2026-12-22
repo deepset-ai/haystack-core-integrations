@@ -215,6 +215,19 @@ def test_comparison_with_none_matches_no_document(operator):
     ]
 
 
+@pytest.mark.parametrize(("operator", "expected_operator"), [("in", _Operator.AND), ("not in", _Operator.OR)])
+def test_in_and_not_in_with_empty_list(operator, expected_operator):
+    """`in []` must match no Document and `not in []` every Document, as they do in the other Document Stores."""
+    result = _parse_comparison_condition({"field": "meta.name", "operator": operator, "value": []})
+
+    # Weaviate rejects an empty `contains_any` or `all_of`, so both are built from the field's null state.
+    assert result.operator == expected_operator
+    assert result.filters == [
+        weaviate.classes.query.Filter.by_property("name").is_none(False),
+        weaviate.classes.query.Filter.by_property("name").is_none(True),
+    ]
+
+
 def test_equal_passes_through_values_that_are_not_dates():
     """_handle_date() must leave non-ISO strings and non-strings untouched."""
     assert _parse_comparison_condition(

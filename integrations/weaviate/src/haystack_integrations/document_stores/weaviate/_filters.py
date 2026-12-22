@@ -247,7 +247,9 @@ def _in(field: str, value: Any) -> FilterReturn:
     if not isinstance(value, list):
         msg = f"{field}'s value must be a list when using 'in' or 'not in' comparators"
         raise FilterError(msg)
-
+    if not value:
+        # `contains_any` rejects an empty list, but `in []` must match no Document, like the other Document Stores.
+        return _match_no_document(field)
     return weaviate.classes.query.Filter.by_property(field).contains_any(value)
 
 
@@ -255,6 +257,9 @@ def _not_in(field: str, value: Any) -> FilterReturn:
     if not isinstance(value, list):
         msg = f"{field}'s value must be a list when using 'in' or 'not in' comparators"
         raise FilterError(msg)
+    if not value:
+        # `Filter.all_of` rejects an empty list, but `not in []` must match every Document.
+        return _match_all_documents(field)
     operands = [weaviate.classes.query.Filter.by_property(field).not_equal(v) for v in value]
     return Filter.all_of(operands)
 

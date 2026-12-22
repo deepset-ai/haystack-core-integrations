@@ -991,6 +991,23 @@ class TestWeaviateDocumentStore(
 
         self.assert_documents_are_equal(result, [d for d in filterable_docs if d.meta.get("number") == 100])
 
+    def test_in_and_not_in_with_empty_list(self, document_store, filterable_docs):
+        """`in []` must match no Document and `not in []` every Document, matching `document_matches_filter`."""
+        document_store.write_documents(filterable_docs)
+        empty_in = {"field": "meta.number", "operator": "in", "value": []}
+        # Not parametrized: the fixture names the collection after the test, and brackets aren't valid there
+        for filters in [
+            empty_in,
+            {"field": "meta.number", "operator": "not in", "value": []},
+            {"operator": "NOT", "conditions": [empty_in]},
+            {"operator": "OR", "conditions": [empty_in, {"field": "meta.number", "operator": "==", "value": 100}]},
+        ]:
+            result = document_store.filter_documents(filters)
+
+            expected = [d for d in filterable_docs if document_matches_filter(filters, d)]
+            self.assert_documents_are_equal(result, expected)
+            assert document_store.count_documents_by_filter(filters) == len(expected)
+
     def test_not_operator_over_range_includes_documents_without_the_field(self, document_store, filterable_docs):
         """NOT(x > v) must also select Documents without x, matching `document_matches_filter`."""
         document_store.write_documents(filterable_docs)
