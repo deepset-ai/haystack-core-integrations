@@ -15,7 +15,7 @@ class TestInitialization:
         assert embedder.keep_alive is None
         assert embedder.timeout == 120
         assert embedder.generation_kwargs == {}
-        assert embedder.url == "http://localhost:11434"
+        assert embedder.url == "http://127.0.0.1:11434"
         assert embedder.model == "nomic-embed-text"
         assert embedder._client is None
         assert embedder._async_client is None
