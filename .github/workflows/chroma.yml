@@ -13,10 +13,12 @@ on:
   push:
     branches:
       - main
+      - better-nightly-notifications
     paths:
       - "integrations/chroma/**"
       - "!integrations/chroma/*.md"
       - ".github/workflows/chroma.yml"
+      - ".github/workflows/notify-nightly-failure.yml"
 
 defaults:
   run:
@@ -61,6 +63,13 @@ jobs:
         python-version: ${{ fromJSON(needs.compute-test-matrix.outputs.python-version) }}
 
     steps:
+      - name: Simulate a nightly failure for the Slack notification test
+        if: github.event_name == 'push' && github.ref == 'refs/heads/better-nightly-notifications'
+        working-directory: .
+        run: |
+          echo "::error::Intentional Chroma failure to test Slack notifications"
+          exit 1
+
       - name: Support longpaths
         if: matrix.os == 'windows-latest'
         working-directory: .
@@ -137,9 +146,9 @@ jobs:
 
   notify-slack-on-failure:
     needs: run
-    if: failure() && github.event_name == 'schedule'
-    runs-on: ubuntu-slim
-    steps:
-      - uses: deepset-ai/notify-slack-action@a65def0c8bf91d6520286ab34280151c76a5a008 # v1.1.0
-        with:
-          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
+    if: failure()
+    uses: ./.github/workflows/notify-nightly-failure.yml
+    with:
+      mention-channel: false
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}

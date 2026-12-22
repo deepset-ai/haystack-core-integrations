@@ -1,0 +1,32 @@
+name: Notify Slack of a nightly failure
+
+on:
+  workflow_call:
+    inputs:
+      mention-channel:
+        description: Mention @channel in the Slack notification
+        type: boolean
+        default: true
+    secrets:
+      slack-webhook-url:
+        required: true
+
+jobs:
+  notify:
+    runs-on: ubuntu-slim
+    steps:
+      - name: Send Slack notification
+        uses: slackapi/slack-github-action@45a88b9581bfab2566dc881e2cd66d334e621e2c # v3.0.3
+        with:
+          webhook: ${{ secrets.slack-webhook-url }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ${{ github.repository }} - ${{ github.workflow }} failed on ${{ github.ref_name }}
+            blocks:
+              - type: "section"
+                text:
+                  type: "mrkdwn"
+                  text: |
+                    ${{ github.repository }} - *${{ github.workflow }}* failed on `${{ github.ref_name }}`
+                    ${{ inputs.mention-channel && '<!channel>' || '' }}
+                    <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Logs>
