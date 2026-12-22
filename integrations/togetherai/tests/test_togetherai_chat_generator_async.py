@@ -137,7 +137,7 @@ class TestTogetherAIChatGeneratorAsync:
         assert len(results["replies"]) == 1
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
-        assert "meta-llama/Llama-3.3-70B-Instruct-Turbo" in message.meta["model"]
+        assert component.model in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
     @pytest.mark.skipif(
@@ -163,7 +163,7 @@ class TestTogetherAIChatGeneratorAsync:
         message: ChatMessage = results["replies"][0]
         assert "Paris" in message.text
 
-        assert "meta-llama/Llama-3.3-70B-Instruct-Turbo" in message.meta["model"]
+        assert component.model in message.meta["model"]
         assert message.meta["finish_reason"] == "stop"
 
         assert counter > 1
@@ -177,7 +177,7 @@ class TestTogetherAIChatGeneratorAsync:
     @pytest.mark.asyncio
     async def test_live_run_with_tools_and_response_async(self, tools):
         initial_messages = [ChatMessage.from_user("What's the weather like in Paris?")]
-        component = TogetherAIChatGenerator(model="openai/gpt-oss-120b", tools=tools)
+        component = TogetherAIChatGenerator(tools=tools)
         results = await component.run_async(messages=initial_messages, generation_kwargs={"tool_choice": "auto"})
 
         assert len(results["replies"]) > 0, "No replies received"
