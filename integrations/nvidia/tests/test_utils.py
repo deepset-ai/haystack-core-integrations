@@ -4,6 +4,7 @@
 
 import pytest
 
+import haystack_integrations.utils.nvidia as nvidia_utils
 from haystack_integrations.utils.nvidia import Client, is_hosted
 from haystack_integrations.utils.nvidia.models import (
     CHAT_MODEL_TABLE,
@@ -151,3 +152,7 @@ def test_client_from_str_invalid() -> None:
 
 def test_client_str_returns_value() -> None:
     assert str(Client.NVIDIA_GENERATOR) == "NvidiaGenerator"
+
+
+def test_all_exports_resolve() -> None:
+    assert all(hasattr(nvidia_utils, name) for name in nvidia_utils.__all__)
