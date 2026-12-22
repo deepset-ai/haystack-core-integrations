@@ -13,6 +13,9 @@ on:
 
 jobs:
   notify:
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-slim
     env:
       SLACK_TITLE: ${{ github.repository }} - *${{ github.workflow }}* failed on `${{ github.ref_name }}`
