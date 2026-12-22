@@ -302,7 +302,9 @@ class TestTruncatedToolCall:
         assert reply.meta["finish_reason"] == "length"
 
     @pytest.mark.parametrize("is_async", [False, True])
-    async def test_streaming_truncated_tool_call_is_dropped(self, is_async):
+    # the cut can land mid-arguments, or right after the block starts, before any argument text
+    @pytest.mark.parametrize("partial_json", ['{"issue_id": "AGE-144", "description": "Lorem ip', ""])
+    async def test_streaming_truncated_tool_call_is_dropped(self, is_async, partial_json):
         generator = AnthropicChatGenerator(api_key=Secret.from_token("test-api-key"))
         raw_chunks = [
             RawMessageStartEvent(
@@ -324,9 +326,7 @@ class TestTruncatedToolCall:
                 type="content_block_start",
             ),
             RawContentBlockDeltaEvent(
-                delta=InputJSONDelta(
-                    partial_json='{"issue_id": "AGE-144", "description": "Lorem ip', type="input_json_delta"
-                ),
+                delta=InputJSONDelta(partial_json=partial_json, type="input_json_delta"),
                 index=0,
                 type="content_block_delta",
             ),

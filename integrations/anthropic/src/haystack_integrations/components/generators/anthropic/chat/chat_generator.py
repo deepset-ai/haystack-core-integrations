@@ -35,6 +35,7 @@ from .utils import (
     _convert_anthropic_chunk_to_streaming_chunk,
     _convert_chat_completion_to_chat_message,
     _convert_messages_to_anthropic_format,
+    _drop_truncated_streaming_tool_call,
     _extract_citations,
     _has_server_tool_blocks,
     _merge_streaming_usage,
@@ -491,7 +492,7 @@ class AnthropicChatGenerator:
                 "replies": [
                     ChatMessage.from_assistant(
                         text=completion.text,
-                        tool_calls=completion.tool_calls,
+                        tool_calls=_drop_truncated_streaming_tool_call(chunks, completion.tool_calls),
                         meta=completion.meta,
                         name=completion.name,
                         reasoning=reasoning,
@@ -577,7 +578,7 @@ class AnthropicChatGenerator:
                 "replies": [
                     ChatMessage.from_assistant(
                         text=completion.text,
-                        tool_calls=completion.tool_calls,
+                        tool_calls=_drop_truncated_streaming_tool_call(chunks, completion.tool_calls),
                         meta=completion.meta,
                         name=completion.name,
                         reasoning=reasoning,
