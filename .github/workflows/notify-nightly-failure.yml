@@ -15,6 +15,21 @@ jobs:
   notify:
     runs-on: ubuntu-slim
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/utils
+
+      - name: Find the first failed step
+        id: failure_details
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/utils/nightly_failure.py "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+
       - name: Send Slack notification
         uses: slackapi/slack-github-action@45a88b9581bfab2566dc881e2cd66d334e621e2c # v3.0.3
         with:
@@ -29,4 +44,5 @@ jobs:
                   text: |
                     ${{ github.repository }} - *${{ github.workflow }}* failed on `${{ github.ref_name }}`
                     ${{ inputs.mention-channel && '<!channel>' || '' }}
-                    <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Logs>
+                    ${{ steps.failure_details.outputs.details }}
+                    <${{ steps.failure_details.outputs.url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}|View Logs>
