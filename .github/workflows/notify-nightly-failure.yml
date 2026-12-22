@@ -42,8 +42,11 @@ jobs:
                 text:
                   type: "mrkdwn"
                   text: |
-                    ${{ github.repository }} - *${{ github.workflow }}* failed on `${{ github.ref_name }}`
                     ${{ inputs.mention-channel && '<!channel>' || '' }}
+                    ${{ github.repository }} - *${{ github.workflow }}* failed on `${{ github.ref_name }}`
+                    ${{ steps.failure_details.outputs.reason }}
+                    ${{ steps.failure_details.outputs.consecutive_failures && format('🔁 *Consecutive failed runs:* {0}', steps.failure_details.outputs.consecutive_failures) || '' }}
+
                     ${{ steps.failure_details.outputs.job && format('*Job:* {0}', steps.failure_details.outputs.job) || '' }}
                     ${{ steps.failure_details.outputs.step && format('*Step:* {0}', steps.failure_details.outputs.step) || '' }}
                     ${{ steps.failure_details.outputs.error_message && format('*Error:* ```{0}```', steps.failure_details.outputs.error_message) || '' }}

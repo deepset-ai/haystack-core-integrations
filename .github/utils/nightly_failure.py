@@ -12,6 +12,34 @@ import subprocess
 from html import escape
 from operator import itemgetter
 
+_PROVIDER_ACCOUNT_INDICATORS = (
+    # Billing and credits
+    "insufficient credits",
+    "credit limit exceeded",
+    "requires more credits",
+    "billing hard limit",
+    "billing is not enabled",
+    # Quota and plan limits
+    "exceeded your current quota",
+    "insufficient_quota",
+    "reached your specified api usage limits",
+    "exceeds your plan's set usage limit",
+    # Invalid or expired credentials
+    "invalid token",
+    "invalid api key",
+    "incorrect api key",
+    "api key has expired",
+    "api key revoked",
+)
+
+
+def _classify_error(error_message: str) -> str | None:
+    """Identify failures that likely require access to the provider account."""
+    message = error_message.lower()
+    if any(indicator in message for indicator in _PROVIDER_ACCOUNT_INDICATORS):
+        return "🔑 Provider account issue"
+    return None
+
 
 def _extract_error_message(log: str) -> str | None:
     """Return one diagnostic line from a failed step, preferring the pytest summary."""
@@ -64,7 +92,30 @@ def _extract_error_message(log: str) -> str | None:
     return None
 
 
-def _failure_details(run_id: int, attempt: int | None) -> dict[str, str]:
+def _count_consecutive_failures(repo: str, workflow: str, run_id: int) -> int | str | None:
+    """Count failed scheduled runs through this run, marking a truncated history with '+'."""
+    endpoint = f"repos/{repo}/actions/workflows/{workflow}/runs?event=schedule&per_page=100"
+    try:
+        history = json.loads(subprocess.check_output(["gh", "api", endpoint], timeout=30))
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return None
+
+    # Start at the current run, which is still in progress while Slack is notified.
+    count = 0
+    runs = history.get("workflow_runs", [])
+    for run in sorted(runs, key=itemgetter("run_number"), reverse=True):
+        if run["id"] == run_id:
+            count = 1
+        elif count and run["conclusion"] == "success":
+            return count
+        elif count and run["conclusion"] == "failure":
+            count += 1
+    if not count:
+        return None
+    return f"{count}+" if history["total_count"] > len(runs) else count
+
+
+def _failure_details(run_id: int, attempt: int | None) -> dict[str, str | int]:
     repo = os.getenv("GITHUB_REPOSITORY", "deepset-ai/haystack-core-integrations")
     run = f"repos/{repo}/actions/runs/{run_id}"
     if attempt is not None:
@@ -76,12 +127,19 @@ def _failure_details(run_id: int, attempt: int | None) -> dict[str, str]:
         for step in job.get("steps") or []:
             if step["conclusion"] != "failure":
                 continue
-            details = {
+            details: dict[str, str | int] = {
                 "workflow": job["workflow_name"],
                 "job": job["name"],
                 "step": step["name"],
                 "url": f"{job['html_url']}#step:{step['number']}:1",
             }
+            workflow_ref = os.getenv("GITHUB_WORKFLOW_REF")
+            if workflow_ref and os.getenv("GITHUB_EVENT_NAME") == "schedule":
+                workflow = workflow_ref.partition("@")[0].rsplit("/", 1)[-1]
+                count = _count_consecutive_failures(repo, workflow, run_id)
+                if count is not None:
+                    details["consecutive_failures"] = count
+
             endpoint = f"repos/{repo}/actions/jobs/{job['id']}/steps/{step['number']}/logs"
             try:
                 # Capture colored logs for parsing without printing them to the terminal.
@@ -95,6 +153,9 @@ def _failure_details(run_id: int, attempt: int | None) -> dict[str, str]:
             message = _extract_error_message(log.decode("utf-8-sig", errors="replace"))
             if message:
                 details["error_message"] = message
+                reason = _classify_error(message)
+                if reason:
+                    details["reason"] = reason
             return details
     return {}
 
@@ -109,9 +170,9 @@ if __name__ == "__main__":
 
     if failure and "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            for field in ("job", "step", "error_message"):
+            for field in ("job", "step", "reason", "consecutive_failures", "error_message"):
                 if field not in failure:
                     continue
-                value = " ".join(failure[field].splitlines()).replace("```", "'''")
+                value = " ".join(str(failure[field]).splitlines()).replace("```", "'''")
                 print(f"{field}={escape(value, quote=False)}", file=output)
             print(f"url={failure['url']}", file=output)
