@@ -159,3 +159,28 @@ def test_not_operator_on_range_comparison_raises(operator):
         _convert_filters(
             {"operator": "NOT", "conditions": [{"field": "meta.number", "operator": operator, "value": 1}]}
         )
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        {"field": "id", "operator": "==", "value": "a"},
+        {
+            "operator": "AND",
+            "conditions": [
+                {"field": "id", "operator": "==", "value": "a"},
+                {"field": "meta.lang", "operator": "==", "value": "ja"},
+            ],
+        },
+    ],
+    ids=["direct", "nested"],
+)
+def test_not_operator_on_document_id_raises(condition):
+    with pytest.raises(ChromaDocumentStoreFilterError, match="The NOT operator can't be applied to the document 'id'"):
+        _convert_filters({"operator": "NOT", "conditions": [condition]})
+
+
+def test_not_operator_on_metadata_id_negates_the_metadata_field():
+    result = _convert_filters({"operator": "NOT", "conditions": [{"field": "meta.id", "operator": "==", "value": "a"}]})
+
+    assert result.where == {"id": {"$ne": "a"}}

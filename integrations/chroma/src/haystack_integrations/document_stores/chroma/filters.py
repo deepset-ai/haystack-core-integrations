@@ -149,6 +149,10 @@ def _parse_logical_condition(condition: dict[str, Any]) -> dict[str, Any]:
     conditions = [_convert_filter_clause(c) for c in condition["conditions"]]
 
     if operator == "NOT":
+        # Chroma matches document IDs only through `ids`, which can include documents but not exclude them.
+        if _targets_document_id(condition):
+            msg = "The NOT operator can't be applied to the document 'id' field."
+            raise ChromaDocumentStoreFilterError(msg)
         # NOT negates the conjunction of its conditions, so by De Morgan it becomes
         # an OR of the negated conditions.
         negated = [_negate_clause(c) for c in conditions]
@@ -157,6 +161,12 @@ def _parse_logical_condition(condition: dict[str, Any]) -> dict[str, Any]:
         msg = f"Unknown operator {operator}"
         raise ChromaDocumentStoreFilterError(msg)
     return {OPERATORS[operator]: conditions}
+
+
+def _targets_document_id(condition: dict[str, Any]) -> bool:
+    if "field" in condition:
+        return condition["field"] == "id"
+    return any(_targets_document_id(c) for c in condition.get("conditions", []))
 
 
 def _negate_clause(clause: dict[str, Any]) -> dict[str, Any]:
