@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from haystack import logging
 from haystack.components.generators.utils import print_streaming_chunk
-from haystack.dataclasses import ChatMessage, ChatRole, ComponentInfo, ImageContent, StreamingChunk
+from haystack.dataclasses import ChatMessage, ChatRole, ComponentInfo, ImageContent, StreamingChunk, ToolCall
 from haystack.tools import Tool, Toolset
 from haystack.utils import Secret
 from httpx import Timeout
@@ -637,6 +637,28 @@ class TestRun:
 
 
 class TestMessageConversionAndMultimodal:
+    def test_prepare_api_call_with_assistant_tool_calls(self):
+        """Assistant messages carrying tool calls must be sent so tool results can reference them."""
+        tool_call = ToolCall(id="1", tool_name="weather", arguments={"city": "Paris"})
+        messages = [
+            ChatMessage.from_user("Weather in Paris?"),
+            ChatMessage.from_assistant(tool_calls=[tool_call]),
+            ChatMessage.from_tool("22C", origin=tool_call),
+        ]
+
+        generator = WatsonxChatGenerator(
+            model="ibm/granite-3-8b-instruct", project_id=Secret.from_token("test-project")
+        )
+
+        api_call = generator._prepare_api_call(messages=messages)
+
+        watsonx_messages = api_call["messages"]
+        assert len(watsonx_messages) == 3
+        assert watsonx_messages[1]["role"] == "assistant"
+        assert watsonx_messages[1]["tool_calls"][0]["function"]["name"] == "weather"
+        assert watsonx_messages[1]["tool_calls"][0]["id"] == "1"
+        assert watsonx_messages[2]["tool_call_id"] == "1"
+
     def test_prepare_api_call_with_image(self):
         """Test that a ChatMessage with ImageContent is converted to WatsonX format correctly."""
         base64_image = (

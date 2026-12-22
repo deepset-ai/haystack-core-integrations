@@ -371,8 +371,8 @@ class WatsonxChatGenerator:
         tool_definitions = [{"type": "function", "function": {**tool.tool_spec}} for tool in flattened_tools]
 
         for msg in messages:
-            # Watsonx tool call result messages are of the same format as OpenAI chat completions
-            if msg.tool_call_results:
+            # Watsonx tool call and tool call result messages are of the same format as OpenAI chat completions
+            if msg.tool_call_results or (msg.is_from(ChatRole.ASSISTANT) and msg.tool_calls):
                 watsonx_messages.append(msg.to_openai_dict_format(require_tool_call_ids=True))
                 continue
 
