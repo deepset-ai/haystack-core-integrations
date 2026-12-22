@@ -41,6 +41,8 @@ from typing import Any
 
 from haystack.errors import FilterError
 
+_MATCH_ALL = "(@id:{__haystack_match_all__} | -@id:{__haystack_match_all__})"
+
 
 def _normalize_filters(filters: dict[str, Any], supported_fields: dict[str, str]) -> str:
     """
@@ -218,6 +220,8 @@ def _in(field: str, value: Any, field_type: str) -> str:
     if not isinstance(value, list):
         msg = f"'in' operator requires a list value, got {type(value)}"
         raise FilterError(msg)
+    if not value:
+        return f"-{_MATCH_ALL}"
 
     if field_type == "tag":
         for v in value:
@@ -242,6 +246,8 @@ def _not_in(field: str, value: Any, field_type: str) -> str:
     if not isinstance(value, list):
         msg = f"'not in' operator requires a list value, got {type(value)}"
         raise FilterError(msg)
+    if not value:
+        return _MATCH_ALL
 
     if field_type == "tag":
         for v in value:
