@@ -238,6 +238,19 @@ class TestDocumentStoreUnit:
         _, kwargs = store._session.post.call_args
         assert kwargs["json"]["params"] == ["abc"]
 
+    def test_unique_values_search_term_is_not_a_like_pattern(self, store):
+        mock_resp = MagicMock(status_code=200)
+        mock_resp.json.return_value = {"result": []}
+        store._session = MagicMock()
+        store._session.post.return_value = mock_resp
+
+        store.get_metadata_field_unique_values("tag", search_term="50% It's")
+
+        _, kwargs = store._session.post.call_args
+        sql = kwargs["json"]["command"]
+        assert "LIKE" not in sql
+        assert "meta['tag'].asString().toLowerCase().indexOf('50% it\\'s') > -1" in sql
+
     def test_server_command_raises_runtimeerror(self, store):
         mock_resp = MagicMock(status_code=400, text="bad")
         store._session = MagicMock()
