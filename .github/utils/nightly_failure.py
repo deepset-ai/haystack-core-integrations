@@ -160,6 +160,38 @@ def _failure_details(run_id: int, attempt: int | None) -> dict[str, str | int]:
     return {}
 
 
+def _mrkdwn(text: str) -> dict[str, str]:
+    return {"type": "mrkdwn", "text": text}
+
+
+def _build_slack_blocks(details: dict[str, str | int], title: str, *, mention_channel: bool) -> list[dict[str, object]]:
+    """Build the Slack notification, omitting unavailable details."""
+    header = f"<!channel>\n{title}" if mention_channel else title
+    blocks: list[dict[str, object]] = [
+        {"type": "section", "text": _mrkdwn(header)},
+        {"type": "divider"},
+    ]
+
+    fields = []
+    if count := details.get("consecutive_failures"):
+        fields.append(_mrkdwn(f"🔁 *Consecutive failed runs:* {count}"))
+    if reason := details.get("reason"):
+        if not fields:
+            fields.append(_mrkdwn("\u200b"))  # Keep the reason on the right when history is unavailable.
+        fields.append(_mrkdwn(f"*{reason}*"))
+    if fields:
+        blocks.append({"type": "section", "fields": fields})
+
+    job = escape(str(details["job"]), quote=False)
+    step = escape(str(details["step"]), quote=False)
+    blocks.append({"type": "section", "fields": [_mrkdwn(f"*Job*\n{job}"), _mrkdwn(f"*Step*\n{step}")]})
+    if message := details.get("error_message"):
+        error = escape(str(message), quote=False).replace("```", "'''")
+        blocks.append({"type": "section", "text": _mrkdwn(f"*Error*\n```{error}```")})
+    blocks.append({"type": "context", "elements": [_mrkdwn(f"<{details['url']}|View logs>")]})
+    return blocks
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id", type=int)
@@ -169,10 +201,8 @@ if __name__ == "__main__":
     print(json.dumps(failure))
 
     if failure and "GITHUB_OUTPUT" in os.environ:
+        title = os.environ["SLACK_TITLE"]
+        blocks = _build_slack_blocks(failure, title, mention_channel=os.getenv("MENTION_CHANNEL") == "true")
+        payload = {"text": title, "blocks": blocks}
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            for field in ("job", "step", "reason", "consecutive_failures", "error_message"):
-                if field not in failure:
-                    continue
-                value = " ".join(str(failure[field]).splitlines()).replace("```", "'''")
-                print(f"{field}={escape(value, quote=False)}", file=output)
-            print(f"url={failure['url']}", file=output)
+            print(f"payload={json.dumps(payload)}", file=output)

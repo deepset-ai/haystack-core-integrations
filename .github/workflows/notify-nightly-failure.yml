@@ -14,6 +14,8 @@ on:
 jobs:
   notify:
     runs-on: ubuntu-slim
+    env:
+      SLACK_TITLE: ${{ github.repository }} - *${{ github.workflow }}* failed on `${{ github.ref_name }}`
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -28,27 +30,18 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          MENTION_CHANNEL: ${{ inputs.mention-channel }}
         run: python3 .github/utils/nightly_failure.py "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
 
       - name: Send Slack notification
         uses: slackapi/slack-github-action@45a88b9581bfab2566dc881e2cd66d334e621e2c # v3.0.3
+        env:
+          FALLBACK_PAYLOAD: |
+            text: |
+              ${{ inputs.mention-channel && '<!channel>' || '' }}
+              ${{ env.SLACK_TITLE }}
+              <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View logs>
         with:
           webhook: ${{ secrets.slack-webhook-url }}
           webhook-type: incoming-webhook
-          payload: |
-            text: ${{ github.repository }} - ${{ github.workflow }} failed on ${{ github.ref_name }}
-            blocks:
-              - type: "section"
-                text:
-                  type: "mrkdwn"
-                  text: |
-                    ${{ inputs.mention-channel && '<!channel>' || '' }}
-                    ${{ github.repository }} - *${{ github.workflow }}* failed on `${{ github.ref_name }}`
-                    ${{ steps.failure_details.outputs.reason }}
-                    ${{ steps.failure_details.outputs.consecutive_failures && format('🔁 *Consecutive failed runs:* {0}', steps.failure_details.outputs.consecutive_failures) || '' }}
-
-                    ${{ steps.failure_details.outputs.job && format('*Job:* {0}', steps.failure_details.outputs.job) || '' }}
-                    ${{ steps.failure_details.outputs.step && format('*Step:* {0}', steps.failure_details.outputs.step) || '' }}
-                    ${{ steps.failure_details.outputs.error_message && format('*Error:* ```{0}```', steps.failure_details.outputs.error_message) || '' }}
-
-                    <${{ steps.failure_details.outputs.url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}|View logs>
+          payload: ${{ steps.failure_details.outputs.payload || env.FALLBACK_PAYLOAD }}
