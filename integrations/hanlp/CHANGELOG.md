@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/hanlp-v3.0.2] - 2026-12-21
+
+### 🐛 Bug Fixes
+
+- HanLP - pin torch<2.16 (#4524)
+
+
 ## [integrations/hanlp-v3.0.1] - 2026-12-18
 
 ### 🐛 Bug Fixes
