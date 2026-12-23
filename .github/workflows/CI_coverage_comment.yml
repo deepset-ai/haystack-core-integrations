@@ -4,6 +4,7 @@ on:
   workflow_run:
     workflows:
       - "Test / a2a"
+      - "Test / aerospike"
       - "Test / agent_pack"
       - "Test / aimlapi"
       - "Test / alloydb"
