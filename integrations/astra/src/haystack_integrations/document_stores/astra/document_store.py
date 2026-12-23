@@ -2,12 +2,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
+import time
 from asyncio import AbstractEventLoop, Lock, get_running_loop
 from collections.abc import Generator
 from typing import Any
 from warnings import warn
 
 from astrapy import AsyncCollection, AsyncDatabase, Collection, Database
+from astrapy.info import CollectionDefinition
 from haystack import default_from_dict, default_to_dict, logging
 from haystack.dataclasses import Document
 from haystack.document_stores.errors import DocumentStoreError, DuplicateDocumentError, MissingDocumentError
@@ -29,6 +32,8 @@ logger = logging.getLogger(__name__)
 
 
 MAX_BATCH_SIZE = 20
+_RECREATE_ATTEMPTS = 3
+_RECREATE_RETRY_DELAY_SECONDS = 2.0
 
 
 def _batches(input_list: list[Any], batch_size: int) -> Generator[list[Any], None, None]:
@@ -693,14 +698,41 @@ class AstraDocumentStore:
         else:
             logger.error("Could not delete all documents")
 
+    def _missing_collection_error(self) -> DocumentStoreError:
+        msg = f"Collection '{self.collection_name}' is missing after {_RECREATE_ATTEMPTS} attempts to recreate it."
+        return DocumentStoreError(msg)
+
+    def _create_and_verify_collection(self, database: Database, definition: CollectionDefinition) -> Collection:
+        # Right after a drop, Astra can report a successful creation although no collection exists afterwards.
+        # Creating a collection that exists with the same definition has no effect, so repeating the call is safe.
+        for attempt in range(_RECREATE_ATTEMPTS):
+            if attempt > 0:
+                time.sleep(_RECREATE_RETRY_DELAY_SECONDS)
+            collection = database.create_collection(self.collection_name, definition=definition)
+            if _find_collection(self.collection_name, database.list_collections()) is not None:
+                return collection
+        raise self._missing_collection_error()
+
+    async def _create_and_verify_collection_async(
+        self, database: AsyncDatabase, definition: CollectionDefinition
+    ) -> AsyncCollection:
+        # See `_create_and_verify_collection`.
+        for attempt in range(_RECREATE_ATTEMPTS):
+            if attempt > 0:
+                await asyncio.sleep(_RECREATE_RETRY_DELAY_SECONDS)
+            collection = await database.create_collection(self.collection_name, definition=definition)
+            if _find_collection(self.collection_name, await database.list_collections()) is not None:
+                return collection
+        raise self._missing_collection_error()
+
     def delete_all_documents(self, *, recreate_index: bool = False) -> None:
         """
         Deletes all documents from the document store.
 
         :param recreate_index: If `True`, drops the collection and recreates it with its current definition (vector
             dimension, metric and indexing settings) instead of deleting its documents. Dropping and creating a
-            collection takes several seconds and is not atomic: if the creation fails, the next operation creates the
-            collection from this store's settings.
+            collection takes several seconds and is not atomic: if the collection is missing afterwards, its creation is
+            retried. If the creation fails, the next operation creates the collection from this store's settings.
         :raises DocumentStoreError: if the documents could not be deleted or the collection could not be recreated.
         """
         deletion_counter = -1
@@ -710,7 +742,7 @@ class AstraDocumentStore:
                 definition = collection.options()
                 collection.drop()
                 self._collection = None
-                self._collection = collection.database.create_collection(self.collection_name, definition=definition)
+                self._collection = self._create_and_verify_collection(collection.database, definition)
             else:
                 deletion_counter = collection.delete_many({}).deleted_count
         except Exception as e:
@@ -724,8 +756,8 @@ class AstraDocumentStore:
 
         :param recreate_index: If `True`, drops the collection and recreates it with its current definition (vector
             dimension, metric and indexing settings) instead of deleting its documents. Dropping and creating a
-            collection takes several seconds and is not atomic: if the creation fails, the next operation creates the
-            collection from this store's settings.
+            collection takes several seconds and is not atomic: if the collection is missing afterwards, its creation is
+            retried. If the creation fails, the next operation creates the collection from this store's settings.
         :raises DocumentStoreError: if the documents could not be deleted or the collection could not be recreated.
         """
         deletion_counter = -1
@@ -737,7 +769,7 @@ class AstraDocumentStore:
                 self._async_collection = None
                 # The database used to open the cached collection is already closed, so open a new one.
                 async with self._async_database() as database:
-                    recreated = await database.create_collection(self.collection_name, definition=definition)
+                    recreated = await self._create_and_verify_collection_async(database, definition)
                 await collection.__aexit__()
                 self._async_collection = recreated
             else:

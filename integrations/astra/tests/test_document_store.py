@@ -28,6 +28,7 @@ from haystack_integrations.document_stores.astra import AstraDocumentStore
 from haystack_integrations.document_stores.astra.errors import AstraDocumentStoreFilterError
 
 CLIENT_PATH = "haystack_integrations.document_stores.astra.astra_client.DataAPIClient"
+STORE_MODULE = "haystack_integrations.document_stores.astra.document_store"
 
 
 @pytest.fixture
@@ -436,15 +437,33 @@ def test_delete_all_documents_wraps_exception(mocked_store):
     collection.delete_many.assert_called_once_with({})
 
 
-def test_delete_all_documents_recreate_index(mocked_store):
+@pytest.mark.parametrize("lost_creations", [0, 1])
+def test_delete_all_documents_recreate_index(mocked_store, lost_creations):
     store, collection = mocked_store
-    store.delete_all_documents(recreate_index=True)
+    database = collection.database
+    descriptor = CollectionDescriptor(name="documents", definition=CollectionDefinition(), raw_descriptor={})
+    database.list_collections.side_effect = [[]] * lost_creations + [[descriptor]]
+    with mock.patch(f"{STORE_MODULE}.time.sleep") as sleep:
+        store.delete_all_documents(recreate_index=True)
     collection.drop.assert_called_once_with()
-    collection.database.create_collection.assert_called_once_with(
-        "documents", definition=collection.options.return_value
-    )
+    create_call = mock.call("documents", definition=collection.options.return_value)
+    assert database.create_collection.call_args_list == [create_call] * (lost_creations + 1)
+    assert sleep.call_count == lost_creations
     collection.delete_many.assert_not_called()
-    assert store._collection is collection.database.create_collection.return_value
+    assert store._collection is database.create_collection.return_value
+
+
+def test_delete_all_documents_recreate_index_missing_collection(mocked_store):
+    store, collection = mocked_store
+    store._collection = collection
+    collection.database.list_collections.return_value = []
+    with (
+        mock.patch(f"{STORE_MODULE}.time.sleep"),
+        pytest.raises(DocumentStoreError, match="'documents' is missing after 3 attempts"),
+    ):
+        store.delete_all_documents(recreate_index=True)
+    # The next operation creates the collection again from the store settings.
+    assert store._collection is None
 
 
 def test_delete_all_documents_recreate_index_failure(mocked_store):
