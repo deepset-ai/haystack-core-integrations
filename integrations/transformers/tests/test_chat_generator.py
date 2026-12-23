@@ -6,7 +6,7 @@ import asyncio
 from unittest.mock import Mock, patch
 
 import pytest
-from haystack.dataclasses import ChatMessage, ChatRole, ToolCall
+from haystack.dataclasses import ChatMessage, ChatRole, ImageContent, ToolCall
 from haystack.dataclasses.streaming_chunk import StreamingChunk
 from haystack.tools import Tool
 from haystack.tools.toolset import Toolset
@@ -486,6 +486,89 @@ class TestRun:
         assert mock_convert.call_count == 2
         mock_convert.assert_any_call(messages[0])
         mock_convert.assert_any_call(messages[1])
+
+
+class TestImageInputs:
+    @pytest.fixture(params=["run", "run_async"])
+    def run_generator(self, request, mock_pipeline_with_tokenizer):
+        async def run(messages, **kwargs):
+            generator = TransformersChatGenerator(
+                task=mock_pipeline_with_tokenizer.task, generation_kwargs={"do_sample": False}
+            )
+            generator.pipeline = mock_pipeline_with_tokenizer
+            try:
+                if request.param == "run_async":
+                    return await generator.run_async(messages, **kwargs)
+                return generator.run(messages, **kwargs)
+            finally:
+                generator.close()
+
+        return run
+
+    @pytest.mark.asyncio
+    async def test_interleaved_images(self, mock_pipeline_with_tokenizer, run_generator):
+        pipeline = mock_pipeline_with_tokenizer
+        pipeline.task = "image-text-to-text"
+        pipeline.processor.apply_chat_template.return_value = "Compare <image> with <image>"
+        first = ImageContent(base64_image="Zmlyc3Q=", mime_type="image/png", validation=False)
+        second = ImageContent(base64_image="c2Vjb25k", mime_type="image/jpeg", validation=False)
+        messages = [
+            ChatMessage.from_system("Describe differences."),
+            ChatMessage.from_user(content_parts=["Compare ", first, " with ", second]),
+        ]
+
+        result = await run_generator(messages)
+
+        assert pipeline.processor.apply_chat_template.call_args.args[0] == [
+            {"role": "system", "content": [{"type": "text", "text": "Describe differences."}]},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Compare "},
+                    {"type": "image"},
+                    {"type": "text", "text": " with "},
+                    {"type": "image"},
+                ],
+            },
+        ]
+        pipeline.assert_called_once_with(
+            ["data:image/png;base64,Zmlyc3Q=", "data:image/jpeg;base64,c2Vjb25k"],
+            text="Compare <image> with <image>",
+            generate_kwargs={"do_sample": False, "pad_token_id": 100, "max_new_tokens": 512},
+            return_full_text=False,
+        )
+        assert result["replies"][0].text == "Berlin is cool"
+
+    @pytest.mark.asyncio
+    async def test_streaming_with_image(self, mock_pipeline_with_tokenizer, run_generator):
+        pipeline = mock_pipeline_with_tokenizer
+        pipeline.task = "image-text-to-text"
+        pipeline.processor.apply_chat_template.return_value = "<image> Describe this"
+        image = ImageContent(base64_image="Zmlyc3Q=", mime_type="image/png", validation=False)
+        messages = [ChatMessage.from_user(content_parts=[image, "Describe this"])]
+
+        await run_generator(messages, streaming_callback=streaming_callback_handler)
+
+        streamer = pipeline.call_args.kwargs["generate_kwargs"]["streamer"]
+        assert streamer.decode_kwargs["skip_special_tokens"] is True
+
+    @pytest.mark.asyncio
+    async def test_text_only_with_vision_model(self, mock_pipeline_with_tokenizer, run_generator):
+        pipeline = mock_pipeline_with_tokenizer
+        pipeline.task = "image-text-to-text"
+        pipeline.processor.apply_chat_template.return_value = "User: Hello"
+        await run_generator("Hello")
+        assert pipeline.call_args.args == (None,)
+        assert pipeline.call_args.kwargs["text"] == "User: Hello"
+
+    @pytest.mark.asyncio
+    async def test_text_generation_rejects_images(self, mock_pipeline_with_tokenizer, run_generator):
+        mock_pipeline_with_tokenizer.task = "text-generation"
+        image = ImageContent(base64_image="Zmlyc3Q=", mime_type="image/png", validation=False)
+        messages = [ChatMessage.from_user(content_parts=[image])]
+        with pytest.raises(ValueError, match="image-text-to-text"):
+            await run_generator(messages)
+        mock_pipeline_with_tokenizer.assert_not_called()
 
 
 class TestValidationAndTools:
