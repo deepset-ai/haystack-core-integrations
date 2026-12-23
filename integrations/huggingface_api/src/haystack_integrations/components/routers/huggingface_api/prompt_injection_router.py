@@ -326,8 +326,7 @@ class HuggingFaceTEIPromptInjectionRouter:
     @component.output_types(benign=list[ChatMessage], injection=list[ChatMessage])
     async def run_async(self, messages: list[ChatMessage]) -> dict[str, list[ChatMessage]]:
         """
-        Asynchronously route the entire conversation based on the messages selected by `roles` and
-        `last_message_only`.
+        Asynchronously route the conversation based on the messages selected by `roles` and `last_message_only`.
 
         :param messages:
             The conversation to check.
