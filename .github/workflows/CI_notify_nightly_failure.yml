@@ -1,0 +1,50 @@
+name: Notify Slack of a nightly failure
+
+on:
+  workflow_call:
+    inputs:
+      mention-channel:
+        description: Mention @channel in the Slack notification
+        type: boolean
+        default: true
+    secrets:
+      slack-webhook-url:
+        required: true
+
+jobs:
+  notify:
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-slim
+    env:
+      SLACK_TITLE: ${{ github.repository }} - *${{ github.workflow }}* failed on `${{ github.ref_name }}`
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/utils
+
+      - name: Find the first failed step and extract its error
+        id: failure_details
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MENTION_CHANNEL: ${{ inputs.mention-channel }}
+        run: python3 .github/utils/prepare_nightly_notification.py "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+
+      - name: Send Slack notification
+        uses: slackapi/slack-github-action@45a88b9581bfab2566dc881e2cd66d334e621e2c # v3.0.3
+        env:
+          FALLBACK_PAYLOAD: |
+            text: |
+              ${{ inputs.mention-channel && '<!channel>' || '' }}
+              ${{ env.SLACK_TITLE }}
+              <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View logs>
+        with:
+          webhook: ${{ secrets.slack-webhook-url }}
+          webhook-type: incoming-webhook
+          payload: ${{ steps.failure_details.outputs.payload || env.FALLBACK_PAYLOAD }}
