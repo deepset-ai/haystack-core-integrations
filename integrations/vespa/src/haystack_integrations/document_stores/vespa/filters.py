@@ -5,12 +5,16 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from typing import Any
 
 from haystack.errors import FilterError
 
 from .errors import VespaDocumentStoreFilterError
+
+# A Vespa field name, optionally followed by struct field names (`my_struct.my_field`)
+_FIELD_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 def _format_yql_value(value: Any) -> str:
@@ -52,9 +56,15 @@ def _validate_in_values(field: str, operator: str, value: list[Any]) -> None:
 def _normalize_field_name(field: str, *, content_field: str) -> str:
     if field == "content":
         return content_field
-    if field.startswith("meta."):
-        return field[5:]
-    return field
+    normalized_field = field[5:] if field.startswith("meta.") else field
+    # The field name is written into the YQL query as it is, so anything that isn't a field name would change the query
+    if not _FIELD_NAME_RE.fullmatch(normalized_field):
+        msg = (
+            f"Invalid filter field name: '{field}'. Vespa field names may only contain letters, digits and "
+            "underscores, and can't start with a digit."
+        )
+        raise VespaDocumentStoreFilterError(msg)
+    return normalized_field
 
 
 def _validate_ordered_filter_value(operator: str, value: Any) -> None:
