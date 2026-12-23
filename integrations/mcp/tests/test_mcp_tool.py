@@ -378,6 +378,21 @@ class TestMCPTool:
         assert mock_connect.call_count == 1
 
     @pytest.mark.parametrize("eager_connect", [False, True])
+    @pytest.mark.parametrize(
+        ("description", "expected"),
+        [(None, "Add two integers."), ("Custom add description.", "Custom add description.")],
+    )
+    def test_mcp_tool_description_after_warm_up(self, eager_connect, description, expected, mcp_tool_cleanup):
+        """Test that the server description is used after warm_up() unless a custom one is given."""
+        server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
+        tool = MCPTool(name="add", server_info=server_info, description=description, eager_connect=eager_connect)
+        mcp_tool_cleanup(tool)
+
+        tool.warm_up()
+
+        assert tool.tool_spec["description"] == expected
+
+    @pytest.mark.parametrize("eager_connect", [False, True])
     def test_mcp_tool_reopens_after_close(self, eager_connect, mcp_calculator_server, mcp_tool_cleanup):
         port = mcp_calculator_server("sse")
         server_info = SSEServerInfo(url=f"http://127.0.0.1:{port}/sse", max_retries=0)

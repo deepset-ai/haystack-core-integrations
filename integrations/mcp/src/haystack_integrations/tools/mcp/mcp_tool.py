@@ -1038,7 +1038,7 @@ class MCPTool(Tool):
 
         :param name: Name of the tool to use
         :param server_info: Server connection information
-        :param description: Custom description (if None, server description will be used)
+        :param description: Custom description (if None, the server description is used once connected)
         :param connection_timeout: Timeout in seconds for server connection
         :param invocation_timeout: Default timeout in seconds for tool invocations
         :param eager_connect: If True, connect to server during initialization.
@@ -1257,11 +1257,12 @@ class MCPTool(Tool):
         return set(self.parameters.get("properties", {}))
 
     def warm_up(self) -> None:
-        """Connect and fetch the tool schema unless already connected."""
+        """Connect and fetch the tool schema and description unless already connected."""
         with self._lock:
             if self._client is not None:
                 return
             tool = self._connect_and_initialize(self.name)
+            self.description = self.description or tool.description or ""
             self.parameters = mcp_field_value(model=tool, name="input_schema")
 
             # Lazy construction skips name validation until the remote schema is available.

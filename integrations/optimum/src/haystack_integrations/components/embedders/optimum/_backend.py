@@ -301,20 +301,31 @@ def _pooling_from_model_config(model: str, token: str | None = None) -> OptimumE
     with open(pooling_config_path) as f:
         pooling_config = json.load(f)
 
-    # Filter only those keys that start with "pooling_mode" and are True
-    true_pooling_modes = [key for key, value in pooling_config.items() if key.startswith("pooling_mode") and value]
-
-    # If exactly one True pooling mode is found, return it
-    # If no True pooling modes or more than one True pooling mode is found, return None
-    if len(true_pooling_modes) == 1:
-        pooling_mode_from_config = true_pooling_modes[0]
-        pooling_mode = _POOLING_MODES_MAP.get(pooling_mode_from_config)
+    if "pooling_mode" in pooling_config:
+        # Newer versions of Sentence Transformers save one mode by name, or a list of modes
+        modes = pooling_config["pooling_mode"]
+        if isinstance(modes, str):
+            modes = [modes]
+        modes_map = _POOLING_MODES_MAP
     else:
-        pooling_mode = None
-    return pooling_mode
+        # Older versions save a boolean for each mode, e.g. `"pooling_mode_mean_tokens": true`
+        modes = [key for key, value in pooling_config.items() if key.startswith("pooling_mode") and value]
+        modes_map = _LEGACY_POOLING_MODES_MAP
+
+    # If exactly one pooling mode is found, return it. Combinations of pooling modes are not supported.
+    return modes_map.get(modes[0]) if len(modes) == 1 else None
 
 
 _POOLING_MODES_MAP = {
+    "cls": OptimumEmbedderPooling.CLS,
+    "mean": OptimumEmbedderPooling.MEAN,
+    "max": OptimumEmbedderPooling.MAX,
+    "mean_sqrt_len_tokens": OptimumEmbedderPooling.MEAN_SQRT_LEN,
+    "weightedmean": OptimumEmbedderPooling.WEIGHTED_MEAN,
+    "lasttoken": OptimumEmbedderPooling.LAST_TOKEN,
+}
+
+_LEGACY_POOLING_MODES_MAP = {
     "pooling_mode_cls_token": OptimumEmbedderPooling.CLS,
     "pooling_mode_mean_tokens": OptimumEmbedderPooling.MEAN,
     "pooling_mode_max_tokens": OptimumEmbedderPooling.MAX,

@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/solr-v2.2.0] - 2026-12-23
+
+### 🚀 Features
+
+- SolrEmbeddingRetriever - add optional score_threshold (#4522)
+
+
 ## [integrations/solr-v2.1.0] - 2026-12-15
 
 ### 🚀 Features
