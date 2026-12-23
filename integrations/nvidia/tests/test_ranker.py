@@ -252,9 +252,10 @@ class TestRun:
                 None,
                 "https://ai.api.nvidia.com/v1/retrieval/nvidia/nv-rerankqa-mistral-4b-v3/reranking",
             ),
+            (None, None, "https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-1b/reranking"),
             ("custom-rerank-model", "http://localhost:8000/v1", "http://localhost:8000/v1/ranking"),
         ],
-        ids=["hosted", "local-nim"],
+        ids=["hosted", "hosted-default-model", "local-nim"],
     )
     def test_ranking_url(self, requests_mock, monkeypatch, model, api_url, expected_url) -> None:
         # Hosted models are assigned a per-model endpoint that already includes the full path,

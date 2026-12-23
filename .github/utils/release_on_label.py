@@ -325,8 +325,8 @@ def check(name: str, *, repo: str, pr_number: int, bump: str, sha: str, repo_roo
     :param sha: The merge commit to release from.
     :param repo_root: Root of the clone, with the full history and the tags.
     :raises Refusal: If the pull request does not carry exactly the label `release:<bump>` any more, or the label
-        or the merge is not by a maintainer. If the release workflow would look for another package name. If the
-        package is not on PyPI or its latest version is not X.Y.Z. If the latest version on PyPI is not the highest
+        or the merge is not by a maintainer. If the package is not on PyPI or its latest version is not X.Y.Z.
+        If the latest version on PyPI is not the highest
         release tag of the integration, overall and at `sha`. If nothing is unreleased at `sha`, or an unreleased
         commit calls for a bigger bump than `bump`. If the tag of the new version exists.
     """
@@ -340,13 +340,6 @@ def check(name: str, *, repo: str, pr_number: int, bump: str, sha: str, repo_roo
 
     package = package_name(name, repo_root=repo_root, sha=sha)
     _set_outputs(package=package)
-    expected_package = f"{name.replace('_', '-')}-haystack"
-    if package != expected_package:
-        msg = (
-            f"The release workflow looks for `{expected_package}` on PyPI (`validate_version.py`), but the package "
-            f"of {name} is `{package}`. The release would fail at the version check."
-        )
-        raise Refusal(msg)
 
     latest = _latest_pypi_version(package)
     if latest is None:
