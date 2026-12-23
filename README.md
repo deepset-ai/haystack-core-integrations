@@ -5,8 +5,9 @@
 | Name                                                                              |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |---------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/fetchers/webrouter/webrouter\_fetcher.py    |       76 |        0 |       20 |        1 |     99% | 103-\>107 |
+| src/haystack\_integrations/components/websearch/webrouter/webrouter\_answer.py    |       72 |        0 |       16 |        1 |     99% | 103-\>107 |
 | src/haystack\_integrations/components/websearch/webrouter/webrouter\_websearch.py |       73 |        0 |       16 |        1 |     99% | 104-\>108 |
-| **TOTAL**                                                                         |  **149** |    **0** |   **36** |    **2** | **99%** |           |
+| **TOTAL**                                                                         |  **221** |    **0** |   **52** |    **3** | **99%** |           |
 
 
 ## Setup coverage badge
