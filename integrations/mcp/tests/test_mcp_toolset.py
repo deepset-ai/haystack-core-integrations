@@ -426,6 +426,25 @@ class TestMCPToolset:
         assert callable(new_toolset.outputs_to_string["add"]["handler"])
         assert new_toolset.tool_descriptions == {"add": "Custom add description."}
 
+    @pytest.mark.parametrize("eager_connect", [True, False])
+    async def test_toolset_hides_state_parameters_from_schema(self, eager_connect, mcp_tool_cleanup):
+        """Test that parameters supplied from state are not part of the schema the LLM sees."""
+        toolset = mcp_tool_cleanup(
+            MCPToolset(
+                server_info=InMemoryServerInfo(server=calculator_mcp._mcp_server),
+                tool_names=["add", "subtract"],
+                eager_connect=eager_connect,
+                inputs_from_state={"add": {"first_number": "a"}},
+            )
+        )
+        toolset.warm_up()
+
+        schemas = {tool.name: tool.tool_spec["parameters"] for tool in toolset.tools}
+        assert set(schemas["add"]["properties"]) == {"b"}
+        assert schemas["add"]["required"] == ["b"]
+        assert set(schemas["subtract"]["properties"]) == {"a", "b"}
+        assert schemas["subtract"]["required"] == ["a", "b"]
+
     async def test_toolset_state_config_unknown_tool_warning(self, caplog):
         """Test that a warning is logged when state config references unknown tools.
 

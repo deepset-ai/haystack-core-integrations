@@ -115,6 +115,23 @@ def _extract_first_text_element(tool_call_result: str) -> str | dict[str, Any]:
     return parsed
 
 
+def _remove_state_parameters(parameters: dict[str, Any], inputs_from_state: dict[str, str] | None) -> None:
+    """
+    Remove the parameters supplied from Agent state from a tool's JSON schema, in place.
+
+    The LLM must not see them: its arguments take precedence over state values. This matches `ComponentTool`.
+
+    :param parameters: JSON schema of the tool parameters.
+    :param inputs_from_state: Mapping of state keys to tool parameter names.
+    """
+    if not inputs_from_state or "properties" not in parameters:
+        return
+    for name in inputs_from_state.values():
+        parameters["properties"].pop(name, None)
+        if name in parameters.get("required", []):
+            parameters["required"].remove(name)
+
+
 class AsyncExecutor:
     """Thread-safe event loop executor for running async code from sync contexts."""
 
@@ -1107,13 +1124,7 @@ class MCPTool(Tool):
                 outputs_to_state=outputs_to_state,
             )
 
-            # Remove inputs_from_state keys from parameters schema if present
-            # This matches the behavior of ComponentTool
-            if inputs_from_state and "properties" in self.parameters:
-                for key in inputs_from_state.values():
-                    self.parameters["properties"].pop(key, None)
-                    if "required" in self.parameters and key in self.parameters["required"]:
-                        self.parameters["required"].remove(key)
+            _remove_state_parameters(parameters=self.parameters, inputs_from_state=inputs_from_state)
 
             logger.debug(f"TOOL: Initialization complete for '{name}'")
 
@@ -1276,13 +1287,7 @@ class MCPTool(Tool):
                         )
                         raise ValueError(msg)
 
-            # Remove inputs_from_state keys from parameters schema if present
-            # This matches the behavior of ComponentTool
-            if self._inputs_from_state and "properties" in self.parameters:
-                for key in self._inputs_from_state.values():
-                    self.parameters["properties"].pop(key, None)
-                    if "required" in self.parameters and key in self.parameters["required"]:
-                        self.parameters["required"].remove(key)
+            _remove_state_parameters(parameters=self.parameters, inputs_from_state=self._inputs_from_state)
 
     def to_dict(self) -> dict[str, Any]:
         """
