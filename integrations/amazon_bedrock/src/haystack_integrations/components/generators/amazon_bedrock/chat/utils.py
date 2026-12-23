@@ -375,6 +375,7 @@ def _reasoning_content_from_blocks(blocks: list[dict[str, str]]) -> ReasoningCon
 
     Claude can return several reasoning blocks in one response, each with its own signature, and rejects the next
     request if one of them is missing. With more than one, all of them are kept in `extra["reasoning_blocks"]`.
+    See https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks#prefix-check
 
     :param blocks: The `text` and, if any, `signature` of each reasoning block, in order.
     :returns: The combined ReasoningContent, or `None` if no block has a text or a signature.
