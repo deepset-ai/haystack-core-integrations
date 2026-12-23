@@ -592,16 +592,6 @@ def _process_reasoning_contents(chunks: list[StreamingChunk]) -> ReasoningConten
         if chunk.reasoning is None:
             continue
 
-        # Only thinking text or redacted thinking trigger grouping. Signatures are metadata only
-        has_thinking_text = bool(chunk.reasoning.reasoning_text)
-        has_redacted_thinking = chunk.reasoning.extra.get("redacted_thinking") is not None
-
-        if not (has_thinking_text or has_redacted_thinking):
-            # This is a signature-only chunk. Accumulate it but don't start a new group.
-            if chunk.reasoning.extra.get("signature") is not None:
-                content_block_signature = chunk.reasoning.extra["signature"]
-            continue
-
         # Start new group when index changes
         if current_index is not None and chunk.index != current_index:
             _finalize_reasoning_group(
@@ -665,7 +655,9 @@ def _finalize_reasoning_group(
     :param content_block_signature: The signature for the current reasoning group, if any.
     :param content_block_redacted_thinking: The redacted thinking data for the current group, if any.
     """
-    if content_block_text:
+    # Thinking blocks can have a signature but no text, and Anthropic needs them back too, see
+    # https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks#prefix-check
+    if content_block_text or content_block_signature:
         formatted_reasoning_contents.append(
             {
                 "reasoning_content": {
