@@ -523,6 +523,9 @@ class TestDocumentStore(
         """
         Cleaning up document store
         """
+        # Astra can lose the collection when it is dropped and recreated right away. Reruns reuse this class-scoped
+        # store, so discard its cached collection to look it up again and create it if it is missing.
+        document_store.close()
         document_store.delete_all_documents()
         assert document_store.count_documents() == 0
 
