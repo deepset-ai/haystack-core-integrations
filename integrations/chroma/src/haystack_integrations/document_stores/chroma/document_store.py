@@ -266,11 +266,16 @@ class ChromaDocumentStore:
             return {"include": ["embeddings", "documents", "metadatas", "distances"]}
 
         chroma_filters = _convert_filters(filters=filters)
-        return {
+        kwargs: dict[str, Any] = {
             "where": chroma_filters.where,
             "where_document": chroma_filters.where_document,
             "include": ["embeddings", "documents", "metadatas", "distances"],
         }
+        if chroma_filters.ids:
+            kwargs["ids"] = chroma_filters.ids
+            # Without `where`, Chroma raises an internal error for an unknown id. This one matches every document.
+            kwargs["where"] = {"$or": [{"id": {"$eq": ""}}, {"id": {"$ne": ""}}]}
+        return kwargs
 
     @staticmethod
     def _infer_type_from_value(value: Any) -> str:

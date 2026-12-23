@@ -45,6 +45,20 @@ class TestDocumentStoreAsyncUnit:
             with pytest.raises(ValueError, match="Invalid client_settings"):
                 await store._ensure_initialized_async()
 
+    async def test_search_embeddings_async_with_document_id_filter(self):
+        store = ChromaDocumentStore(host="localhost", port=8000)
+        collection = mock.AsyncMock()
+        collection.configuration_json = {}
+        collection.metadata = {}
+        collection.get.return_value = {"ids": ["target"]}
+        collection.query.return_value = {"ids": [["target"]], "documents": [["target"]]}
+        store._async_collection = collection
+
+        filters = {"field": "id", "operator": "==", "value": "target"}
+        await store.search_embeddings_async([[1.0, 0.0]], top_k=2, filters=filters)
+
+        assert collection.query.await_args.kwargs["ids"] == ["target"]
+
     async def test_write_documents_async_skip_looks_up_each_id_once(self):
         store = ChromaDocumentStore(host="localhost", port=8000)
         collection = mock.AsyncMock()
@@ -122,6 +136,21 @@ class TestDocumentStoreAsync(
         doc = Document(content="test doc")
         await document_store.write_documents_async([doc])
         assert await document_store.count_documents_async() == 1
+
+    @pytest.mark.parametrize(("document_id", "expected_ids"), [("target", ["target"]), ("missing", [])])
+    async def test_search_async_with_document_id_filter(
+        self, document_store: ChromaDocumentStore, document_id, expected_ids
+    ):
+        await document_store.write_documents_async(
+            [Document(id="closest", content="closest"), Document(id="target", content="target")]
+        )
+        filters = {"field": "id", "operator": "==", "value": document_id}
+
+        by_text = await document_store.search_async(["closest"], top_k=2, filters=filters)
+        by_embedding = await document_store.search_embeddings_async([[0.1] * 768], top_k=2, filters=filters)
+
+        assert [document.id for document in by_text[0]] == expected_ids
+        assert [document.id for document in by_embedding[0]] == expected_ids
 
     # ── Chroma-specific tests (not covered by mixins) ──────────────────────
 
