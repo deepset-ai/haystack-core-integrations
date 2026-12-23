@@ -188,6 +188,7 @@ class FunASRTranscriber:
             FunASR's underlying audio backend (soundfile/ffmpeg) can decode.
         :param meta: Metadata to attach to the produced Documents. Pass a single dict
             to apply the same metadata to all Documents, or a list aligned with `sources`.
+            Metadata on a source `ByteStream` is preserved, with values from this parameter taking precedence.
         :returns: Dictionary with key `"documents"` — one `Document` per source whose
             `content` holds the full transcript text.
         """
@@ -219,8 +220,10 @@ class FunASRTranscriber:
     ) -> Document | None:
         """Transcribe a single audio source and return a Document, or None on empty result."""
         tmp_path: str | None = None
+        source_meta: dict[str, Any] = {}
 
         if isinstance(source, ByteStream):
+            source_meta = source.meta
             suffix = _mime_to_suffix(source.mime_type)
             with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
                 tmp.write(source.data)
@@ -245,7 +248,7 @@ class FunASRTranscriber:
 
             text = " ".join(r.get("text", "") for r in results).strip()
 
-            doc_meta: dict[str, Any] = {"file_path": source_name}
+            doc_meta: dict[str, Any] = {**source_meta, "file_path": source_name}
 
             timestamps = [ts for r in results for ts in (r.get("timestamp") or [])]
             if timestamps:
