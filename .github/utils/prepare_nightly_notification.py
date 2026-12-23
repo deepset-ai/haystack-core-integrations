@@ -38,6 +38,7 @@ PROVIDER_ACCOUNT_INDICATORS = (
     "requires more credits",
     "billing hard limit",
     "billing is not enabled",
+    "credit balance is too low",
     # Quota and plan limits
     "exceeded your current quota",
     "insufficient_quota",
@@ -46,9 +47,13 @@ PROVIDER_ACCOUNT_INDICATORS = (
     # Invalid or expired credentials
     "invalid token",
     "invalid api key",
+    "invalid x-api-key",
     "incorrect api key",
+    "api key not valid",
     "api key has expired",
+    "api key expired",
     "api key revoked",
+    "reported as leaked",
 )
 
 
