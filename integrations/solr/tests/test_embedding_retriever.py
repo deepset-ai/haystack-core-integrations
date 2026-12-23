@@ -192,6 +192,14 @@ class TestEmbeddingRetrieverIntegration:
         documents = (await retriever.run_async(query_embedding=[1.0, 0.0] + [0.0] * 766))["documents"]
         assert documents[0].id == "1"
 
+    def test_score_threshold_applies_to_solrs_normalized_score(self, document_store):
+        document_store.write_documents(self._documents(), DuplicatePolicy.OVERWRITE)
+        query = [1.0, 0.0] + [0.0] * 766
+        everything = SolrEmbeddingRetriever(document_store=document_store).run(query_embedding=query)["documents"]
+        assert [document.score for document in everything] == pytest.approx([1.0, 0.5])
+        retriever = SolrEmbeddingRetriever(document_store=document_store, score_threshold=0.75)
+        assert [document.id for document in retriever.run(query_embedding=query)["documents"]] == ["1"]
+
 
 class TestScoreThreshold:
     @staticmethod

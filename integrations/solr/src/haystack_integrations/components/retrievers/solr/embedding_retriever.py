@@ -59,7 +59,9 @@ class SolrEmbeddingRetriever:
         :param filter_policy: how runtime filters combine with the filters given here.
         :param raise_on_failure: whether a failing search raises, or logs and returns no documents.
         :param score_threshold: minimum score a document must have to be returned. Documents with a lower score are
-            dropped from the `top_k` results. If `None`, no score filtering is applied.
+            dropped from the `top_k` results. If `None`, no score filtering is applied. The threshold applies to the
+            score Solr reports: with cosine similarity, Solr reports `(1 + cosine) / 2` rather than raw cosine, so
+            orthogonal vectors score `0.5`.
         :raises ValueError: if `document_store` is not a `SolrDocumentStore`, or `top_k` is not positive.
         """
         if not isinstance(document_store, SolrDocumentStore):
@@ -140,6 +142,8 @@ class SolrEmbeddingRetriever:
         :param filters: filters applied to the search.
         :param top_k: maximum number of documents to return.
         :param score_threshold: minimum score a document must have to be returned. Overrides the value given at init.
+            Uses the score Solr reports: with cosine similarity, Solr reports `(1 + cosine) / 2` rather than raw
+            cosine, so orthogonal vectors score `0.5`.
         :returns: a dictionary with a `documents` key holding the retrieved documents.
         :raises ValueError: if `top_k` is not positive.
         """
@@ -173,6 +177,8 @@ class SolrEmbeddingRetriever:
         :param filters: filters applied to the search.
         :param top_k: maximum number of documents to return.
         :param score_threshold: minimum score a document must have to be returned. Overrides the value given at init.
+            Uses the score Solr reports: with cosine similarity, Solr reports `(1 + cosine) / 2` rather than raw
+            cosine, so orthogonal vectors score `0.5`.
         :returns: a dictionary with a `documents` key holding the retrieved documents.
         :raises ValueError: if `top_k` is not positive.
         """
