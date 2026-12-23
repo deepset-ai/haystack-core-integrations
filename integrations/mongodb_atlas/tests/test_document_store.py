@@ -18,8 +18,12 @@ from haystack.testing.document_store import (
     GetMetadataFieldUniqueValuesTest,
 )
 from haystack.utils import Secret
+from pymongo.errors import OperationFailure
 
 from haystack_integrations.document_stores.mongodb_atlas import MongoDBAtlasDocumentStore
+
+_ID_INDEX = {"name": "_id_", "key": {"_id": 1}}
+_UNIQUE_ID_INDEX = {"name": "my_index", "key": {"id": 1}, "unique": True}
 
 
 class TestMongoDBDocumentStoreInit:
@@ -110,6 +114,32 @@ class TestEnsureConnectionSetup:
 
 
 class TestMongoDBDocumentStoreUnit:
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.NONE, DuplicatePolicy.FAIL])
+    def test_write_documents_creates_unique_id_index(self, mocked_store_collection, policy):
+        store, collection = mocked_store_collection
+        collection.list_indexes.return_value = [_ID_INDEX]
+
+        store.write_documents([Document(content="text")], policy)
+
+        collection.create_index.assert_called_once_with("id", unique=True)
+
+    def test_write_documents_reuses_existing_unique_id_index(self, mocked_store_collection):
+        store, collection = mocked_store_collection
+        collection.list_indexes.return_value = [_ID_INDEX, _UNIQUE_ID_INDEX]
+
+        store.write_documents([Document(content="text")], DuplicatePolicy.FAIL)
+
+        collection.create_index.assert_not_called()
+
+    def test_write_documents_raises_when_unique_id_index_cannot_be_created(self, mocked_store_collection):
+        store, collection = mocked_store_collection
+        collection.create_index.side_effect = OperationFailure("E11000 duplicate key error")
+
+        with pytest.raises(DocumentStoreError, match="Could not create a unique index"):
+            store.write_documents([Document(content="text")], DuplicatePolicy.FAIL)
+
+        collection.bulk_write.assert_not_called()
+
     def test_count_documents_by_filter(self, mocked_store_collection):
         store, collection = mocked_store_collection
         collection.count_documents.return_value = 5
@@ -778,6 +808,17 @@ class TestDocumentStore(
         assert document_store.write_documents(docs) == 1
         with pytest.raises(DuplicateDocumentError):
             document_store.write_documents(docs, DuplicatePolicy.FAIL)
+        assert document_store.count_documents() == 1
+
+    def test_write_documents_to_collection_with_duplicates(self, document_store, real_collection):
+        database_name, collection_name, client = real_collection
+        client[database_name][collection_name].insert_many([{"id": "1", "content": "a"}, {"id": "1", "content": "b"}])
+
+        with pytest.raises(DocumentStoreError, match="Could not create a unique index"):
+            document_store.write_documents([Document(id="2", content="c")], DuplicatePolicy.FAIL)
+
+        assert document_store.count_documents() == 2
+        assert document_store.write_documents([Document(id="2", content="c")], DuplicatePolicy.OVERWRITE) == 1
 
     def test_get_metadata_field_unique_values_distinct_types(self, document_store: MongoDBAtlasDocumentStore):
         """
