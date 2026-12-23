@@ -490,7 +490,7 @@ class AnthropicChatGenerator:
             return {
                 "replies": [
                     ChatMessage.from_assistant(
-                        text=completion.text,
+                        text="" if self.ignore_tools_thinking_messages and completion.tool_calls else completion.text,
                         tool_calls=completion.tool_calls,
                         meta=completion.meta,
                         name=completion.name,
@@ -576,7 +576,7 @@ class AnthropicChatGenerator:
             return {
                 "replies": [
                     ChatMessage.from_assistant(
-                        text=completion.text,
+                        text="" if self.ignore_tools_thinking_messages and completion.tool_calls else completion.text,
                         tool_calls=completion.tool_calls,
                         meta=completion.meta,
                         name=completion.name,

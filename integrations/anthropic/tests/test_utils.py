@@ -351,6 +351,68 @@ class TestTruncatedToolCall:
         assert message.meta["finish_reason"] == "length"
 
 
+class TestStreamingIgnoreToolsThinkingMessages:
+    @pytest.mark.parametrize("is_async", [False, True])
+    @pytest.mark.parametrize(
+        "ignore_tools_thinking_messages, expected_text", [(True, ""), (False, "I'll check the weather.")]
+    )
+    async def test_streaming_respects_ignore_tools_thinking_messages(
+        self, is_async, ignore_tools_thinking_messages, expected_text
+    ):
+        generator = AnthropicChatGenerator(
+            api_key=Secret.from_token("test-api-key"), ignore_tools_thinking_messages=ignore_tools_thinking_messages
+        )
+        raw_chunks = [
+            RawMessageStartEvent(
+                message=Message(
+                    id="msg_123",
+                    content=[],
+                    model="claude-sonnet-4-5",
+                    role="assistant",
+                    stop_reason=None,
+                    stop_sequence=None,
+                    type="message",
+                    usage=Usage(input_tokens=100, output_tokens=1),
+                ),
+                type="message_start",
+            ),
+            RawContentBlockStartEvent(
+                content_block=TextBlock(citations=None, text="", type="text"), index=0, type="content_block_start"
+            ),
+            RawContentBlockDeltaEvent(
+                delta=TextDelta(text="I'll check the weather.", type="text_delta"), index=0, type="content_block_delta"
+            ),
+            RawContentBlockStartEvent(
+                content_block=ToolUseBlock(id="toolu_01", input={}, name="weather", type="tool_use"),
+                index=1,
+                type="content_block_start",
+            ),
+            RawContentBlockDeltaEvent(
+                delta=InputJSONDelta(partial_json='{"city": "Paris"}', type="input_json_delta"),
+                index=1,
+                type="content_block_delta",
+            ),
+            RawMessageDeltaEvent(
+                delta=Delta(stop_reason="tool_use", stop_sequence=None),
+                type="message_delta",
+                usage=MessageDeltaUsage(output_tokens=30),
+            ),
+        ]
+
+        if is_async:
+
+            async def _astream():
+                for chunk in raw_chunks:
+                    yield chunk
+
+            message = (await generator._process_response_async(_astream()))["replies"][0]
+        else:
+            message = generator._process_response(raw_chunks)["replies"][0]
+
+        assert message.tool_calls == [ToolCall(tool_name="weather", arguments={"city": "Paris"}, id="toolu_01")]
+        assert message.text == expected_text
+
+
 class TestConvertAnthropicChunkToStreamingChunk:
     def test_convert_anthropic_completion_chunks_with_multiple_tool_calls_and_reasoning_to_streaming_chunks(self):
         """
