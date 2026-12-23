@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/mcp-v3.1.1] - 2026-12-23
+
+### 🐛 Bug Fixes
+
+- MCP - use the server's tool description in lazily connected MCPTool (#4555)
+
+### 🧪 Testing
+
+- MCP - adapt serialization test for 2.4.0 (#4518)
+
+
 ## [integrations/mcp-v3.1.0] - 2026-12-17
 
 ### 🐛 Bug Fixes
