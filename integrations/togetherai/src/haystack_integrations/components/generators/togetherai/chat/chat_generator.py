@@ -54,7 +54,7 @@ class TogetherAIChatGenerator(OpenAIChatGenerator):
     >>{'replies': [ChatMessage(_content='Natural Language Processing (NLP) is a branch of artificial intelligence
     >>that focuses on enabling computers to understand, interpret, and generate human language in a way that is
     >>meaningful and useful.', _role=<ChatRole.ASSISTANT: 'assistant'>, _name=None,
-    >>_meta={'model': 'meta-llama/Llama-3.3-70B-Instruct-Turbo', 'index': 0, 'finish_reason': 'stop',
+    >>_meta={'model': 'zai-org/GLM-5.3-Flash', 'index': 0, 'finish_reason': 'stop',
     >>'usage': {'prompt_tokens': 15, 'completion_tokens': 36, 'total_tokens': 51}})]}
     ```
     """
@@ -63,7 +63,7 @@ class TogetherAIChatGenerator(OpenAIChatGenerator):
         self,
         *,
         api_key: Secret = Secret.from_env_var("TOGETHER_API_KEY"),
-        model: str = "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        model: str = "zai-org/GLM-5.3-Flash",
         streaming_callback: StreamingCallbackT | None = None,
         api_base_url: str | None = "https://api.together.xyz/v1",
         generation_kwargs: dict[str, Any] | None = None,
@@ -157,7 +157,7 @@ class TogetherAIChatGenerator(OpenAIChatGenerator):
             generation_kwargs["response_format"] = json_schema
 
         # if we didn't implement the to_dict method here then the to_dict method of the superclass would be used
-        # which would serialiaze some fields that we don't want to serialize (e.g. the ones we don't have in
+        # which would serialize some fields that we don't want to serialize (e.g. the ones we don't have in
         # the __init__)
         # it would be hard to maintain the compatibility as superclass changes
         return default_to_dict(

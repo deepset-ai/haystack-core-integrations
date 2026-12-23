@@ -22,7 +22,7 @@ class SolrEmbeddingRetriever:
     Usage example:
     ```python
     from haystack import Pipeline
-    from haystack.components.embedders import SentenceTransformersTextEmbedder
+    from haystack_integrations.components.embedders.sentence_transformers import SentenceTransformersTextEmbedder
     from haystack_integrations.document_stores.solr import SolrDocumentStore
     from haystack_integrations.components.retrievers.solr import SolrEmbeddingRetriever
 
@@ -46,6 +46,7 @@ class SolrEmbeddingRetriever:
         top_k: int = 10,
         filter_policy: str | FilterPolicy = FilterPolicy.REPLACE,
         raise_on_failure: bool = True,
+        score_threshold: float | None = None,
     ) -> None:
         """
         Create a `SolrEmbeddingRetriever`.
@@ -57,6 +58,10 @@ class SolrEmbeddingRetriever:
         :param top_k: maximum number of documents to return.
         :param filter_policy: how runtime filters combine with the filters given here.
         :param raise_on_failure: whether a failing search raises, or logs and returns no documents.
+        :param score_threshold: minimum score a document must have to be returned. Documents with a lower score are
+            dropped from the `top_k` results. If `None`, no score filtering is applied. The threshold applies to the
+            score Solr reports: with cosine similarity, Solr reports `(1 + cosine) / 2` rather than raw cosine, so
+            orthogonal vectors score `0.5`.
         :raises ValueError: if `document_store` is not a `SolrDocumentStore`, or `top_k` is not positive.
         """
         if not isinstance(document_store, SolrDocumentStore):
@@ -71,6 +76,7 @@ class SolrEmbeddingRetriever:
             filter_policy if isinstance(filter_policy, FilterPolicy) else FilterPolicy.from_str(filter_policy)
         )
         self._raise_on_failure = raise_on_failure
+        self._score_threshold = score_threshold
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -85,6 +91,7 @@ class SolrEmbeddingRetriever:
             top_k=self._top_k,
             filter_policy=self._filter_policy.value,
             raise_on_failure=self._raise_on_failure,
+            score_threshold=self._score_threshold,
         )
 
     @classmethod
@@ -108,6 +115,12 @@ class SolrEmbeddingRetriever:
             msg = f"top_k must be > 0, but got {top_k}"
             raise ValueError(msg)
 
+    @staticmethod
+    def _apply_score_threshold(documents: list[Document], score_threshold: float | None) -> list[Document]:
+        if score_threshold is None:
+            return documents
+        return [doc for doc in documents if doc.score is not None and doc.score >= score_threshold]
+
     def _search_kwargs(self, filters: dict[str, Any] | None, top_k: int | None) -> dict[str, Any]:
         return {
             "filters": apply_filter_policy(self._filter_policy, self._filters, filters),
@@ -120,6 +133,7 @@ class SolrEmbeddingRetriever:
         query_embedding: list[float],
         filters: dict[str, Any] | None = None,
         top_k: int | None = None,
+        score_threshold: float | None = None,
     ) -> dict[str, list[Document]]:
         """
         Retrieve documents similar to `query_embedding`.
@@ -127,6 +141,9 @@ class SolrEmbeddingRetriever:
         :param query_embedding: the query embedding.
         :param filters: filters applied to the search.
         :param top_k: maximum number of documents to return.
+        :param score_threshold: minimum score a document must have to be returned. Overrides the value given at init.
+            Uses the score Solr reports: with cosine similarity, Solr reports `(1 + cosine) / 2` rather than raw
+            cosine, so orthogonal vectors score `0.5`.
         :returns: a dictionary with a `documents` key holding the retrieved documents.
         :raises ValueError: if `top_k` is not positive.
         """
@@ -142,7 +159,8 @@ class SolrEmbeddingRetriever:
                 "An error occurred during embedding retrieval and will be ignored: {error}", error=str(error)
             )
             documents = []
-        return {"documents": documents}
+        threshold = score_threshold if score_threshold is not None else self._score_threshold
+        return {"documents": self._apply_score_threshold(documents, threshold)}
 
     @component.output_types(documents=list[Document])
     async def run_async(
@@ -150,6 +168,7 @@ class SolrEmbeddingRetriever:
         query_embedding: list[float],
         filters: dict[str, Any] | None = None,
         top_k: int | None = None,
+        score_threshold: float | None = None,
     ) -> dict[str, list[Document]]:
         """
         Retrieve documents similar to `query_embedding`, asynchronously.
@@ -157,6 +176,9 @@ class SolrEmbeddingRetriever:
         :param query_embedding: the query embedding.
         :param filters: filters applied to the search.
         :param top_k: maximum number of documents to return.
+        :param score_threshold: minimum score a document must have to be returned. Overrides the value given at init.
+            Uses the score Solr reports: with cosine similarity, Solr reports `(1 + cosine) / 2` rather than raw
+            cosine, so orthogonal vectors score `0.5`.
         :returns: a dictionary with a `documents` key holding the retrieved documents.
         :raises ValueError: if `top_k` is not positive.
         """
@@ -172,7 +194,8 @@ class SolrEmbeddingRetriever:
                 "An error occurred during embedding retrieval and will be ignored: {error}", error=str(error)
             )
             documents = []
-        return {"documents": documents}
+        threshold = score_threshold if score_threshold is not None else self._score_threshold
+        return {"documents": self._apply_score_threshold(documents, threshold)}
 
     def close(self) -> None:
         """Close the underlying document store connection."""

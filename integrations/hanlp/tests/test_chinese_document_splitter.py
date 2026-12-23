@@ -221,6 +221,27 @@ class TestChineseDocumentSplitter:
         splitter.chinese_tokenizer = MagicMock(return_value=["a", "b", "c", "d", "e"])
         assert splitter._number_of_sentences_to_keep(["s1", "s2", "s3"], split_length=2, split_overlap=1) == 0
 
+    def test_concatenate_sentences_counts_overlap_words_with_tokenizer(self):
+        splitter = ChineseDocumentSplitter(
+            split_by="word", split_length=12, split_overlap=5, respect_sentence_boundary=True
+        )
+        # character-level tokenizer: every sentence below has 5 words and no whitespace
+        splitter.chinese_tokenizer = MagicMock(side_effect=list)
+        sentences = ["一二三四。", "五六七八。", "九十百千。", "甲乙丙丁。", "子丑寅卯。", "东南西北。"]
+
+        text_splits, _, _ = splitter._concatenate_sentences_based_on_word_amount(
+            sentences=sentences, split_length=12, split_overlap=5, granularity="coarse"
+        )
+
+        assert text_splits == [
+            "一二三四。五六七八。",
+            "五六七八。九十百千。",
+            "九十百千。甲乙丙丁。",
+            "甲乙丙丁。子丑寅卯。",
+            "子丑寅卯。东南西北。",
+        ]
+        assert all(len(split) <= 12 for split in text_splits)
+
     def test_warm_up_is_idempotent(self):
         splitter = ChineseDocumentSplitter(split_by="word")
         with patch(

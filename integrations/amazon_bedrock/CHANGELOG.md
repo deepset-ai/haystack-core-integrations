@@ -1,5 +1,40 @@
 # Changelog
 
+## [integrations/amazon_bedrock-v9.3.0] - 2026-12-18
+
+### 🚀 Features
+
+- *(amazon-bedrock)* Support Cohere v4 output_dimension and inference profile ARNs in embedders (#4075)
+
+
+## [integrations/amazon_bedrock-v9.2.0] - 2026-12-11
+
+### 🚀 Features
+
+- Allow per-request model override in AmazonBedrockChatGenerator (#4438)
+
+
+## [integrations/amazon_bedrock-v9.1.5] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Amazon Bedrock - keep a tool result cache point in its own turn (#4416)
+
+
+## [integrations/amazon_bedrock-v9.1.4] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Amazon Bedrock - use the client region in AmazonBedrockRanker model ARN (#4409)
+
+
+## [integrations/amazon_bedrock-v9.1.3] - 2026-12-01
+
+### 🐛 Bug Fixes
+
+- Anthropic/Bedrock - map model_context_window_exceeded to length finish reason (#4370)
+
+
 ## [integrations/amazon_bedrock-v9.1.2] - 2026-11-17
 
 ### 🐛 Bug Fixes

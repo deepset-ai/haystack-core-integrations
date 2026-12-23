@@ -29,6 +29,18 @@ SUPPORTED_TYPES_FOR_METADATA_VALUES = str, int, float, bool
 SUPPORTED_METADATA_VALUES_TYPE = str | int | float | bool
 
 
+def _dedup_key(value: Any) -> Any:
+    """
+    Return a hashable key for comparing metadata values by type and value.
+
+    Chroma can store list metadata, and lists are not hashable, so they are keyed by the
+    keys of their items. Nested values such as `[1]` and `[True]` remain distinct.
+    """
+    if isinstance(value, (list, tuple)):
+        return (type(value), tuple(_dedup_key(item) for item in value))
+    return (type(value), value)
+
+
 class ChromaDocumentStore:
     """
     A document store using [Chroma](https://docs.trychroma.com/) as the backend.
@@ -65,11 +77,13 @@ class ChromaDocumentStore:
         :param host: The host address for the remote Chroma HTTP client connection. Cannot be used with `persist_path`.
         :param port: The port number for the remote Chroma HTTP client connection. Cannot be used with `persist_path`.
         :param distance_function: The distance metric for the embedding space.
-            - `"l2"` computes the Euclidean (straight-line) distance between vectors,
-            where smaller scores indicate more similarity.
-            - `"cosine"` computes the cosine similarity between vectors,
-            with higher scores indicating greater similarity.
-            - `"ip"` stands for inner product, where higher scores indicate greater similarity between vectors.
+            Chroma returns a distance for each match, which is converted into a score where a higher score means
+            a closer match. If the collection already exists, its own distance metric decides the scores.
+            - `"l2"` computes the squared Euclidean distance `d` between vectors, and the score is `1 / (1 + d)`,
+            in the range (0, 1].
+            - `"cosine"` computes the cosine distance between vectors, and the score is the cosine similarity,
+            between -1 and 1.
+            - `"ip"` stands for inner product, and the score is the inner product of the vectors.
             **Note**: `distance_function` can only be set during the creation of a collection.
             To change the distance metric of an existing collection, consider cloning the collection.
         :param metadata: a dictionary of chromadb collection parameters passed directly to chromadb's client
@@ -300,7 +314,11 @@ class ChromaDocumentStore:
 
         unique_counts = {}
         for field in normalized_fields:
-            values = {meta.get(field) for meta in metadatas if meta and field in meta and meta.get(field) is not None}
+            values = {
+                _dedup_key(meta.get(field))
+                for meta in metadatas
+                if meta and field in meta and meta.get(field) is not None
+            }
             unique_counts[field] = len(values)
 
         return unique_counts
@@ -393,9 +411,7 @@ class ChromaDocumentStore:
         if not metadatas:
             return [], 0
 
-        # Values of different types can be equal in Python (`1 == True`, `1 == 1.0`), so a plain set
-        # would silently merge them. Dedupe by (type, value) instead to keep them distinct.
-        seen: set[tuple[type, Any]] = set()
+        seen: set[Any] = set()
         unique_values: list[Any] = []
         for meta in metadatas:
             if not meta or field_name not in meta:
@@ -403,7 +419,7 @@ class ChromaDocumentStore:
             value = meta.get(field_name)
             if value is None:
                 continue
-            dedup_key = (type(value), value)
+            dedup_key = _dedup_key(value)
             if dedup_key not in seen:
                 seen.add(dedup_key)
                 unique_values.append(value)
@@ -478,18 +494,37 @@ class ChromaDocumentStore:
         return self._get_result_to_documents(result)
 
     @staticmethod
-    def _filter_metadata(meta: dict[str, Any]) -> dict[str, str | int | float | bool | None]:
+    def _is_supported_metadata_value(value: Any) -> bool:
+        """
+        Checks whether Chroma can store a metadata value.
+
+        Chroma stores `str`, `int`, `float` and `bool` values, and non-empty lists whose items all share one of those
+        types.
+        """
+        if isinstance(value, SUPPORTED_TYPES_FOR_METADATA_VALUES):
+            return True
+        return (
+            isinstance(value, list)
+            and len(value) > 0
+            and type(value[0]) in SUPPORTED_TYPES_FOR_METADATA_VALUES
+            and all(isinstance(item, type(value[0])) for item in value)
+        )
+
+    @staticmethod
+    def _filter_metadata(
+        meta: dict[str, Any],
+    ) -> dict[str, SUPPORTED_METADATA_VALUES_TYPE | list[SUPPORTED_METADATA_VALUES_TYPE] | None]:
         """
         Filters metadata to only include supported types for Chroma.
 
         returns:
             A new dictionary with only valid metadata values.
         """
-        valid_meta: dict[str, str | int | float | bool | None] = {}
+        valid_meta: dict[str, SUPPORTED_METADATA_VALUES_TYPE | list[SUPPORTED_METADATA_VALUES_TYPE] | None] = {}
         discarded_keys = []
 
         for k, v in meta.items():
-            if v is None or isinstance(v, SUPPORTED_TYPES_FOR_METADATA_VALUES):
+            if v is None or ChromaDocumentStore._is_supported_metadata_value(v):
                 valid_meta[k] = v
             else:
                 discarded_keys.append(k)
@@ -557,16 +592,7 @@ class ChromaDocumentStore:
             discarded_keys = []
 
             for k, v in doc.meta.items():
-                if isinstance(v, SUPPORTED_TYPES_FOR_METADATA_VALUES):
-                    valid_meta[k] = v
-                # For list metadata values, list must not be empty, must be of all same type
-                # and be one of `SUPPORTED_TYPES_FOR_METADATA_VALUES`
-                elif (
-                    isinstance(v, list)
-                    and len(v) > 0
-                    and (first_type := type(v[0])) in SUPPORTED_TYPES_FOR_METADATA_VALUES
-                    and all(isinstance(item, first_type) for item in v)
-                ):
+                if ChromaDocumentStore._is_supported_metadata_value(v):
                     valid_meta[k] = v
                 else:
                     discarded_keys.append(k)
@@ -635,18 +661,17 @@ class ChromaDocumentStore:
         if not chroma_payloads:
             return 0
 
-        if policy in (DuplicatePolicy.FAIL, DuplicatePolicy.SKIP):
-            existing = self._collection.get(ids=list(dict.fromkeys(p["ids"][0] for p in chroma_payloads)))
-            existing_ids = set(existing["ids"])
-            payloads_to_write = self._apply_duplicate_policy(chroma_payloads, existing_ids, policy)
-        else:
-            payloads_to_write = chroma_payloads
-
-        for payload in payloads_to_write:
-            if policy == DuplicatePolicy.OVERWRITE:
+        ids = list(dict.fromkeys(payload["ids"][0] for payload in chroma_payloads))
+        if policy == DuplicatePolicy.OVERWRITE:
+            existing = self._collection.get(ids=ids, include=["metadatas"])
+            for payload in self._overwrite_payloads(chroma_payloads, existing):
                 self._collection.upsert(**payload)
-            else:
-                self._collection.add(**payload)
+            return len(chroma_payloads)
+
+        existing = self._collection.get(ids=ids)
+        payloads_to_write = self._apply_duplicate_policy(chroma_payloads, set(existing["ids"]), policy)
+        for payload in payloads_to_write:
+            self._collection.add(**payload)
 
         return len(payloads_to_write)
 
@@ -691,20 +716,45 @@ class ChromaDocumentStore:
         if not chroma_payloads:
             return 0
 
-        if policy in (DuplicatePolicy.FAIL, DuplicatePolicy.SKIP):
-            existing = await self._async_collection.get(ids=list(dict.fromkeys(p["ids"][0] for p in chroma_payloads)))
-            existing_ids = set(existing["ids"])
-            payloads_to_write = self._apply_duplicate_policy(chroma_payloads, existing_ids, policy)
-        else:
-            payloads_to_write = chroma_payloads
-
-        for payload in payloads_to_write:
-            if policy == DuplicatePolicy.OVERWRITE:
+        ids = list(dict.fromkeys(payload["ids"][0] for payload in chroma_payloads))
+        if policy == DuplicatePolicy.OVERWRITE:
+            existing = await self._async_collection.get(ids=ids, include=["metadatas"])
+            for payload in self._overwrite_payloads(chroma_payloads, existing):
                 await self._async_collection.upsert(**payload)
-            else:
-                await self._async_collection.add(**payload)
+            return len(chroma_payloads)
+
+        existing = await self._async_collection.get(ids=ids)
+        payloads_to_write = self._apply_duplicate_policy(chroma_payloads, set(existing["ids"]), policy)
+        for payload in payloads_to_write:
+            await self._async_collection.add(**payload)
 
         return len(payloads_to_write)
+
+    @staticmethod
+    def _overwrite_payloads(payloads: list[dict[str, Any]], existing: GetResult) -> list[dict[str, Any]]:
+        """Prepare upsert payloads that clear obsolete metadata keys."""
+        prepared = []
+        stored_metadata = dict(zip(existing["ids"], existing["metadatas"] or [], strict=True))
+        for payload in payloads:
+            doc_id = payload["ids"][0]
+            new_metadata = payload["metadatas"][0] if "metadatas" in payload else {}
+            previous_metadata = stored_metadata.get(doc_id) or {}
+
+            # Chroma removes a key only when the upsert explicitly sets it to None.
+            metadata_update = new_metadata.copy()
+            for key in previous_metadata:
+                if key not in new_metadata:
+                    metadata_update[key] = None
+
+            if metadata_update:
+                prepared.append({**payload, "metadatas": [metadata_update]})
+            else:
+                prepared.append(payload)
+
+            # A repeated ID replaces the preceding version in this batch.
+            stored_metadata[doc_id] = new_metadata
+
+        return prepared
 
     @staticmethod
     def _apply_duplicate_policy(
@@ -1031,7 +1081,7 @@ class ChromaDocumentStore:
         :param queries: the list of queries to search for.
         :param top_k: top_k documents to return for each query.
         :param filters: a dictionary of filters to apply to the search. Accepts filters in haystack format.
-        :returns: matching documents for each query.
+        :returns: matching documents for each query, where a higher score means a closer match.
         """
         self._ensure_initialized()
         assert self._collection is not None
@@ -1043,7 +1093,7 @@ class ChromaDocumentStore:
             **kwargs,
         )
 
-        return self._query_result_to_documents(results)
+        return self._query_result_to_documents(results, distance_function=self._get_distance_function(self._collection))
 
     async def search_async(
         self,
@@ -1059,7 +1109,7 @@ class ChromaDocumentStore:
         :param queries: the list of queries to search for.
         :param top_k: top_k documents to return for each query.
         :param filters: a dictionary of filters to apply to the search. Accepts filters in haystack format.
-        :returns: matching documents for each query.
+        :returns: matching documents for each query, where a higher score means a closer match.
         """
         await self._ensure_initialized_async()
         assert self._async_collection is not None
@@ -1071,7 +1121,9 @@ class ChromaDocumentStore:
             **kwargs,
         )
 
-        return self._query_result_to_documents(results)
+        return self._query_result_to_documents(
+            results, distance_function=self._get_distance_function(self._async_collection)
+        )
 
     def search_embeddings(
         self,
@@ -1086,7 +1138,8 @@ class ChromaDocumentStore:
         :param top_k: the maximum number of documents to retrieve.
         :param filters: a dictionary of filters to apply to the search. Accepts filters in haystack format.
 
-        :returns: a list of lists of documents that match the given filters.
+        :returns: a list of lists of documents that match the given filters, where a higher score means a closer
+            match.
 
         """
         self._ensure_initialized()
@@ -1099,7 +1152,7 @@ class ChromaDocumentStore:
             **kwargs,
         )
 
-        return self._query_result_to_documents(results)
+        return self._query_result_to_documents(results, distance_function=self._get_distance_function(self._collection))
 
     async def search_embeddings_async(
         self,
@@ -1116,7 +1169,8 @@ class ChromaDocumentStore:
         :param top_k: the maximum number of documents to retrieve.
         :param filters: a dictionary of filters to apply to the search. Accepts filters in haystack format.
 
-        :returns: a list of lists of documents that match the given filters.
+        :returns: a list of lists of documents that match the given filters, where a higher score means a closer
+            match.
 
         """
         await self._ensure_initialized_async()
@@ -1129,7 +1183,9 @@ class ChromaDocumentStore:
             **kwargs,
         )
 
-        return self._query_result_to_documents(results)
+        return self._query_result_to_documents(
+            results, distance_function=self._get_distance_function(self._async_collection)
+        )
 
     def count_documents_by_filter(self, filters: dict[str, Any]) -> int:
         """
@@ -1460,9 +1516,18 @@ class ChromaDocumentStore:
         return retval
 
     @staticmethod
-    def _query_result_to_documents(
-        result: QueryResult,
-    ) -> list[list[Document]]:
+    def _get_distance_function(collection: chromadb.Collection | AsyncCollection) -> str:
+        """
+        Returns the distance function of the collection.
+
+        It can differ from `distance_function` when the collection already existed.
+        """
+        configuration = collection.configuration_json
+        index_configuration = configuration.get("hnsw") or configuration.get("spann") or {}
+        return index_configuration.get("space") or (collection.metadata or {}).get("hnsw:space", "l2")
+
+    @staticmethod
+    def _query_result_to_documents(result: QueryResult, distance_function: str) -> list[list[Document]]:
         """
         Helper function to convert Chroma results into Haystack Documents
         """
@@ -1491,7 +1556,11 @@ class ChromaDocumentStore:
                     document_dict["embedding"] = embeddings[i][j]
 
                 if distances := result.get("distances"):
-                    document_dict["score"] = distances[i][j]
+                    distance = distances[i][j]
+                    # Chroma returns distances, where lower means closer: the squared L2 distance for "l2", and one
+                    # minus the cosine similarity or the inner product for "cosine" and "ip". Convert them to scores
+                    # where higher means closer: 1 / (1 + d) for "l2", as FAISS does, and the similarity otherwise.
+                    document_dict["score"] = 1 / (1 + distance) if distance_function == "l2" else 1 - distance
 
                 converted_answers.append(Document.from_dict(document_dict))
             retval.append(converted_answers)

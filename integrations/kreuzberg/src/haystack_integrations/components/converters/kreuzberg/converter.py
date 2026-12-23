@@ -480,7 +480,7 @@ class KreuzbergConverter:
             else:
                 path = Path(source)
                 if path.is_dir():
-                    expanded.extend(sorted(path.glob("*.*")))
+                    expanded.extend(sorted(p for p in path.glob("*") if p.is_file()))
                 else:
                     expanded.append(source)
 

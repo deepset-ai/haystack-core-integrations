@@ -39,7 +39,8 @@ class GitHubIssueCommenterTool(ComponentTool):
         :param parameters: Optional JSON schema defining the parameters expected by the Tool.
         :param github_token: GitHub personal access token for API authentication
         :param raise_on_failure: If True, raises exceptions on API errors
-        :param retry_attempts: Number of retry attempts for failed requests
+        :param retry_attempts: Number of times to retry a failed GitHub API request after the first attempt.
+            0 sends a single request. The default of 2 sends up to three requests.
         :param outputs_to_string:
             Optional dictionary defining how a tool outputs should be converted into a string.
             If the source is provided only the specified output key is sent to the handler.

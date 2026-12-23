@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/ibm_db-v1.1.0] - 2026-12-16
+
+### 🚀 Features
+
+- *(ibm_db)* Add CREATE VECTOR INDEX support for Db2 12.1.5+ (#4086)
+
+
 ## [integrations/ibm_db-v1.0.1] - 2026-11-13
 
 ### 🐛 Bug Fixes

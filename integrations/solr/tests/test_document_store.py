@@ -112,6 +112,7 @@ class TestSerialization:
             similarity_function="dot_product",
             return_embedding=True,
             batch_size=7,
+            content_field_type="text_it",
             auth=(
                 Secret.from_env_var("SOLR_USERNAME", strict=False),
                 Secret.from_env_var("SOLR_PASSWORD", strict=False),
@@ -124,6 +125,7 @@ class TestSerialization:
         assert restored._similarity_function == "dot_product"
         assert restored._return_embedding is True
         assert restored._batch_size == 7
+        assert restored._content_field_type == "text_it"
         assert all(isinstance(value, Secret) for value in restored._auth)
 
     def test_extra_kwargs_reach_the_http_client(self):
@@ -220,6 +222,27 @@ class TestCoreAndSchemaChecks:
 
     def test_absent_embedding_field_is_fine(self):
         SolrDocumentStore(auth=None)._verify_vector_field({"schema": {"fields": [], "fieldTypes": []}})
+
+    def test_pending_schema_payload_uses_content_field_type(self):
+        """Not tested end to end: test cores share one configset, so the first to create `content` fixes its type."""
+        store = SolrDocumentStore(content_field_type="text_it", auth=None)
+        payload = store._pending_schema_payload({"schema": {}})
+        content_field = next(field for field in payload["add-field"] if field["name"] == "content")
+        assert content_field["type"] == "text_it"
+
+    @pytest.mark.parametrize(
+        ("fields", "warns"),
+        [
+            ([{"name": "content", "type": "text_general"}], True),
+            ([{"name": "content", "type": "text_it"}], False),
+            ([], False),
+        ],
+    )
+    def test_content_field_type_mismatch_warns(self, fields, warns, caplog):
+        """The store only adds missing fields, so a different existing type would otherwise go unnoticed."""
+        store = SolrDocumentStore(content_field_type="text_it", auth=None)
+        store._warn_on_content_field_type_mismatch({"schema": {"fields": fields}})
+        assert ("already has a 'content' field" in caplog.text) is warns
 
     def test_schemaless_guessing_is_disabled(self):
         assert SolrDocumentStore._disable_schemaless_payload() == {
@@ -717,6 +740,20 @@ class TestInputValidation:
     def test_embedding_retrieval_rejects_empty_embedding(self):
         with pytest.raises(ValueError, match="must be a non-empty list of floats"):
             SolrDocumentStore(auth=None)._embedding_retrieval([])
+
+    def test_fail_policy_rejects_an_id_repeated_within_the_batch(self):
+        documents = [Document(id="a", content="first"), Document(id="a", content="second")]
+        with pytest.raises(DuplicateDocumentError, match="'a'"):
+            SolrDocumentStore._apply_duplicate_policy(documents, DuplicatePolicy.FAIL, existing_ids=set())
+
+    def test_skip_policy_keeps_the_first_copy_of_an_id_repeated_within_the_batch(self):
+        documents = [
+            Document(id="a", content="first"),
+            Document(id="b", content="b"),
+            Document(id="a", content="second"),
+        ]
+        kept = SolrDocumentStore._apply_duplicate_policy(documents, DuplicatePolicy.SKIP, existing_ids=set())
+        assert [(document.id, document.content) for document in kept] == [("a", "first"), ("b", "b")]
 
     def test_none_policy_becomes_fail(self):
         store = SolrDocumentStore(auth=None)

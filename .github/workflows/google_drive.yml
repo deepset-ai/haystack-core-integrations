@@ -112,7 +112,7 @@ jobs:
       - name: Authenticate to Google Cloud
         id: gdrive_auth
         if: env.HAS_GOOGLE_DRIVE_SECRET == 'true' && matrix.python-version == '3.11' && runner.os == 'Linux'
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           credentials_json: ${{ secrets.GOOGLE_DRIVE_SA_KEY }}
           token_format: access_token
@@ -151,8 +151,6 @@ jobs:
   notify-slack-on-failure:
     needs: run
     if: failure() && github.event_name == 'schedule'
-    runs-on: ubuntu-slim
-    steps:
-      - uses: deepset-ai/notify-slack-action@a65def0c8bf91d6520286ab34280151c76a5a008 # v1.1.0
-        with:
-          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
+    uses: ./.github/workflows/CI_notify_nightly_failure.yml
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}

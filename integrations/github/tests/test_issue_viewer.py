@@ -1,13 +1,19 @@
 # SPDX-FileCopyrightText: 2023-present deepset GmbH <info@deepset.ai>
 #
 # SPDX-License-Identifier: Apache-2.0
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 from haystack.utils import Secret
 
 from haystack_integrations.components.connectors.github.issue_viewer import GitHubIssueViewer
+
+
+def _comments_page(size: int) -> MagicMock:
+    response = MagicMock()
+    response.json.return_value = [{"body": "comment"}] * size
+    return response
 
 
 class TestGitHubIssueViewer:
@@ -137,6 +143,109 @@ class TestGitHubIssueViewer:
         viewer = GitHubIssueViewer(raise_on_failure=True)
         with pytest.raises(requests.RequestException):
             viewer.run(url="https://github.com/owner/repo/issues/123")
+
+    @patch("requests.get")
+    def test_run_retries_on_connection_error(self, mock_get, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+
+        issue = {
+            "body": "b",
+            "title": "t",
+            "number": 1,
+            "state": "open",
+            "created_at": "x",
+            "updated_at": "y",
+            "user": {"login": "u"},
+            "html_url": "https://github.com/o/r/issues/1",
+            "comments": 0,
+            "comments_url": "c",
+        }
+        ok = MagicMock()
+        ok.json.return_value = issue
+        ok.raise_for_status.return_value = None
+        mock_get.side_effect = [requests.ConnectionError("reset"), ok]
+
+        viewer = GitHubIssueViewer(retry_attempts=3)
+        result = viewer.run(url="https://github.com/o/r/issues/1")
+
+        assert len(result["documents"]) == 1
+        assert result["documents"][0].meta["type"] == "issue"
+        assert result["documents"][0].content == "b"
+        assert mock_get.call_count == 2
+
+    @patch("requests.get")
+    def test_run_retries_comment_fetch_on_connection_error(self, mock_get, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+
+        issue = MagicMock()
+        issue.json.return_value = {
+            "body": "Issue body",
+            "title": "Issue title",
+            "number": 123,
+            "state": "open",
+            "created_at": "2023-01-01T00:00:00Z",
+            "updated_at": "2023-01-02T00:00:00Z",
+            "user": {"login": "test_user"},
+            "html_url": "https://github.com/owner/repo/issues/123",
+            "comments": 1,
+            "comments_url": "https://api.github.com/repos/owner/repo/issues/123/comments",
+        }
+        issue.raise_for_status.return_value = None
+
+        comments = MagicMock()
+        comments.json.return_value = [
+            {
+                "body": "Comment 1",
+                "created_at": "2023-01-01T01:00:00Z",
+                "updated_at": "2023-01-01T01:00:00Z",
+                "user": {"login": "commenter1"},
+                "html_url": "https://github.com/owner/repo/issues/123#issuecomment-1",
+            }
+        ]
+        comments.raise_for_status.return_value = None
+        mock_get.side_effect = [issue, requests.ConnectionError("reset"), comments]
+
+        viewer = GitHubIssueViewer(retry_attempts=3)
+        result = viewer.run(url="https://github.com/owner/repo/issues/123")
+
+        assert len(result["documents"]) == 2
+        assert result["documents"][0].meta["type"] == "issue"
+        assert result["documents"][1].meta["type"] == "comment"
+        assert mock_get.call_count == 3
+
+    @patch("requests.get")
+    def test_fetch_comments_with_exactly_one_full_page(self, mock_get):
+        mock_get.return_value = _comments_page(100)
+
+        comments = GitHubIssueViewer()._fetch_comments("https://api.github.com/comments", 100)
+
+        assert len(comments) == 100
+        mock_get.assert_called_once()
+        assert mock_get.call_args.kwargs["params"] == {"page": 1, "per_page": 100}
+
+    @patch("requests.get")
+    def test_fetch_comments_with_two_pages(self, mock_get):
+        mock_get.side_effect = [_comments_page(100), _comments_page(1)]
+
+        comments = GitHubIssueViewer()._fetch_comments("https://api.github.com/comments", 101)
+
+        assert len(comments) == 101
+        assert [c.kwargs["params"] for c in mock_get.call_args_list] == [
+            {"page": 1, "per_page": 100},
+            {"page": 2, "per_page": 100},
+        ]
+
+    @pytest.mark.parametrize(("retry_attempts", "expected_requests"), [(-1, 1), (0, 1), (1, 2), (2, 3)])
+    @patch("requests.get")
+    def test_run_sends_one_request_plus_retry_attempts(self, mock_get, monkeypatch, retry_attempts, expected_requests):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+        mock_get.side_effect = requests.ConnectionError("reset")
+
+        viewer = GitHubIssueViewer(retry_attempts=retry_attempts)
+        with pytest.raises(requests.ConnectionError):
+            viewer.run(url="https://github.com/o/r/issues/1")
+
+        assert mock_get.call_count == expected_requests
 
     def test_parse_github_url(self, monkeypatch):
         monkeypatch.setenv("GITHUB_TOKEN", "test-token")

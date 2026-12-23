@@ -1,5 +1,19 @@
 # Changelog
 
+## [integrations/monty-v3.1.0] - 2026-12-15
+
+### 🐛 Bug Fixes
+
+- Monty - update default description and tests for pydantic-monty 1.7.0 (#4463)
+
+
+## [integrations/monty-v3.0.1] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- *(monty)* Update default description and tests for pydantic-monty 1.4.0 (decimal support) (#4170)
+
+
 ## [integrations/monty-v3.0.0] - 2026-10-26
 
 ### 🐛 Bug Fixes

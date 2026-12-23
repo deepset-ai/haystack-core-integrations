@@ -34,6 +34,21 @@ def _is_content_phrase_list(field: str, value: list[Any]) -> bool:
     return field == "content" and all(isinstance(item, str) for item in value)
 
 
+def _validate_in_values(field: str, operator: str, value: list[Any]) -> None:
+    """
+    Raise a clear error for a value that YQL `in` doesn't accept.
+
+    YQL `in` only takes strings and integers. Whether they match the field's type is left to Vespa.
+    """
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (str, int)):
+            msg = (
+                f"Vespa supports only string and integer values in '{operator}' filters, but field '{field}' "
+                f"got the value {item!r} of type {type(item).__name__}."
+            )
+            raise VespaDocumentStoreFilterError(msg)
+
+
 def _normalize_field_name(field: str, *, content_field: str) -> str:
     if field == "content":
         return content_field
@@ -116,6 +131,7 @@ def _convert_comparison(
         if _is_content_phrase_list(field, value):
             phrases = " or ".join(f"{normalized_field} contains {_format_yql_value(item)}" for item in value)
             return f"( {phrases} )"
+        _validate_in_values(field, operator, value)
         values = ", ".join(_format_yql_value(item) for item in value)
         return f"{normalized_field} in ({values})"
     if operator == "not in":
@@ -127,6 +143,7 @@ def _convert_comparison(
         if _is_content_phrase_list(field, value):
             phrases = " or ".join(f"{normalized_field} contains {_format_yql_value(item)}" for item in value)
             return f"!( {phrases} )"
+        _validate_in_values(field, operator, value)
         values = ", ".join(_format_yql_value(item) for item in value)
         return f"!( {normalized_field} in ({values}) )"
     if operator == "contains":

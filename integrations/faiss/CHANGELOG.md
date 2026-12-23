@@ -1,5 +1,35 @@
 # Changelog
 
+## [integrations/faiss-v4.0.1] - 2026-12-16
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Treat DuplicatePolicy.NONE as FAIL in write_documents (#4475)
+
+
+## [integrations/faiss-v4.0.0] - 2026-12-10
+
+### 🐛 Bug Fixes
+
+- *(faiss)* [**breaking**] Resolve nested meta fields in filters (#4397)
+- *(faiss)* Support list and dict metadata in unique value methods (#4424)
+
+### 🌀 Miscellaneous
+
+
+## [integrations/faiss-v3.2.1] - 2026-12-10
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Support list and dict metadata in unique value methods (#4424)
+
+## [integrations/faiss-v3.2.0] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Treat top_k=0 as no documents instead of the init default (#4290)
+
+
 ## [integrations/faiss-v3.1.1] - 2026-11-30
 
 ### 🐛 Bug Fixes

@@ -13,6 +13,7 @@ from haystack.core.pipeline import Pipeline
 from haystack.dataclasses import ChatMessage
 from haystack.tools.errors import ToolInvocationError
 from haystack.tools.from_function import tool
+from mcp import types
 
 from haystack_integrations.tools.mcp import (
     MCPTool,
@@ -38,6 +39,11 @@ from .mcp_servers_fixtures import calculator_mcp, echo_mcp, image_mcp, state_cal
 def simple_haystack_tool(name: str) -> str:
     """A simple Haystack tool for comparison."""
     return f"Hello, {name}!"
+
+
+def _tools_page(*names: str, next_cursor: str | None = None) -> types.ListToolsResult:
+    tools = [{"name": name, "inputSchema": {"type": "object"}} for name in names]
+    return types.ListToolsResult.model_validate({"tools": tools, "nextCursor": next_cursor})
 
 
 # from https://modelcontextprotocol.io/specification/draft/server/tools#output-schema
@@ -225,32 +231,31 @@ class TestMCPTool:
         tool_dict = tool.to_dict()
 
         # Verify serialization format
-        assert tool_dict["type"] == "haystack_integrations.tools.mcp.mcp_tool.MCPTool"
-        assert tool_dict["data"]["name"] == "add"
-        assert tool_dict["data"]["description"] == "Addition tool for serde testing"
-        assert tool_dict["data"]["server_info"]["type"] == "tests.mcp_memory_transport.InMemoryServerInfo"
-
         # MCP Tool does not preserve the parameters field, but recreates it from mcp server on re-initialization
-        # see below for more details
-        assert "parameters" not in tool_dict["data"]
+        assert tool_dict == {
+            "type": "haystack_integrations.tools.mcp.mcp_tool.MCPTool",
+            "data": {
+                "name": "add",
+                "description": "Addition tool for serde testing",
+                "server_info": server_info.to_dict(),
+                "connection_timeout": 30,
+                "invocation_timeout": 30,
+                "eager_connect": True,
+                "outputs_to_string": None,
+                "inputs_from_state": None,
+                "outputs_to_state": None,
+            },
+        }
 
         # Test deserialization (from_dict)
         new_tool = MCPTool.from_dict(tool_dict)
         mcp_tool_cleanup(new_tool)
 
-        assert new_tool.name == "add"
-        assert new_tool.description == "Addition tool for serde testing"
+        assert new_tool.to_dict() == tool_dict
 
         # Recreated parameters from mcp server on re-initialization
         assert new_tool.parameters is not None
-        assert new_tool.parameters == {
-            "properties": {"a": {"title": "A", "type": "integer"}, "b": {"title": "B", "type": "integer"}},
-            "required": ["a", "b"],
-            "title": "addArguments",
-            "type": "object",
-        }
-
-        assert isinstance(new_tool._server_info, InMemoryServerInfo)
+        assert new_tool.parameters == tool.parameters
 
     def test_mcp_tool_state_mapping_parameters(self, mcp_tool_cleanup):
         """Test that MCPTool correctly initializes with state-mapping parameters."""
@@ -373,6 +378,21 @@ class TestMCPTool:
         assert mock_connect.call_count == 1
 
     @pytest.mark.parametrize("eager_connect", [False, True])
+    @pytest.mark.parametrize(
+        ("description", "expected"),
+        [(None, "Add two integers."), ("Custom add description.", "Custom add description.")],
+    )
+    def test_mcp_tool_description_after_warm_up(self, eager_connect, description, expected, mcp_tool_cleanup):
+        """Test that the server description is used after warm_up() unless a custom one is given."""
+        server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
+        tool = MCPTool(name="add", server_info=server_info, description=description, eager_connect=eager_connect)
+        mcp_tool_cleanup(tool)
+
+        tool.warm_up()
+
+        assert tool.tool_spec["description"] == expected
+
+    @pytest.mark.parametrize("eager_connect", [False, True])
     def test_mcp_tool_reopens_after_close(self, eager_connect, mcp_calculator_server, mcp_tool_cleanup):
         port = mcp_calculator_server("sse")
         server_info = SSEServerInfo(url=f"http://127.0.0.1:{port}/sse", max_retries=0)
@@ -467,6 +487,43 @@ class TestMCPTool:
             with pytest.raises(MCPConnectionError, match="Failed to connect to ctx"):
                 await client._initialize_session_with_transport((MagicMock(), MagicMock()), "ctx")
 
+    @pytest.mark.asyncio
+    async def test_initialize_session_follows_next_cursor_across_pages(self):
+        session = AsyncMock()
+        session.__aenter__.return_value = session
+        session.list_tools.side_effect = [
+            _tools_page("add", next_cursor="page-2"),
+            _tools_page("subtract", next_cursor="page-3"),
+            _tools_page("echo"),
+        ]
+        client = StdioClient(command="echo")
+
+        with patch("haystack_integrations.tools.mcp.mcp_tool.ClientSession", return_value=session):
+            tools = await client._initialize_session_with_transport((MagicMock(), MagicMock()), "ctx")
+
+        assert [tool.name for tool in tools] == ["add", "subtract", "echo"]
+        assert [call.kwargs["params"].cursor for call in session.list_tools.call_args_list[1:]] == ["page-2", "page-3"]
+
+    @pytest.mark.asyncio
+    async def test_initialize_session_stops_at_the_tool_list_page_cap(self):
+        session = AsyncMock()
+        session.__aenter__.return_value = session
+        session.list_tools.side_effect = [
+            _tools_page("add", next_cursor="page-2"),
+            _tools_page("subtract", next_cursor="page-3"),
+            _tools_page("echo"),
+        ]
+        client = StdioClient(command="echo")
+
+        with (
+            patch("haystack_integrations.tools.mcp.mcp_tool.ClientSession", return_value=session),
+            patch("haystack_integrations.tools.mcp.mcp_tool._MAX_TOOL_LIST_PAGES", 2),
+        ):
+            tools = await client._initialize_session_with_transport((MagicMock(), MagicMock()), "ctx")
+
+        assert [tool.name for tool in tools] == ["add", "subtract"]
+        assert session.list_tools.call_count == 2
+
     def test_mcp_tool_eager_connect_surfaces_exception_group_inner_message(self):
         server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
         err = ExceptionGroup("outer", [RuntimeError("inner details")])
@@ -508,13 +565,47 @@ class TestMCPTool:
         with pytest.raises(MCPInvocationError, match="kaboom"):
             await tool.ainvoke(a=1, b=2)
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_mcp_tool_invoke_passes_through_invocation_errors(self, mcp_tool_cleanup, use_async):
+        server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
+        tool = MCPTool(name="add", server_info=server_info, eager_connect=True)
+        mcp_tool_cleanup(tool)
+
+        error = MCPInvocationError("Connection lost during tool call 'add'", "add")
+
+        async def fail(*_args, **_kwargs):
+            raise error
+
+        tool._client.call_tool = fail
+
+        with pytest.raises(MCPInvocationError) as exc_info:
+            if use_async:
+                await tool.ainvoke(a=1, b=2)
+            else:
+                tool._invoke_tool(a=1, b=2)
+
+        assert exc_info.value is error
+
     def test_mcp_tool_close_swallows_worker_stop_exceptions(self, mcp_tool_cleanup):
         server_info = InMemoryServerInfo(server=calculator_mcp._mcp_server)
         tool = MCPTool(name="add", server_info=server_info, eager_connect=True)
         mcp_tool_cleanup(tool)
 
-        with patch.object(tool._worker, "stop", side_effect=RuntimeError("stop failed")):
-            tool.close()
+        # Preserve the real worker for cleanup after the simulated failure.
+        worker = tool._worker
+        assert worker is not None
+
+        try:
+            with patch.object(worker, "stop", side_effect=RuntimeError("stop failed")) as mocked_stop:
+                tool.close()
+                mocked_stop.assert_called_once_with()
+
+            assert tool._worker is None
+        finally:
+            # Stop the original worker after the simulated failure.
+            worker.stop()
+        assert worker._worker_future.done(), "Background worker was not terminated"
 
     def test_session_manager_propagates_connect_failures(self):
         class BrokenClient(MCPClient):

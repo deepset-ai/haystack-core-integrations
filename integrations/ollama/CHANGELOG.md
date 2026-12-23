@@ -1,5 +1,51 @@
 # Changelog
 
+## [integrations/ollama-v7.2.5] - 2026-12-18
+
+### 🐛 Bug Fixes
+
+- *(ollama)* Preserve chat replies when token counts are missing (#4446)
+
+
+## [integrations/ollama-v7.2.4] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- *(ollama)* Retry streaming chat requests that fail before the first chunk (#4477)
+
+
+## [integrations/ollama-v7.2.3] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- Ollama - keep every tool call when one streamed chunk carries several (#4355)
+
+### 📚 Documentation
+
+- Fix import paths in docstring usage examples (#4394)
+
+
+## [integrations/ollama-v7.2.2] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - keep the underlying error in OllamaDocumentEmbedder.run_async (#4357)
+
+
+## [integrations/ollama-v7.2.1] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - send tool_name with tool results (#4338)
+
+
+## [integrations/ollama-v7.2.0] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- Ollama - apply init generation_kwargs in OllamaTextEmbedder and OllamaDocumentEmbedder (#4266)
+
+
 ## [integrations/ollama-v7.1.1] - 2026-11-26
 
 ### 🐛 Bug Fixes

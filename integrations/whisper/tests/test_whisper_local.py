@@ -125,7 +125,7 @@ class TestRun:
         expected = Document(
             content="test transcription",
             meta={
-                "audio_file": SAMPLES_PATH / "audio" / "this is the content of the document.wav",
+                "audio_file": str(SAMPLES_PATH / "audio" / "this is the content of the document.wav"),
                 "other_metadata": ["other", "meta", "data"],
             },
         )
@@ -144,7 +144,7 @@ class TestRun:
         expected = Document(
             content="test transcription",
             meta={
-                "audio_file": (SAMPLES_PATH / "audio" / "this is the content of the document.wav").absolute(),
+                "audio_file": str((SAMPLES_PATH / "audio" / "this is the content of the document.wav").absolute()),
                 "other_metadata": ["other", "meta", "data"],
             },
         )
@@ -161,7 +161,7 @@ class TestRun:
         expected = Document(
             content="test transcription",
             meta={
-                "audio_file": SAMPLES_PATH / "audio" / "this is the content of the document.wav",
+                "audio_file": str(SAMPLES_PATH / "audio" / "this is the content of the document.wav"),
                 "other_metadata": ["other", "meta", "data"],
             },
         )
@@ -179,7 +179,7 @@ class TestRun:
         bs.meta["file_path"] = path
         results = comp._transcribe(sources=[bs])
         expected = Document(
-            content="test transcription", meta={"audio_file": path, "other_metadata": ["other", "meta", "data"]}
+            content="test transcription", meta={"audio_file": str(path), "other_metadata": ["other", "meta", "data"]}
         )
         assert results == [expected]
 
@@ -239,13 +239,13 @@ class TestIntegration:
         assert all(word in docs[0].content.strip().lower() for word in ("content", "the", "document")), (
             f"Expected words not found in: {docs[0].content.strip().lower()}"
         )
-        assert test_files_path / "audio" / "this is the content of the document.wav" == docs[0].meta["audio_file"]
+        assert str(test_files_path / "audio" / "this is the content of the document.wav") == docs[0].meta["audio_file"]
 
         assert all(word in docs[1].content.strip().lower() for word in ("context", "answer")), (
             f"Expected words not found in: {docs[1].content.strip().lower()}"
         )
         path = test_files_path / "audio" / "the context for this answer is here.wav"
-        assert path.absolute() == docs[1].meta["audio_file"]
+        assert str(path.absolute()) == docs[1].meta["audio_file"]
 
         # `answer.wav` is a single isolated word, which models transcribe inconsistently
         # Therefore, we only assert that something was transcribed to a temporary file.

@@ -456,6 +456,22 @@ class TestWeaviateDocumentStoreAsync(
                 metadata_fields=["nonexistent_field"],
             )
 
+    @pytest.mark.asyncio
+    async def test_count_unique_metadata_by_filter_async_more_than_100_values(self, document_store):
+        await document_store.write_documents_async(
+            [Document(content=f"Doc {i}", meta={"category": f"c{i}"}) for i in range(150)]
+        )
+        result = await document_store.count_unique_metadata_by_filter_async(filters={}, metadata_fields=["category"])
+        assert result == {"category": 150}
+
+    @pytest.mark.asyncio
+    async def test_get_metadata_field_unique_values_async_more_than_100_values(self, document_store):
+        await document_store.write_documents_async(
+            [Document(content="Doc", meta={"tags": [f"t{i}" for i in range(150)]})]
+        )
+        _, total_count = await document_store.get_metadata_field_unique_values_async(metadata_field="tags")
+        assert total_count == 150
+
     # --- Overrides of mixin tests to account for Weaviate-specific behaviour ---
 
     @pytest.mark.asyncio

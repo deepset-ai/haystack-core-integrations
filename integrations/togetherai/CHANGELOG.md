@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/togetherai-v5.0.1] - 2026-12-22
+
+### 🐛 Bug Fixes
+
+- TogetherAI - replace retired default model with GLM-5.3-Flash (#4532)
+
+### 📚 Documentation
+
+- Fix typos in lara, mistral, togetherai and huggingface_api (#4380)
+
+
 ## [integrations/togetherai-v5.0.0] - 2026-10-16
 
 ### 🧪 Testing

@@ -1,5 +1,30 @@
 # Changelog
 
+## [integrations/google_genai-v8.0.3] - 2026-12-11
+
+### 🐛 Bug Fixes
+
+- GoogleGenAIChatGenerator/GoogleGenAIInteractionsChatGenerator - support tool calls without Gemini thought signatures (#4425)
+
+
+## [integrations/google_genai-v8.0.2] - 2026-12-09
+
+### 🚀 Features
+
+- *(google_genai)* Set user-agent header on Google GenAI clients (#4421)
+
+### 📚 Documentation
+
+- Google GenAI - use gemini-embedding-2 in multimodal embedder examples (#4403)
+
+
+## [integrations/google_genai-v8.0.1] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- GoogleGenAIChatGenerator - improve content filter handling (#4375)
+
+
 ## [integrations/google_genai-v8.0.0] - 2026-11-25
 
 ### 🧹 Chores

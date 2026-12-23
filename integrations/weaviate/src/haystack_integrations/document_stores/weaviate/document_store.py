@@ -11,14 +11,13 @@ from dataclasses import asdict
 from typing import Any, NoReturn
 from urllib.parse import urlparse
 
+import weaviate
 from haystack import logging
 from haystack.core.serialization import default_from_dict, default_to_dict
 from haystack.dataclasses.document import Document
 from haystack.document_stores.errors import DocumentStoreError, DuplicateDocumentError
 from haystack.document_stores.types.policy import DuplicatePolicy
 from haystack.utils.misc import _normalize_metadata_field_name
-
-import weaviate
 from weaviate.collections.classes.aggregate import (
     GroupByAggregate,
     Metrics,
@@ -45,6 +44,11 @@ logger = logging.getLogger(__name__)
 _INTEGRATION_HEADER = "X-Weaviate-Client-Integration"
 _INTEGRATION_NAME = "haystack-python"
 _PACKAGE_NAME = "weaviate-haystack"
+
+# GroupByAggregate returns at most `limit` groups, 100 by default. Weaviate scans every matching object to
+# build the groups anyway and only uses `limit` to truncate the result, so the largest value every API
+# accepts (gRPC uint32, GraphQL signed Int) returns all groups at no extra cost.
+_ALL_GROUPS_LIMIT = 2**31 - 1
 
 
 def _integration_header_value() -> str:
@@ -239,6 +243,21 @@ class WeaviateDocumentStore:
             "properties", DOCUMENT_COLLECTION_PROPERTIES
         )
 
+    def _settings_for_new_collection(self) -> dict[str, Any]:
+        """
+        Returns the settings used to create the collection when it doesn't exist yet.
+
+        Weaviate 1.40+ only creates a vector index when the collection asks for one, so documents with embeddings
+        can't be written to a collection created from settings without any vector configuration. In that case
+        we set `vectorizer` to `none`, which is enough for Weaviate to create the index and matches how the
+        store works, as the embeddings come from Haystack. Naming an index type instead would override the
+        server's default one and fail on servers that don't allow it.
+        """
+        vector_keys = ("vectorizer", "vectorIndexType", "vectorIndexConfig", "vectorConfig")
+        if any(key in self._collection_settings for key in vector_keys):
+            return self._collection_settings
+        return {**self._collection_settings, "vectorizer": "none"}
+
     def _connection_params(self) -> weaviate.connect.base.ConnectionParams | None:
         """
         Build the connection parameters for a custom, local or Docker deployment.
@@ -338,7 +357,7 @@ class WeaviateDocumentStore:
         self._client.connect()
 
         if not self._client.collections.exists(self._collection_settings["class"]):
-            self._client.collections.create_from_dict(self._collection_settings)
+            self._client.collections.create_from_dict(self._settings_for_new_collection())
 
         return self._client
 
@@ -377,7 +396,7 @@ class WeaviateDocumentStore:
         await self._async_client.connect()
 
         if not await self._async_client.collections.exists(self._collection_settings["class"]):
-            await self._async_client.collections.create_from_dict(self._collection_settings)
+            await self._async_client.collections.create_from_dict(self._settings_for_new_collection())
 
         return self._async_client
 
@@ -695,7 +714,7 @@ class WeaviateDocumentStore:
         result = {}
         for field in normalized_fields:
             agg_result = self.collection.aggregate.over_all(
-                filters=weaviate_filter, group_by=GroupByAggregate(prop=field)
+                filters=weaviate_filter, group_by=GroupByAggregate(prop=field, limit=_ALL_GROUPS_LIMIT)
             )
             result[field] = len(agg_result.groups) if agg_result.groups else 0
 
@@ -735,7 +754,7 @@ class WeaviateDocumentStore:
         result = {}
         for field in normalized_fields:
             agg_result = await collection.aggregate.over_all(
-                filters=weaviate_filter, group_by=GroupByAggregate(prop=field)
+                filters=weaviate_filter, group_by=GroupByAggregate(prop=field, limit=_ALL_GROUPS_LIMIT)
             )
             result[field] = len(agg_result.groups) if agg_result.groups else 0
 
@@ -816,13 +835,8 @@ class WeaviateDocumentStore:
             validate_filters(filters)
             weaviate_filter = convert_filters(filters)
 
-        # Weaviate's GroupByAggregate has a default limit of 100 groups.
-        # We use the document count as the limit to ensure all unique values are retrieved,
-        # since the number of unique values cannot exceed the number of documents.
-        doc_count = self.collection.aggregate.over_all(filters=weaviate_filter, total_count=True).total_count or 0
-
         agg_result = self.collection.aggregate.over_all(
-            filters=weaviate_filter, group_by=GroupByAggregate(prop=field_name, limit=doc_count)
+            filters=weaviate_filter, group_by=GroupByAggregate(prop=field_name, limit=_ALL_GROUPS_LIMIT)
         )
 
         return self._compute_field_unique_values(agg_result, search_term, from_, size)
@@ -872,14 +886,8 @@ class WeaviateDocumentStore:
             validate_filters(filters)
             weaviate_filter = convert_filters(filters)
 
-        # Weaviate's GroupByAggregate has a default limit of 100 groups.
-        # We use the document count as the limit to ensure all unique values are retrieved,
-        # since the number of unique values cannot exceed the number of documents.
-        doc_count_result = await collection.aggregate.over_all(filters=weaviate_filter, total_count=True)
-        doc_count = doc_count_result.total_count or 0
-
         agg_result = await collection.aggregate.over_all(
-            filters=weaviate_filter, group_by=GroupByAggregate(prop=field_name, limit=doc_count)
+            filters=weaviate_filter, group_by=GroupByAggregate(prop=field_name, limit=_ALL_GROUPS_LIMIT)
         )
 
         return self._compute_field_unique_values(agg_result, search_term, from_, size)

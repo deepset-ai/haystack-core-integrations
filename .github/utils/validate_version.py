@@ -1,4 +1,11 @@
+# SPDX-FileCopyrightText: 2022-present deepset GmbH <info@deepset.ai>
+#
+# SPDX-License-Identifier: Apache-2.0
+
 import re
+import tomllib
+from pathlib import Path
+
 import requests
 
 # * integrations/<INTEGRATION_FOLDER_NAME>-v1.0.0
@@ -20,9 +27,10 @@ def validate_version_number(tag: str):
     print(f"Integration name: {integration_name}")
     print(f"Integration version to release: {version_to_release}")
 
-    # Replace underscores with hyphens to look for the package on PyPi
-    integration_package = f"{integration_name.replace('_', '-')}-haystack"
-    print(f"Integration PyPi package: {integration_package}")
+    pyproject = Path(__file__).resolve().parents[2] / "integrations" / integration_name / "pyproject.toml"
+    with pyproject.open("rb") as file:
+        integration_package = tomllib.load(file)["project"]["name"]
+    print(f"Integration PyPI package: {integration_package}")
 
     # connect to PyPi and check the latest version
     try:

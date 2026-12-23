@@ -89,9 +89,9 @@ class MarkItDownConverter:
 
             source_meta: dict[str, Any] = {}
             if isinstance(source, ByteStream):
-                if "file_path" in source.meta:
-                    file_path = source.meta["file_path"]
-                    source_meta["file_path"] = file_path if self.store_full_path else Path(file_path).name
+                source_meta = source.meta.copy()
+                if not self.store_full_path and "file_path" in source_meta:
+                    source_meta["file_path"] = Path(source_meta["file_path"]).name
             else:
                 source_meta["file_path"] = str(source) if self.store_full_path else Path(source).name
 

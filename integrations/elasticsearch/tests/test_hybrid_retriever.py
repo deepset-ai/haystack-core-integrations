@@ -4,7 +4,7 @@
 
 from copy import deepcopy
 from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, Mock, patch
 
 import pytest
 from haystack import Document, Pipeline
@@ -112,6 +112,8 @@ class TestElasticsearchHybridRetriever:
         hybrid_retriever = ElasticsearchHybridRetriever(document_store=doc_store, embedder=embedder)
         result = hybrid_retriever.to_dict()
 
+        # OpenAI defaults vary across Haystack versions
+        serialised["init_parameters"]["embedder"]["init_parameters"].update(timeout=ANY, max_retries=ANY)
         assert result == serialised
 
     @patch("haystack_integrations.document_stores.elasticsearch.document_store.Elasticsearch")

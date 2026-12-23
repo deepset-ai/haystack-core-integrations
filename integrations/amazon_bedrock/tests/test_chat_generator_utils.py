@@ -410,6 +410,30 @@ class TestAmazonBedrockChatGeneratorUtils:
             },
         ]
 
+    def test_format_messages_tool_result_cache_point_stays_in_its_own_turn(self):
+        call_a = ToolCall(id="A", tool_name="weather", arguments={"city": "Paris"})
+        call_b = ToolCall(id="B", tool_name="weather", arguments={"city": "Rome"})
+        call_c = ToolCall(id="C", tool_name="weather", arguments={"city": "Berlin"})
+        messages = [
+            ChatMessage.from_user("What is the weather?"),
+            ChatMessage.from_assistant(tool_calls=[call_a]),
+            ChatMessage.from_tool("sunny", origin=call_a),
+            # Parallel calls whose results arrive in separate messages, the first one carrying the cache point
+            ChatMessage.from_assistant(tool_calls=[call_b, call_c]),
+            ChatMessage.from_tool("rainy", origin=call_b, meta={"cachePoint": {"type": "default"}}),
+            ChatMessage.from_tool("cloudy", origin=call_c),
+        ]
+        _, formatted_messages = _format_messages(messages)
+        tool_result_turns = [m["content"] for m in formatted_messages if any("toolResult" in c for c in m["content"])]
+        assert tool_result_turns == [
+            [{"toolResult": {"toolUseId": "A", "content": [{"text": "sunny"}]}}],
+            [
+                {"toolResult": {"toolUseId": "B", "content": [{"text": "rainy"}]}},
+                {"toolResult": {"toolUseId": "C", "content": [{"text": "cloudy"}]}},
+                {"cachePoint": {"type": "default"}},
+            ],
+        ]
+
     def test_format_messages_with_system_cachepoint_config(self):
         system_cachepoint_config = {"cachePoint": {"type": "default"}}
         messages = [

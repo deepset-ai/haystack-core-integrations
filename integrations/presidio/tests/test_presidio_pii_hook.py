@@ -153,21 +153,18 @@ class TestRun:
         assert state.data["messages"][0].meta["pii_checked"] is True
         assert hook._analyzer.analyze.call_args.kwargs["score_threshold"] == 0.3
 
-    def test_block_mid_run_adds_reminder(self):
+    def test_block_replaces_text_with_note_for_model(self):
         hook = _hook({"4111 1111 1111 1111": ("CREDIT_CARD", 1.0)}, entity_actions={"CREDIT_CARD": "block"})
         state = _state([ChatMessage.from_user("My card is 4111 1111 1111 1111")])
 
         hook.run(state)
 
-        blocked, reminder = state.data["messages"]
-        assert blocked.text == hook.block_message
+        [blocked] = state.data["messages"]
+        assert blocked.text.startswith(hook.block_message)
+        assert "Detected: CREDIT_CARD." in blocked.text
         assert blocked.meta["pii_checked"] is True
-        assert reminder.meta["system_reminder"] is True
-        # The hook marks its own reminder as checked so it never analyzes it on a later run.
-        assert reminder.meta["pii_checked"] is True
-        assert "CREDIT_CARD" in reminder.text
 
-    def test_block_on_exit_replaces_reply_without_reminder(self):
+    def test_block_final_reply_without_note(self):
         hook = _hook({"4111 1111 1111 1111": ("CREDIT_CARD", 1.0)}, entity_actions={"CREDIT_CARD": "block"})
         user = ChatMessage.from_user("What card did I use?")
         state = _state([user, ChatMessage.from_assistant("You used 4111 1111 1111 1111.")], exit_reason="text")
@@ -201,11 +198,11 @@ class TestRun:
 
         hook.run(state)
 
-        blocked, reminder = state.data["messages"]
-        assert blocked.text == hook.block_message
+        [blocked] = state.data["messages"]
+        assert blocked.text.startswith(hook.block_message)
         assert blocked.meta["pii_checked"] is True
-        # The reminder lists every entity type found in the message, sorted, not only the one that caused the block.
-        assert "(CREDIT_CARD, PERSON)" in reminder.text
+        # The note lists every entity type found in the message, sorted, not only the one that caused the block.
+        assert "Detected: CREDIT_CARD, PERSON." in blocked.text
 
     def test_checks_each_message_once(self):
         hook = _hook({"John": ("PERSON", 0.9)})
@@ -257,7 +254,7 @@ class TestRun:
         with caplog.at_level(logging.WARNING):
             hook.run(state)
 
-        assert (state.data["messages"][0].text == hook.block_message) is blocked
+        assert state.data["messages"][0].text.startswith(hook.block_message) is blocked
         assert (state.data.get("stop_run") == "pii_detected") is stopped
         # Marked as checked in every mode, so a message Presidio failed on is not retried later in the run.
         assert state.data["messages"][0].meta["pii_checked"] is True
@@ -285,7 +282,9 @@ class TestRun:
         )
         content_tags = {c.args[0]: c.args[1] for c in span.set_content_tag.call_args_list}
         assert content_tags["haystack.agent.hook.pii.input"] == ["I'm John", "card 4111 1111 1111 1111"]
-        assert content_tags["haystack.agent.hook.pii.output"] == ["I'm <PERSON>", hook.block_message]
+        redacted, blocked = content_tags["haystack.agent.hook.pii.output"]
+        assert redacted == "I'm <PERSON>"
+        assert blocked.startswith(hook.block_message)
         # The checked text must never appear in the plain tags.
         assert "John" not in json.dumps(span.set_tags.call_args.kwargs)
 
@@ -369,6 +368,25 @@ class TestWithAgent:
         assert len(generator.received) == 1
         assert result["last_message"].tool_call_result.result == "Customer 42 is <PERSON>."
 
+    def test_blocked_exit_condition_tool_result_stays_last_message(self):
+        """
+        `after_tool` hooks run before the Agent checks exit conditions.
+
+        Blocking an exit-condition tool's result there must not add a message, so the result stays `last_message`.
+        """
+        hook = _hook({"Maria Garcia": ("PERSON", 0.9)}, entity_actions={"PERSON": "block"})
+        agent = Agent(
+            chat_generator=_ToolCallingChatGenerator(),
+            tools=[lookup_customer],
+            exit_conditions=["lookup_customer"],
+            hooks={"after_tool": [hook], "before_llm": [hook], "after_run": [hook]},
+        )
+
+        result = agent.run(messages=[ChatMessage.from_user("Who is customer 42?")])
+
+        assert result["exit_reason"] == "lookup_customer"
+        assert result["last_message"].tool_call_result.result.startswith(hook.block_message)
+
     def test_max_agent_steps_output_is_redacted_by_after_run(self):
         """
         When the run hits `max_agent_steps`, the loop ends without another `before_llm` and without `on_exit`.
@@ -407,8 +425,7 @@ class TestIntegration:
 
         hook.run(state)
 
-        redacted, blocked, reminder = state.data["messages"]
+        redacted, blocked = state.data["messages"]
         assert "Alice" not in redacted.text
         assert "212-555-5678" not in redacted.text
-        assert blocked.text == hook.block_message
-        assert reminder.meta["system_reminder"] is True
+        assert blocked.text.startswith(hook.block_message)

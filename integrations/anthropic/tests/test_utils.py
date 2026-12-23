@@ -10,8 +10,10 @@ from anthropic.types import (
     MessageDeltaUsage,
     RawContentBlockDeltaEvent,
     RawContentBlockStartEvent,
+    RawContentBlockStopEvent,
     RawMessageDeltaEvent,
     RawMessageStartEvent,
+    RawMessageStopEvent,
     ServerToolUseBlock,
     SignatureDelta,
     TextBlock,
@@ -246,14 +248,15 @@ class TestTruncatedToolCall:
         assert [tool_call.tool_name for tool_call in chat_message.tool_calls] == ["weather"]
         assert chat_message.meta["finish_reason"] == "tool_calls"
 
-    def test_text_truncated_at_max_tokens_is_kept(self):
+    @pytest.mark.parametrize("stop_reason", ["max_tokens", "model_context_window_exceeded"])
+    def test_truncated_text_is_kept(self, stop_reason):
         """Only tool calls are dropped: truncated text is still the model's answer, just a shorter one."""
         chat_completion = Message(
             id="msg_01MZF",
             content=[TextBlock(type="text", text="The capital of France is", citations=None)],
             model="claude-sonnet-4-5",
             role="assistant",
-            stop_reason="max_tokens",
+            stop_reason=stop_reason,
             type="message",
             usage=Usage(input_tokens=57, output_tokens=8192),
         )
@@ -262,6 +265,41 @@ class TestTruncatedToolCall:
 
         assert chat_message.text == "The capital of France is"
         assert chat_message.meta["finish_reason"] == "length"
+
+    def test_streaming_context_window_exceeded_keeps_text(self):
+        generator = AnthropicChatGenerator(api_key=Secret.from_token("test-api-key"))
+        text = "The capital of France is"
+        events = [
+            RawMessageStartEvent(
+                type="message_start",
+                message=Message(
+                    id="msg_123",
+                    type="message",
+                    role="assistant",
+                    model="claude-sonnet-4-5",
+                    content=[],
+                    usage=Usage(input_tokens=100, output_tokens=1),
+                ),
+            ),
+            RawContentBlockStartEvent(
+                type="content_block_start", index=0, content_block=TextBlock(type="text", text="")
+            ),
+            RawContentBlockDeltaEvent(
+                type="content_block_delta", index=0, delta=TextDelta(type="text_delta", text=text)
+            ),
+            RawContentBlockStopEvent(type="content_block_stop", index=0),
+            RawMessageDeltaEvent(
+                type="message_delta",
+                delta=Delta(stop_reason="model_context_window_exceeded", stop_sequence=None),
+                usage=MessageDeltaUsage(output_tokens=5),
+            ),
+            RawMessageStopEvent(type="message_stop"),
+        ]
+
+        reply = generator._process_response(events)["replies"][0]
+
+        assert reply.text == text
+        assert reply.meta["finish_reason"] == "length"
 
     @pytest.mark.parametrize("is_async", [False, True])
     async def test_streaming_truncated_tool_call_is_dropped(self, is_async):

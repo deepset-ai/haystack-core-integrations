@@ -1,5 +1,27 @@
 # Changelog
 
+## [integrations/weaviate-v8.2.2] - 2026-12-18
+
+### 🐛 Bug Fixes
+
+- *(weaviate)* Return all unique values in metadata methods (#4498)
+
+
+## [integrations/weaviate-v8.2.1] - 2026-12-17
+
+### 🐛 Bug Fixes
+
+- *(weaviate)* Ask for a vector index when creating a collection without vector settings (#4471)
+
+### 📚 Documentation
+
+- Document content filter semantics in full-text document stores (#4301)
+
+### 🧹 Chores
+
+- Configure Ruff namespace packages to avoid PLW0406 (#4452)
+
+
 ## [integrations/weaviate-v8.2.0] - 2026-11-11
 
 ### 🐛 Bug Fixes

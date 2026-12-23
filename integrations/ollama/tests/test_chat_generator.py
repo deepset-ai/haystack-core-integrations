@@ -82,6 +82,7 @@ class TestUtils:
         assert _convert_chatmessage_to_ollama_format(message) == {
             "role": "tool",
             "content": tool_result,
+            "tool_name": "weather",
         }
 
     def test_convert_chatmessage_to_ollama_format_image(self):
@@ -190,6 +191,29 @@ class TestUtils:
             expected_data["logprobs"] = None
 
         assert observed.meta == expected_data
+
+    @pytest.mark.parametrize("counts", [{}, {"prompt_eval_count": 7}, {"eval_count": 3}])
+    def test_response_with_incomplete_token_counts(self, counts):
+        response = ChatResponse(
+            message=Message(role="assistant", content="Hello"), done=True, done_reason="stop", **counts
+        )
+
+        reply = _convert_ollama_response_to_chatmessage(response)
+
+        assert reply.text == "Hello"
+        assert reply.meta["finish_reason"] == "stop"
+        assert "usage" not in reply.meta
+        for key, value in counts.items():
+            assert reply.meta[key] == value
+
+    def test_streaming_response_with_zero_completion_tokens(self):
+        response = ChatResponse(
+            message=Message(role="assistant", content=""), done=True, prompt_eval_count=7, eval_count=0
+        )
+
+        result = OllamaChatGenerator()._handle_streaming_response(iter([response]), None)
+
+        assert result["replies"][0].meta["usage"] == {"prompt_tokens": 7, "completion_tokens": 0, "total_tokens": 7}
 
     def test_convert_ollama_response_to_chatmessage_with_tools(self):
         model = "some_model"
@@ -613,6 +637,87 @@ class TestUtils:
         assert result["replies"][0].tool_calls[1].tool_name == "weather"
         assert result["replies"][0].tool_calls[1].arguments == {"city": "London"}
         assert result["replies"][0].tool_calls[1].id is None
+
+    @staticmethod
+    def _chunks_with_two_tool_calls_in_one_chunk() -> list[ChatResponse]:
+        return [
+            ChatResponse(
+                model="qwen3:0.6b",
+                created_at="2025-07-31T14:48:03.471292Z",
+                done=False,
+                message=Message(
+                    role="assistant",
+                    content="",
+                    tool_calls=[
+                        Message.ToolCall(
+                            function=Message.ToolCall.Function(name="weather", arguments={"city": "Paris"})
+                        ),
+                        Message.ToolCall(function=Message.ToolCall.Function(name="time", arguments={"tz": "UTC"})),
+                    ],
+                ),
+            ),
+            ChatResponse(
+                model="qwen3:0.6b",
+                created_at="2025-07-31T14:48:03.678729Z",
+                done=True,
+                done_reason="stop",
+                prompt_eval_count=217,
+                eval_count=46,
+                message=Message(role="assistant", content=""),
+            ),
+        ]
+
+    def test_handle_streaming_response_several_tool_calls_in_one_chunk(self):
+        generator = OllamaChatGenerator()
+        result = generator._handle_streaming_response(self._chunks_with_two_tool_calls_in_one_chunk(), None)
+
+        tool_calls = result["replies"][0].tool_calls
+        assert [(tc.tool_name, tc.arguments) for tc in tool_calls] == [
+            ("weather", {"city": "Paris"}),
+            ("time", {"tz": "UTC"}),
+        ]
+
+    def test_handle_streaming_response_tool_call_indices_across_chunks(self):
+        chunks = self._chunks_with_two_tool_calls_in_one_chunk()
+        third_call = ChatResponse(
+            model="qwen3:0.6b",
+            created_at="2025-07-31T14:48:03.600000Z",
+            done=False,
+            message=Message(
+                role="assistant",
+                content="",
+                tool_calls=[
+                    Message.ToolCall(function=Message.ToolCall.Function(name="weather", arguments={"city": "Rome"}))
+                ],
+            ),
+        )
+        chunks.insert(1, third_call)
+        streamed: list[StreamingChunk] = []
+
+        generator = OllamaChatGenerator()
+        result = generator._handle_streaming_response(chunks, streamed.append)
+
+        assert [[tc.index for tc in chunk.tool_calls or []] for chunk in streamed] == [[1, 2], [3], []]
+        assert [(tc.tool_name, tc.arguments) for tc in result["replies"][0].tool_calls] == [
+            ("weather", {"city": "Paris"}),
+            ("time", {"tz": "UTC"}),
+            ("weather", {"city": "Rome"}),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_handle_streaming_response_async_several_tool_calls_in_one_chunk(self):
+        async def async_chunks():
+            for chunk in self._chunks_with_two_tool_calls_in_one_chunk():
+                yield chunk
+
+        generator = OllamaChatGenerator()
+        result = await generator._handle_streaming_response_async(async_chunks(), None)
+
+        tool_calls = result["replies"][0].tool_calls
+        assert [(tc.tool_name, tc.arguments) for tc in tool_calls] == [
+            ("weather", {"city": "Paris"}),
+            ("time", {"tz": "UTC"}),
+        ]
 
     def test_handle_streaming_response_tool_call_without_arguments(self):
         call = Message.ToolCall(function=Message.ToolCall.Function(name="get_current_time", arguments={}))
@@ -1309,6 +1414,121 @@ class TestRun:
             await generator.run_async(messages=[ChatMessage.from_user("Hello!")])
 
         assert mock_async_client_instance.chat.call_count == 2
+
+    @staticmethod
+    def _stream_chunks() -> list[ChatResponse]:
+        return [
+            ChatResponse(
+                model="qwen3:0.6b",
+                created_at="2023-12-12T14:13:43.416799Z",
+                message={"role": "assistant", "content": "Recovered "},
+                done=False,
+            ),
+            ChatResponse(
+                model="qwen3:0.6b",
+                created_at="2023-12-12T14:13:43.416799Z",
+                message={"role": "assistant", "content": "after retry"},
+                done=True,
+                done_reason="stop",
+                prompt_eval_count=1,
+                eval_count=2,
+            ),
+        ]
+
+    @pytest.mark.parametrize(
+        "error",
+        [ResponseError("temporary failure", status_code=503), httpx.ConnectError("connection refused")],
+    )
+    @patch("haystack_integrations.components.generators.ollama.chat.chat_generator.Client")
+    def test_run_streaming_retries_failure_before_first_chunk(self, mock_client, error):
+        # ollama sends a streaming request, and raises its errors, only once the stream is iterated
+        def failing_stream():
+            raise error
+            yield
+
+        generator = OllamaChatGenerator(max_retries=1)
+        mock_client_instance = mock_client.return_value
+        mock_client_instance.chat.side_effect = [failing_stream(), iter(self._stream_chunks())]
+        collected_chunks = []
+
+        result = generator.run(messages=[ChatMessage.from_user("Hello!")], streaming_callback=collected_chunks.append)
+
+        assert mock_client_instance.chat.call_count == 2
+        assert [chunk.content for chunk in collected_chunks] == ["Recovered ", "after retry"]
+        assert result["replies"][0].text == "Recovered after retry"
+
+    @patch("haystack_integrations.components.generators.ollama.chat.chat_generator.Client")
+    def test_run_streaming_does_not_retry_failure_after_first_chunk(self, mock_client):
+        error = ResponseError("temporary failure", status_code=503)
+
+        def stream_failing_midway():
+            yield self._stream_chunks()[0]
+            raise error
+
+        generator = OllamaChatGenerator(max_retries=1)
+        mock_client_instance = mock_client.return_value
+        mock_client_instance.chat.side_effect = [stream_failing_midway(), iter(self._stream_chunks())]
+        collected_chunks = []
+
+        with pytest.raises(ResponseError, match="temporary failure"):
+            generator.run(messages=[ChatMessage.from_user("Hello!")], streaming_callback=collected_chunks.append)
+
+        assert mock_client_instance.chat.call_count == 1
+        assert [chunk.content for chunk in collected_chunks] == ["Recovered "]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [ResponseError("temporary failure", status_code=503), httpx.ConnectError("connection refused")],
+    )
+    @patch("haystack_integrations.components.generators.ollama.chat.chat_generator.AsyncClient")
+    async def test_run_async_streaming_retries_failure_before_first_chunk(self, mock_async_client, error):
+        async def failing_stream():
+            raise error
+            yield
+
+        async def stream():
+            for chunk in self._stream_chunks():
+                yield chunk
+
+        generator = OllamaChatGenerator(max_retries=1)
+        mock_async_client_instance = mock_async_client.return_value
+        mock_async_client_instance.chat = AsyncMock(side_effect=[failing_stream(), stream()])
+        collected_chunks = []
+
+        async def streaming_callback(chunk: StreamingChunk) -> None:
+            collected_chunks.append(chunk)
+
+        result = await generator.run_async(
+            messages=[ChatMessage.from_user("Hello!")], streaming_callback=streaming_callback
+        )
+
+        assert mock_async_client_instance.chat.call_count == 2
+        assert [chunk.content for chunk in collected_chunks] == ["Recovered ", "after retry"]
+        assert result["replies"][0].text == "Recovered after retry"
+
+    @pytest.mark.asyncio
+    @patch("haystack_integrations.components.generators.ollama.chat.chat_generator.AsyncClient")
+    async def test_run_async_streaming_does_not_retry_failure_after_first_chunk(self, mock_async_client):
+        error = ResponseError("temporary failure", status_code=503)
+
+        async def stream_failing_midway():
+            yield self._stream_chunks()[0]
+            raise error
+
+        generator = OllamaChatGenerator(max_retries=1)
+        mock_async_client_instance = mock_async_client.return_value
+        mock_async_client_instance.chat = AsyncMock(side_effect=[stream_failing_midway()])
+        collected_chunks = []
+
+        async def streaming_callback(chunk: StreamingChunk) -> None:
+            collected_chunks.append(chunk)
+
+        with pytest.raises(ResponseError, match="temporary failure"):
+            await generator.run_async(messages=[ChatMessage.from_user("Hello!")], streaming_callback=streaming_callback)
+
+        assert mock_async_client_instance.chat.call_count == 1
+        assert [chunk.content for chunk in collected_chunks] == ["Recovered "]
 
     @patch("haystack_integrations.components.generators.ollama.chat.chat_generator.Client")
     def test_run_streaming(self, mock_client):

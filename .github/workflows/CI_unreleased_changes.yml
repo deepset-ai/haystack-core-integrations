@@ -1,0 +1,56 @@
+name: Core / Unreleased changes
+
+# Looks for integrations with changes on main that were merged after their last release.
+# The result is shown in the job summary. If an integration needs a release, a reminder is posted on Slack.
+
+on:
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+    inputs:
+      notify:
+        description: "Post the reminder on Slack (otherwise the result only shows in the job summary)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the check compares main with the release tags
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Find unreleased changes
+        id: unreleased
+        run: python .github/utils/unreleased_changes.py --slack-payload slack_payload.json
+
+      - name: Notify Slack
+        if: steps.unreleased.outputs.needs_release == 'true' && (github.event_name == 'schedule' || inputs.notify)
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}
+          webhook-type: incoming-webhook
+          payload-file-path: slack_payload.json
+          # fail the step if Slack rejects the message, so that the job below reports it
+          errors: true
+
+  # Without this, a failing check would look the same as a week without unreleased changes
+  notify-slack-on-failure:
+    needs: check
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-slim
+    steps:
+      - uses: deepset-ai/notify-slack-action@a65def0c8bf91d6520286ab34280151c76a5a008 # v1.1.0
+        with:
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_NOTIFICATIONS }}

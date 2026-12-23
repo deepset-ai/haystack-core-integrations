@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/presidio-v3.1.1] - 2026-12-01
+
+### 🐛 Bug Fixes
+
+- Presidio - put PII block notes in the blocked message instead of a reminder (#4360)
+
+
 ## [integrations/presidio-v3.1.0] - 2026-11-27
 
 ### 🌀 Miscellaneous

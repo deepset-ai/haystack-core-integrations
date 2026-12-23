@@ -170,12 +170,16 @@ class GitHubRepoViewer:
         """Process file content based on encoding"""
         if encoding == "base64":
             return base64.b64decode(content).decode("utf-8")
+        if encoding == "none":
+            # The contents API sends no content for a file over 1 MB.
+            msg = "GitHub returned no content for this file, files over 1 MB are not supported"
+            raise ValueError(msg)
         return content
 
     def _create_file_document(self, item: GitHubItem) -> Document:
         """Create a Document from a file"""
         return Document(
-            content=item.content if item.content else item.name,
+            content=item.content if item.content is not None else item.name,
             meta={
                 "path": item.path,
                 "type": "file_content",

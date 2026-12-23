@@ -49,20 +49,24 @@ class TestFAISSDocumentStoreUnit:
         with pytest.raises(ValueError, match="iterable of objects of type Document"):
             ds.write_documents(bad_input)
 
-    def test_write_documents_fail_policy_raises_on_duplicate(self):
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.NONE])
+    def test_write_documents_fail_policy_raises_on_duplicate(self, policy):
         ds = FAISSDocumentStore(embedding_dim=3)
         ds.write_documents([Document(id="dup", content="first")])
         with pytest.raises(DuplicateDocumentError, match="already exists"):
-            ds.write_documents([Document(id="dup", content="second")], policy=DuplicatePolicy.FAIL)
+            ds.write_documents([Document(id="dup", content="second")], policy=policy)
 
-    def test_write_documents_fail_policy_raises_on_duplicate_in_same_batch(self):
+        assert ds.filter_documents()[0].content == "first"
+
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.NONE])
+    def test_write_documents_fail_policy_raises_on_duplicate_in_same_batch(self, policy):
         ds = FAISSDocumentStore(embedding_dim=2)
         docs = [
             Document(id="a", content="old", embedding=[0.0, 0.0]),
             Document(id="a", content="new", embedding=[0.1, 0.1]),
         ]
         with pytest.raises(DuplicateDocumentError, match="already exists"):
-            ds.write_documents(docs, policy=DuplicatePolicy.FAIL)
+            ds.write_documents(docs, policy=policy)
 
         # The check runs before anything is written, so a failed batch leaves the store untouched
         assert ds.count_documents() == 0
@@ -108,6 +112,67 @@ class TestFAISSDocumentStoreUnit:
         results = ds.search([1.0, 0.0], top_k=1, filters={"field": "meta.lang", "operator": "==", "value": "de"})
 
         assert [doc.id for doc in results] == ["de"]
+
+    @pytest.fixture
+    def nested_meta_store(self):
+        ds = FAISSDocumentStore(embedding_dim=3)
+        ds.write_documents(
+            [
+                Document(
+                    id="ana", content="ana", meta={"author": {"team": "search", "level": 3, "info": {"city": "Berlin"}}}
+                ),
+                Document(id="bo", content="bo", meta={"author": {"team": "infra", "level": 1}}),
+                Document(id="empty", content="empty", meta={"author": {}}),
+                Document(id="none", content="none", meta={"author": None}),
+                Document(id="string", content="string", meta={"author": "carla"}),
+                Document(id="list", content="list", meta={"author": [{"team": "search"}]}),
+                Document(id="missing", content="missing", meta={"other": 1}),
+            ]
+        )
+        return ds
+
+    @pytest.mark.parametrize(
+        ("filters", "expected_ids"),
+        [
+            ({"field": "meta.author.team", "operator": "==", "value": "search"}, {"ana"}),
+            (
+                {"field": "meta.author.team", "operator": "!=", "value": "search"},
+                {"bo", "empty", "none", "string", "list", "missing"},
+            ),
+            ({"field": "meta.author.team", "operator": "in", "value": ["search", "infra"]}, {"ana", "bo"}),
+            (
+                {"field": "meta.author.team", "operator": "not in", "value": ["search", "infra"]},
+                {"empty", "none", "string", "list", "missing"},
+            ),
+            ({"field": "meta.author.level", "operator": ">", "value": 2}, {"ana"}),
+            ({"field": "meta.author.info.city", "operator": "==", "value": "Berlin"}, {"ana"}),
+            (
+                {"field": "meta.author.team", "operator": "==", "value": None},
+                {"empty", "none", "string", "list", "missing"},
+            ),
+            (
+                {
+                    "operator": "AND",
+                    "conditions": [
+                        {"field": "meta.author.team", "operator": "==", "value": "infra"},
+                        {"field": "meta.author.level", "operator": "<", "value": 2},
+                    ],
+                },
+                {"bo"},
+            ),
+        ],
+    )
+    def test_filter_documents_resolves_nested_meta_fields(self, nested_meta_store, filters, expected_ids):
+        results = nested_meta_store.filter_documents(filters=filters)
+        assert {doc.id for doc in results} == expected_ids
+
+    def test_delete_by_filter_on_nested_meta_field_deletes_only_matches(self, nested_meta_store):
+        deleted = nested_meta_store.delete_by_filter(
+            filters={"field": "meta.author.team", "operator": "!=", "value": "search"}
+        )
+
+        assert deleted == 6
+        assert [doc.id for doc in nested_meta_store.filter_documents()] == ["ana"]
 
 
 @pytest.mark.integration
@@ -210,6 +275,22 @@ class TestFAISSDocumentStore(
 
     # get_metadata_field_unique_values behavior (search term, pagination, meta-prefix handling, non-string
     # type preservation, filter restriction) is covered by the inherited GetMetadataFieldUniqueValuesTest mixin.
+
+    def test_unique_metadata_with_list_and_dict_values(self, document_store):
+        document_store.write_documents(
+            [
+                Document(content="a", meta={"tags": ["x", "y"], "info": {"k": 1}}),
+                Document(content="b", meta={"tags": ["x", "y"], "info": {"k": 1}}),
+                Document(content="c", meta={"tags": ["z"], "info": {"k": True}}),
+            ]
+        )
+
+        values, total = document_store.get_metadata_field_unique_values("meta.tags")
+        assert total == 2
+        assert values == [["x", "y"], ["z"]]
+
+        counts = document_store.count_unique_metadata_by_filter(filters={}, metadata_fields=["tags", "meta.info"])
+        assert counts == {"tags": 2, "meta.info": 2}
 
 
 @pytest.mark.parametrize("index_string", ["Flat", "HNSW32"])

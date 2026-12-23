@@ -239,6 +239,11 @@ class TestDocumentStoreUnit:
         assert result == {"ok": "x", "also_ok": None}
         assert "bad" in caplog.text and "worse" in caplog.text
 
+    def test_filter_metadata_keeps_list_values(self):
+        meta = {"tags": ["a", "b"], "pages": [1, 2], "mixed": ["a", 1], "empty": []}
+        result = ChromaDocumentStore._filter_metadata(meta)
+        assert result == {"tags": ["a", "b"], "pages": [1, 2]}
+
     def test_convert_document_to_chroma_rejects_non_document(self):
         with pytest.raises(ValueError, match="must contain a list of objects of type Document"):
             ChromaDocumentStore._convert_document_to_chroma("not a document")  # type: ignore[arg-type]
@@ -281,7 +286,37 @@ class TestDocumentStoreUnit:
         ids=["documents_none", "metadata_index_error", "no_embeddings_no_distances"],
     )
     def test_query_result_to_documents_edge_cases(self, result, check):
-        assert check(ChromaDocumentStore._query_result_to_documents(result))  # type: ignore[arg-type]
+        assert check(ChromaDocumentStore._query_result_to_documents(result, distance_function="l2"))  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        ("distance_function", "expected_scores"), [("l2", [0.5, 1 / 3]), ("cosine", [1.0, 0.0]), ("ip", [2.0, 0.0])]
+    )
+    def test_search_scores_closer_documents_higher(self, fixed_embedding_function, distance_function, expected_scores):
+        with mock.patch(
+            "haystack_integrations.document_stores.chroma.document_store.get_embedding_function"
+        ) as get_func:
+            get_func.return_value = fixed_embedding_function
+            store = ChromaDocumentStore(collection_name=str(uuid.uuid1()), distance_function=distance_function)
+        store.write_documents([Document(id="near", content="near"), Document(id="far", content="far")])
+
+        results = store.search_embeddings([[1.0, 0.0, 0.0]], top_k=2)[0]
+
+        assert [doc.id for doc in results] == ["near", "far"]
+        assert [doc.score for doc in results] == pytest.approx(expected_scores)
+        assert store.search(["query"], top_k=2)[0] == results
+
+    def test_search_scores_with_the_distance_function_of_an_existing_collection(self, tmp_path):
+        documents = [
+            Document(id="near", content="near", embedding=[1.0, 0.0, 0.0]),
+            Document(id="far", content="far", embedding=[0.0, 0.0, 1.0]),
+        ]
+        ChromaDocumentStore(persist_path=str(tmp_path), distance_function="cosine").write_documents(documents)
+
+        # the collection keeps its "cosine" distance function, the default "l2" is ignored
+        store = ChromaDocumentStore(persist_path=str(tmp_path))
+        results = store.search_embeddings([[1.0, 0.0, 0.0]], top_k=2)[0]
+
+        assert [doc.score for doc in results] == pytest.approx([1.0, 0.0])
 
 
 @pytest.mark.integration
@@ -336,6 +371,24 @@ class TestDocumentStore(
         )
 
         assert [document.id for document in document_store.filter_documents(filters=filters)] == expected_ids
+
+    def test_update_by_filter_with_list_metadata(self, document_store: ChromaDocumentStore):
+        document_store.write_documents(
+            [
+                Document(id="1", content="first", meta={"lang": "en", "tags": ["draft"]}),
+                Document(id="2", content="second", meta={"lang": "de", "tags": ["draft"]}),
+            ]
+        )
+
+        updated = document_store.update_by_filter(
+            filters={"field": "meta.lang", "operator": "==", "value": "en"},
+            meta={"tags": ["draft", "reviewed"]},
+        )
+
+        assert updated == 1
+        documents = {document.id: document for document in document_store.filter_documents()}
+        assert documents["1"].meta["tags"] == ["draft", "reviewed"]
+        assert documents["2"].meta["tags"] == ["draft"]
 
     def test_delete_by_filter_metadata_id(self, document_store: ChromaDocumentStore):
         document_store.write_documents(
@@ -605,6 +658,24 @@ class TestDocumentStore(
             ],
         )
 
+    @pytest.mark.parametrize("operator", ["AND", "OR"])
+    def test_logical_operator_with_single_condition(
+        self, document_store: ChromaDocumentStore, filterable_docs: list[Document], operator: str
+    ):
+        document_store.write_documents(filterable_docs)
+        filters = {
+            "operator": "AND",
+            "conditions": [
+                {"field": "meta.number", "operator": "==", "value": 2},
+                {"operator": operator, "conditions": [{"field": "meta.chapter", "operator": "==", "value": "intro"}]},
+            ],
+        }
+        result = document_store.filter_documents(filters=filters)
+        self.assert_documents_are_equal(
+            result,
+            [doc for doc in filterable_docs if doc.meta.get("number") == 2 and doc.meta.get("chapter") == "intro"],
+        )
+
     @pytest.mark.skip(reason="Chroma does not support comparison with null values")
     def test_comparison_equal_with_none(self, document_store, filterable_docs):
         pass
@@ -716,6 +787,17 @@ class TestDocumentStore(
         assert len(result_empty_filters) == 1
         assert len(result_empty_filters[0]) == 2
 
+    @pytest.mark.parametrize("new_meta", [{"lang": "de"}, {}], ids=["replace-one-key", "clear-all-keys"])
+    def test_write_documents_overwrite_replaces_meta(self, document_store: ChromaDocumentStore, new_meta):
+        original = Document(id="1", content="old", meta={"lang": "en", "draft": True})
+        replacement = Document(id="1", content="new", meta=new_meta)
+        document_store.write_documents([original])
+        document_store.write_documents([replacement], policy=DuplicatePolicy.OVERWRITE)
+
+        [stored] = document_store.filter_documents()
+        assert stored.content == replacement.content
+        assert stored.meta == new_meta
+
     def test_write_documents_skip_drops_ids_repeated_in_the_batch(self, document_store: ChromaDocumentStore):
         docs = [Document(content="refund policy"), Document(content="shipping"), Document(content="refund policy")]
 
@@ -817,6 +899,21 @@ class TestMetadataOperations:
         assert values == sorted(values)  # Should be sorted
         assert values == ["active", "inactive"]
         assert total == 2
+
+    def test_unique_metadata_with_list_values(self):
+        document_store = ChromaDocumentStore(collection_name="unique_list_metadata")
+        document_store.write_documents(
+            [
+                Document(content="a", meta={"tags": ["x", "y"], "category": "A"}),
+                Document(content="b", meta={"tags": ["x", "y"], "category": "B"}),
+                Document(content="c", meta={"tags": ["z"], "category": "A"}),
+            ]
+        )
+
+        values, total = document_store.get_metadata_field_unique_values("tags", size=10)
+        assert total == 2
+        assert sorted(values, key=str) == [["x", "y"], ["z"]]
+        assert document_store.count_unique_metadata_by_filter({}, ["tags", "category"]) == {"tags": 2, "category": 2}
 
     def test_get_metadata_field_unique_values_beyond_offset(self, populated_store):
         """Test pagination beyond available results"""

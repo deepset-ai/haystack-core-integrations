@@ -259,10 +259,10 @@ class TestRun:
     @pytest.mark.parametrize(
         "model, api_url",
         [
-            ("nvidia/nemotron-3-embed-1b", "https://integrate.api.nvidia.com/v1"),
+            ("nvidia/nemotron-3.5-embed-1b", "https://integrate.api.nvidia.com/v1"),
         ],
         ids=[
-            "nvidia/nemotron-3-embed-1b",
+            "nvidia/nemotron-3.5-embed-1b",
         ],
     )
     @pytest.mark.skipif(

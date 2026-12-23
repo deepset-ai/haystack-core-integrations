@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/hetzner-v2.1.1] - 2026-12-22
+
+### 🐛 Bug Fixes
+
+- *(hetzner)* Update default and supported models to those currently served (#4531)
+
+
 ## [integrations/hetzner-v2.1.0] - 2026-11-04
 
 ### 🐛 Bug Fixes

@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/optimum-v4.1.1] - 2026-12-23
+
+### 🐛 Bug Fixes
+
+- Optimum - infer the pooling mode from the current Sentence Transformers config (#4540)
+
+
 ## [integrations/optimum-v4.1.0] - 2026-11-06
 
 ### 🚀 Features

@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/huggingface_api-v3.2.0] - 2026-12-10
+
+### 🐛 Bug Fixes
+
+- HuggingFaceAPIChatGenerator - support OpenRouter migration (#4429)
+
+### 📚 Documentation
+
+- Fix typos in lara, mistral, togetherai and huggingface_api (#4380)
+
+
 ## [integrations/huggingface_api-v3.1.2] - 2026-11-25
 
 ### 🐛 Bug Fixes

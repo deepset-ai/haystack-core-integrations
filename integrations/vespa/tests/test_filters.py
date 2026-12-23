@@ -136,6 +136,20 @@ class TestNormalizeFilters:
         with pytest.raises(expected_error):
             _normalize_filters(invalid_filter, content_field="content")
 
+    @pytest.mark.parametrize(
+        ("operator", "value", "bad_value"),
+        [
+            ("in", [True, False], "True of type bool"),
+            ("not in", [0.5, 3], "0.5 of type float"),
+            ("in", [1, 2.5], "2.5 of type float"),
+            ("in", ["a", None], "None of type NoneType"),
+        ],
+    )
+    def test_in_with_unsupported_value_raises_a_clear_error(self, operator, value, bad_value):
+        # YQL `in` only takes strings and integers; Vespa's own error doesn't say which filter caused it
+        with pytest.raises(VespaDocumentStoreFilterError, match=rf"field 'meta\.rating' got the value {bad_value}"):
+            _normalize_filters({"field": "meta.rating", "operator": operator, "value": value}, content_field="content")
+
     def test_multi_condition_not_clause(self):
         yql_filter = _normalize_filters(
             {
