@@ -1,4 +1,5 @@
 import base64
+import json
 from unittest.mock import ANY
 
 import pytest
@@ -2404,6 +2405,50 @@ class TestAmazonBedrockChatGeneratorUtils:
             "cache_write_input_tokens": 0,
             "cache_details": [],
         }
+
+    @pytest.mark.parametrize("texts", [("Look it up.", "Checking Paris."), ("", "")])
+    @pytest.mark.parametrize("streaming", [True, False])
+    def test_multiple_reasoning_blocks_are_all_replayed(self, texts, streaming):
+        # Claude rejects a reasoning block if the one that preceded it is missing from the request
+        model = "global.anthropic.claude-sonnet-5-6"
+        reasoning_blocks = [
+            {"reasoningContent": {"reasoningText": {"text": text, "signature": f"sig_{i}"}}}
+            for i, text in enumerate(texts)
+        ]
+        tool_use = {"toolUse": {"toolUseId": "123", "name": "weather", "input": {"city": "Paris"}}}
+        if streaming:
+            # Bedrock streams consecutive reasoning blocks under the same contentBlockIndex
+            events = [{"messageStart": {"role": "assistant"}}]
+            for i, text in enumerate(texts):
+                deltas = [{"text": text[:5]}, {"text": text[5:]}] if text else []
+                events += [
+                    {"contentBlockDelta": {"delta": {"reasoningContent": delta}, "contentBlockIndex": 0}}
+                    for delta in [*deltas, {"signature": f"sig_{i}"}]
+                ]
+            events += [
+                {"contentBlockStop": {"contentBlockIndex": 0}},
+                {
+                    "contentBlockStart": {
+                        "start": {"toolUse": {"toolUseId": "123", "name": "weather"}},
+                        "contentBlockIndex": 1,
+                    }
+                },
+                {"contentBlockDelta": {"delta": {"toolUse": {"input": '{"city": "Paris"}'}}, "contentBlockIndex": 1}},
+                {"contentBlockStop": {"contentBlockIndex": 1}},
+                {"messageStop": {"stopReason": "tool_use"}},
+            ]
+            replies = _parse_streaming_response(events, lambda chunk: None, model, ComponentInfo(type="test"))
+        else:
+            response = {
+                "output": {"message": {"role": "assistant", "content": [*reasoning_blocks, tool_use]}},
+                "stopReason": "tool_use",
+            }
+            replies = _parse_completion_response(response, model)
+
+        assert replies[0].reasoning.reasoning_text == "".join(texts)
+        # the history can be serialized between two turns
+        message = ChatMessage.from_dict(json.loads(json.dumps(replies[0].to_dict())))
+        assert _format_messages([message])[1] == [{"role": "assistant", "content": [*reasoning_blocks, tool_use]}]
 
     def test_parse_streaming_response_redacted_reasoning_is_not_replayed(self):
         # OpenAI models on Bedrock (e.g. GPT-6) stream reasoning only as redactedContent

@@ -231,8 +231,7 @@ def _format_tool_call_message(tool_call_message: ChatMessage) -> dict[str, Any]:
     content: list[dict[str, Any]] = []
 
     # tool call messages can contain reasoning content
-    if reasoning_block := _format_reasoning_content(reasoning_content=tool_call_message.reasoning):
-        content.append(reasoning_block)
+    content.extend(_format_reasoning_content(reasoning_content=tool_call_message.reasoning))
 
     # Tool call message can contain text
     if tool_call_message.text:
@@ -370,7 +369,30 @@ def _repair_tool_result_messages(bedrock_formatted_messages: list[dict[str, Any]
     return [msg for _, msg in repaired_bedrock_formatted_messages]
 
 
-def _format_reasoning_content(reasoning_content: ReasoningContent | None) -> dict[str, Any] | None:
+def _reasoning_content_from_blocks(blocks: list[dict[str, str]]) -> ReasoningContent | None:
+    """
+    Combine the reasoning blocks of one Bedrock response into a single ReasoningContent.
+
+    Claude can return several reasoning blocks in one response, each with its own signature, and rejects the next
+    request if one of them is missing. With more than one, all of them are kept in `extra["reasoning_blocks"]`.
+    See https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks#prefix-check
+
+    :param blocks: The `text` and, if any, `signature` of each reasoning block, in order.
+    :returns: The combined ReasoningContent, or `None` if no block has a text or a signature.
+    """
+    blocks = [block for block in blocks if block.get("text") or block.get("signature")]
+    if not blocks:
+        return None
+
+    extra: dict[str, Any] = {}
+    if signatures := [block["signature"] for block in blocks if block.get("signature")]:
+        extra["signature"] = signatures[-1]
+    if len(blocks) > 1:
+        extra["reasoning_blocks"] = blocks
+    return ReasoningContent(reasoning_text="".join(block["text"] for block in blocks), extra=extra)
+
+
+def _format_reasoning_content(reasoning_content: ReasoningContent | None) -> list[dict[str, Any]]:
     """
     Format ReasoningContent to match Bedrock's expected structure.
 
@@ -378,27 +400,26 @@ def _format_reasoning_content(reasoning_content: ReasoningContent | None) -> dic
     (for example, reasoning produced by another provider) is dropped.
 
     :param reasoning_content: ReasoningContent object containing reasoning contents to format.
-    :returns: Dictionary representing the formatted reasoning content for Bedrock, or `None` if there is no
-        reasoning or it has no `signature`.
+    :returns: The formatted reasoning blocks for Bedrock, empty if there is no reasoning or it has no `signature`.
     """
     if reasoning_content is None:
-        return None
+        return []
 
     if not reasoning_content.extra.get("signature"):
         logger.debug(
             "Dropping reasoning content from the request because it has no `signature`, which Bedrock requires. "
             "This usually means the reasoning was produced by a different provider."
         )
-        return None
+        return []
 
-    return {
-        "reasoningContent": {
-            "reasoningText": {
-                "text": reasoning_content.reasoning_text,
-                "signature": reasoning_content.extra["signature"],
-            }
-        }
-    }
+    blocks = reasoning_content.extra.get("reasoning_blocks") or [
+        {"text": reasoning_content.reasoning_text, "signature": reasoning_content.extra["signature"]}
+    ]
+    return [
+        {"reasoningContent": {"reasoningText": {"text": block["text"], "signature": block["signature"]}}}
+        for block in blocks
+        if block.get("signature")
+    ]
 
 
 def _format_user_message(message: ChatMessage) -> dict[str, Any]:
@@ -435,9 +456,8 @@ def _format_textual_assistant_message(message: ChatMessage) -> dict[str, Any]:
     content_parts = message._content
 
     bedrock_content_blocks: list[dict[str, Any]] = []
-    # Add reasoning content if available as the first content block
-    if reasoning_block := _format_reasoning_content(reasoning_content=message.reasoning):
-        bedrock_content_blocks.append(reasoning_block)
+    # Add reasoning content if available as the first content blocks
+    bedrock_content_blocks.extend(_format_reasoning_content(reasoning_content=message.reasoning))
 
     for part in content_parts:
         if isinstance(part, TextContent):
@@ -586,7 +606,7 @@ def _parse_completion_response(response_body: dict[str, Any], model: str) -> lis
             # Process all content blocks and combine them into a single message
             text_content = []
             tool_calls = []
-            reasoning_content = None
+            reasoning_blocks = []
             for content_block in content_blocks:
                 if "text" in content_block:
                     text_content.append(content_block["text"])
@@ -600,7 +620,11 @@ def _parse_completion_response(response_body: dict[str, Any], model: str) -> lis
                     )
                     tool_calls.append(tool_call)
                 elif "reasoningContent" in content_block:
-                    reasoning_content = content_block["reasoningContent"]
+                    reasoning_text = content_block["reasoningContent"].get("reasoningText", {})
+                    reasoning_block = {"text": reasoning_text.get("text", "")}
+                    if signature := reasoning_text.get("signature"):
+                        reasoning_block["signature"] = signature
+                    reasoning_blocks.append(reasoning_block)
                 elif "citationsContent" in content_block:
                     citations_content = content_block["citationsContent"]
                     meta["citations"] = citations_content
@@ -610,24 +634,13 @@ def _parse_completion_response(response_body: dict[str, Any], model: str) -> lis
                             if text.strip():
                                 text_content.append(text)
 
-            reasoning_extra = {}
-            reasoning_text = ""
-            if reasoning_content:
-                if "reasoningText" in reasoning_content:
-                    reasoning_text = reasoning_content["reasoningText"].get("text", "")
-                    signature = reasoning_content["reasoningText"].get("signature")
-                    if signature:
-                        reasoning_extra["signature"] = signature
-
             # Create a single ChatMessage with combined text and tool calls
             replies.append(
                 ChatMessage.from_assistant(
                     "".join(text_content),
                     tool_calls=tool_calls,
                     meta=meta,
-                    reasoning=ReasoningContent(reasoning_text=reasoning_text, extra=reasoning_extra)
-                    if reasoning_text or reasoning_extra
-                    else None,
+                    reasoning=_reasoning_content_from_blocks(reasoning_blocks),
                 )
             )
 
@@ -779,13 +792,18 @@ def _parse_streaming_response(
 def _convert_chunks_to_messages(chunks: list[StreamingChunk]) -> list[ChatMessage]:
     reply = _convert_streaming_chunks_to_chat_message(chunks=chunks)
 
-    # reasoning signatures are ignored in _convert_streaming_chunks_to_chat_message
+    # reasoning signatures and block boundaries are ignored in _convert_streaming_chunks_to_chat_message
     # so we need to process them separately
-    if reply.reasoning:
-        for chunk in reversed(chunks):
-            if chunk.reasoning and chunk.reasoning.extra and "signature" in chunk.reasoning.extra:
-                reply.reasoning.extra["signature"] = chunk.reasoning.extra["signature"]
-                break
+    # Bedrock can stream several reasoning blocks under one contentBlockIndex: a block ends with its signature
+    reasoning_blocks: list[dict[str, str]] = [{"text": ""}]
+    for chunk in chunks:
+        if chunk.reasoning:
+            reasoning_blocks[-1]["text"] += chunk.reasoning.reasoning_text
+            if signature := chunk.reasoning.extra.get("signature"):
+                reasoning_blocks[-1]["signature"] = signature
+                reasoning_blocks.append({"text": ""})
+    if reply.reasoning and (reasoning := _reasoning_content_from_blocks(reasoning_blocks)):
+        reply.reasoning.extra.update(reasoning.extra)
 
     # the trace are ignored in _convert_streaming_chunks_to_chat_message
     # so we need to process them separately
