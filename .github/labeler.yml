@@ -480,6 +480,11 @@ integration:supabase:
       - any-glob-to-any-file: "integrations/supabase/**/*"
       - any-glob-to-any-file: ".github/workflows/supabase.yml"
 
+integration:supermemory:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/supermemory/**/*"
+      - any-glob-to-any-file: ".github/workflows/supermemory.yml"
+
 integration:tavily:
   - changed-files:
       - any-glob-to-any-file: "integrations/tavily/**/*"
