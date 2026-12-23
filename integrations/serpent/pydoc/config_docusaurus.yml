@@ -1,0 +1,13 @@
+loaders:
+  - modules:
+      - haystack_integrations.components.websearch.serpent.websearch
+    search_path: [../src]
+processors:
+  - type: filter
+    documented_only: true
+    skip_empty_modules: true
+renderer:
+  description: Serpent integration for Haystack
+  id: integrations-serpent
+  filename: serpent.md
+  title: Serpent

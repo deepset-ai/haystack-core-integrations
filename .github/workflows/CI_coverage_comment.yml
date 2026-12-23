@@ -91,6 +91,7 @@ on:
       - "Test / rhesis"
       - "Test / searchapi"
       - "Test / sentence_transformers"
+      - "Test / serpent"
       - "Test / serperdev"
       - "Test / snowflake"
       - "Test / solr"
