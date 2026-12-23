@@ -25,7 +25,7 @@ class NvidiaRanker:
     from haystack.utils import Secret
 
     ranker = NvidiaRanker(
-        model="nvidia/llama-nemotron-rerank-vl-1b-v2",
+        model="nvidia/nemotron-3.5-rerank-1b",
         api_key=Secret.from_env_var("NVIDIA_API_KEY"),
     )
     # Components warm up automatically on first run.
