@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/arcadedb-v3.0.1] - 2026-12-23
+
+### 🐛 Bug Fixes
+
+- ArcadeDB - match search_term as plain text in get_metadata_field_unique_values (#4520)
+
+### 🧹 Chores
+
+- Enforce ruff docstring rules in remaining integrations (#4175)
+
+
 ## [integrations/arcadedb-v3.0.0] - 2026-10-20
 
 ### 🐛 Bug Fixes
