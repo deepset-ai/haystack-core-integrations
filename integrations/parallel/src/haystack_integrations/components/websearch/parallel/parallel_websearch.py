@@ -2,26 +2,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import importlib.metadata
 from typing import Any
 
 import httpx
 from haystack import Document, component, logging
 from haystack.utils import Secret
 
+from haystack_integrations.components.websearch.parallel._utils import build_headers
+
 logger = logging.getLogger(__name__)
 
 PARALLEL_SEARCH_URL = "https://api.parallel.ai/v1/search"
-_INTEGRATION_SLUG = "haystack"
-_PACKAGE_NAME = "parallel-haystack"
-
-
-def _attribution_header() -> str:
-    try:
-        version = importlib.metadata.version(_PACKAGE_NAME)
-    except importlib.metadata.PackageNotFoundError:
-        version = "unknown"
-    return f"{_INTEGRATION_SLUG}/{version}"
 
 
 @component
@@ -93,13 +84,6 @@ class ParallelWebSearch:
         self._client: httpx.Client | None = None
         self._async_client: httpx.AsyncClient | None = None
 
-    def _build_headers(self) -> dict[str, str]:
-        return {
-            "x-api-key": self.api_key.resolve_value() or "",
-            "Content-Type": "application/json",
-            "x-parallel-integration": _attribution_header(),
-        }
-
     def _build_body(self, query: str, search_params: dict[str, Any] | None) -> dict[str, Any]:
         params = (search_params if search_params is not None else self.search_params or {}).copy()
         advanced_settings = dict(params.pop("advanced_settings", None) or {})
@@ -170,7 +154,7 @@ class ParallelWebSearch:
 
         response = self._client.post(  # type: ignore[union-attr]
             PARALLEL_SEARCH_URL,
-            headers=self._build_headers(),
+            headers=build_headers(self.api_key),
             json=self._build_body(query, search_params),
         )
         response.raise_for_status()
@@ -208,7 +192,7 @@ class ParallelWebSearch:
 
         response = await self._async_client.post(  # type: ignore[union-attr]
             PARALLEL_SEARCH_URL,
-            headers=self._build_headers(),
+            headers=build_headers(self.api_key),
             json=self._build_body(query, search_params),
         )
         response.raise_for_status()
