@@ -102,6 +102,29 @@ class TestFAISSDocumentStoreUnit:
         with pytest.raises(FilterError, match=error_match):
             ds.filter_documents(filters=filters)
 
+    def test_update_by_filter_isolates_shared_metadata(self):
+        ds = FAISSDocumentStore(embedding_dim=2)
+        meta = {"status": "draft", "lang": "en"}
+        ds.write_documents(
+            [
+                Document(id="a", embedding=[1.0, 0.0], meta=meta),
+                Document(id="b", embedding=[0.0, 1.0], meta=meta),
+            ]
+        )
+
+        updated = ds.update_by_filter(
+            filters={"field": "id", "operator": "==", "value": "a"}, meta={"status": "published"}
+        )
+
+        assert updated == 1
+        assert {doc.id: doc.meta for doc in ds.filter_documents()} == {
+            "a": {"status": "published", "lang": "en"},
+            "b": {"status": "draft", "lang": "en"},
+        }
+        published = {"field": "meta.status", "operator": "==", "value": "published"}
+        results = ds.search([0.0, 1.0], filters=published, top_k=1)
+        assert [doc.id for doc in results] == ["a"]
+
     def test_search_with_filters_finds_match_outside_first_candidates(self):
         # The only matching document is the farthest one, outside the first `top_k * 10` neighbours.
         ds = FAISSDocumentStore(embedding_dim=2)
