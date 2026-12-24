@@ -1,0 +1,17 @@
+loaders:
+  - modules:
+      - haystack_integrations.components.websearch.anysearch.websearch
+      - haystack_integrations.components.websearch.anysearch.discovery
+      - haystack_integrations.components.websearch.anysearch.batch_search
+      - haystack_integrations.components.fetchers.anysearch.fetcher
+      - haystack_integrations.common.anysearch._client
+    search_path: [../src]
+processors:
+  - type: filter
+    documented_only: true
+    skip_empty_modules: true
+renderer:
+  description: AnySearch integration for Haystack
+  id: integrations-anysearch
+  filename: anysearch.md
+  title: AnySearch

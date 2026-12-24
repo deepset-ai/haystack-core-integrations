@@ -44,6 +44,11 @@ integration:anthropic:
       - any-glob-to-any-file: "integrations/anthropic/**/*"
       - any-glob-to-any-file: ".github/workflows/anthropic.yml"
 
+integration:anysearch:
+  - changed-files:
+      - any-glob-to-any-file: "integrations/anysearch/**/*"
+      - any-glob-to-any-file: ".github/workflows/anysearch.yml"
+
 integration:arangodb:
   - changed-files:
       - any-glob-to-any-file: "integrations/arangodb/**/*"
