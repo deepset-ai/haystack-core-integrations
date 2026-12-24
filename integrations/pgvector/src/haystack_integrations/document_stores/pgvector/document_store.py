@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from contextlib import suppress
+from decimal import Decimal
 from typing import Any, Literal, overload
 
 from haystack import default_from_dict, default_to_dict, logging
@@ -1998,30 +1999,13 @@ class PgvectorDocumentStore:
         """
         field_literal = SQLLiteral(normalized_field)
 
-        if field_type == "integer":
-            # For integer fields, cast directly to integer
+        if field_type in ("integer", "real"):
+            # numeric accepts any JSON number, so a field can mix int and float and go beyond 32 bits
             sql_query = SQL(
                 """
                 SELECT 
-                    MIN((meta->>{} )::integer) AS min_value,
-                    MAX((meta->>{} )::integer) AS max_value
-                FROM {}.{}
-                WHERE meta->>{} IS NOT NULL
-                """  # noqa: W291
-            ).format(
-                field_literal,
-                field_literal,
-                Identifier(self.schema_name),
-                Identifier(self.table_name),
-                field_literal,
-            )
-        elif field_type == "real":
-            # For real (float) fields, cast directly to real
-            sql_query = SQL(
-                """
-                SELECT 
-                    MIN((meta->>{} )::real) AS min_value,
-                    MAX((meta->>{} )::real) AS max_value
+                    MIN((meta->>{} )::numeric) AS min_value,
+                    MAX((meta->>{} )::numeric) AS max_value
                 FROM {}.{}
                 WHERE meta->>{} IS NOT NULL
                 """  # noqa: W291
@@ -2055,6 +2039,18 @@ class PgvectorDocumentStore:
         return sql_query
 
     @staticmethod
+    def _decimal_to_number(value: Any) -> Any:
+        """
+        Converts a Decimal read from a numeric column to int or float. Other values are returned as they are.
+
+        :param value: The value to convert.
+        :returns: An int if the Decimal has no fractional digits, a float if it has, or the unchanged value.
+        """
+        if not isinstance(value, Decimal):
+            return value
+        return int(value) if value.as_tuple().exponent == 0 else float(value)
+
+    @staticmethod
     def _process_min_max_result(metadata_field: str, result: dict[str, Any] | None) -> tuple[Any, Any]:
         """
         Processes the result from min/max query.
@@ -2072,7 +2068,10 @@ class PgvectorDocumentStore:
         if min_value is None and max_value is None:
             msg = f"Metadata field '{metadata_field}' has no values"
             raise ValueError(msg)
-        return max_value, min_value
+        return (
+            PgvectorDocumentStore._decimal_to_number(max_value),
+            PgvectorDocumentStore._decimal_to_number(min_value),
+        )
 
     def get_metadata_field_min_max(self, metadata_field: str) -> dict[str, Any]:
         """
