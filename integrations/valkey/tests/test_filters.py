@@ -211,6 +211,15 @@ filters_data = [
         {"operator": "AND", "conditions": [{"field": "meta.priority", "operator": "==", "value": True}]},
         "(@meta_priority:[1 1])",
     ),
+    # Empty IN matches no documents, empty NOT IN matches all
+    (
+        {"operator": "AND", "conditions": [{"field": "meta.category", "operator": "in", "value": []}]},
+        "(-(@id:{__haystack_match_all__} | -@id:{__haystack_match_all__}))",
+    ),
+    (
+        {"operator": "AND", "conditions": [{"field": "meta.priority", "operator": "not in", "value": []}]},
+        "((@id:{__haystack_match_all__} | -@id:{__haystack_match_all__}))",
+    ),
 ]
 
 
