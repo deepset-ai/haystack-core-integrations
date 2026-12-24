@@ -6,7 +6,7 @@ import logging
 import os
 import random
 from datetime import UTC, datetime
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 from azure.core.credentials import TokenCredential
@@ -384,6 +384,53 @@ def test_filter_documents_warns_at_skip_limit(caplog):
 
     assert len(result) == 100_000
     assert "$skip limit" in caplog.text
+
+
+def test_client_is_set_up_once_and_reused_until_close():
+    document_store, search_client, index_client = _build_mock_document_store_with_schema(
+        _filter_documents_test_fields()
+    )
+    search_client.search.return_value = []
+
+    # None of these read the index schema through another path, so all get_index() calls come from `client`
+    document_store.count_documents()
+    document_store.filter_documents()
+    document_store._bm25_retrieval(query="q")
+    document_store._embedding_retrieval(query_embedding=[0.1])
+
+    index_client.list_index_names.assert_called_once()
+    index_client.get_index.assert_called_once()
+    index_client.get_search_client.assert_called_once()
+
+    # close() drops the cached clients, so the next access sets them up again
+    document_store.close()
+    with patch(
+        "haystack_integrations.document_stores.azure_ai_search.document_store.SearchIndexClient",
+        return_value=index_client,
+    ):
+        document_store.count_documents()
+
+    assert index_client.list_index_names.call_count == 2
+    assert index_client.get_index.call_count == 2
+    assert index_client.get_search_client.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "document_ids, expected_calls",
+    [
+        (["1", "2", "3"], [call(documents=[{"id": "1"}, {"id": "2"}, {"id": "3"}])]),
+        ([], []),
+    ],
+    ids=["several_ids", "empty_list"],
+)
+def test_delete_documents_sends_key_only_actions(document_ids, expected_calls):
+    document_store, search_client, _ = _build_mock_document_store_with_schema(_filter_documents_test_fields())
+
+    document_store.delete_documents(document_ids)
+
+    assert search_client.delete_documents.call_args_list == expected_calls
+    search_client.get_document.assert_not_called()
+    search_client.get_document_count.assert_not_called()
 
 
 def test_get_metadata_field_unique_values():
