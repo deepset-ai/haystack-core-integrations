@@ -12,6 +12,25 @@ from haystack_integrations.components.connectors.github.utils import _encode_ref
 
 logger = logging.getLogger(__name__)
 
+# GitHub links a pull request to an issue only through a closing keyword in the pull request description.
+_CLOSING_KEYWORD = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
+
+
+def _with_issue_link(body: str, issue_url: str, issue_number: str) -> str:
+    """
+    Append `Fixes #<issue_number>` to `body` unless it already links the issue with a closing keyword.
+
+    :param body: The pull request description.
+    :param issue_url: The URL of the issue, which GitHub also accepts after a closing keyword.
+    :param issue_number: The number of the issue in the repository the pull request targets.
+    :returns: The description with a closing reference to the issue.
+    """
+    reference = rf"(?:#{issue_number}|{re.escape(issue_url)})(?!\d)"
+    if re.search(rf"\b{_CLOSING_KEYWORD}:?\s+{reference}", body, re.IGNORECASE):
+        return body
+    link = f"Fixes #{issue_number}"
+    return f"{body}\n\n{link}" if body else link
+
 
 @component
 class GitHubPRCreator:
@@ -231,7 +250,9 @@ class GitHubPRCreator:
         :param title: Title of the pull request
         :param branch: Name of the branch in your fork where changes are implemented
         :param base: Name of the branch in the original repo you want to merge into
-        :param body: Additional content for the pull request description
+        :param body: Additional content for the pull request description. `Fixes #<issue number>` is appended
+            unless the body already links the issue with a closing keyword, because that is how GitHub links a
+            pull request to an issue.
         :param draft: Whether to create a draft pull request
         :return: Dictionary containing operation result
         """
@@ -253,7 +274,7 @@ class GitHubPRCreator:
 
             pr_data: dict[str, Any] = {
                 "title": title,
-                "body": body,
+                "body": _with_issue_link(body, issue_url, issue_number),
                 "head": head,
                 "base": base,
                 "draft": draft,
