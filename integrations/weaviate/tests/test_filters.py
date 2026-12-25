@@ -215,17 +215,17 @@ def test_comparison_with_none_matches_no_document(operator):
     ]
 
 
-@pytest.mark.parametrize(("operator", "expected_operator"), [("in", _Operator.AND), ("not in", _Operator.OR)])
-def test_in_and_not_in_with_empty_list(operator, expected_operator):
+@pytest.mark.parametrize(
+    ("operator", "expected"),
+    [
+        ("in", weaviate.classes.query.Filter.by_id().equal("00000000-0000-0000-0000-000000000000")),
+        ("not in", weaviate.classes.query.Filter.by_id().not_equal("00000000-0000-0000-0000-000000000000")),
+    ],
+)
+def test_in_and_not_in_with_empty_list(operator, expected):
     """`in []` must match no Document and `not in []` every Document, as they do in the other Document Stores."""
-    result = _parse_comparison_condition({"field": "meta.name", "operator": operator, "value": []})
-
-    # Weaviate rejects an empty `contains_any` or `all_of`, so both are built from the field's null state.
-    assert result.operator == expected_operator
-    assert result.filters == [
-        weaviate.classes.query.Filter.by_property("name").is_none(False),
-        weaviate.classes.query.Filter.by_property("name").is_none(True),
-    ]
+    # Weaviate rejects an empty `contains_any` or `all_of`, so both match on the object id, never the nil UUID.
+    assert _parse_comparison_condition({"field": "meta.name", "operator": operator, "value": []}) == expected
 
 
 def test_equal_passes_through_values_that_are_not_dates():

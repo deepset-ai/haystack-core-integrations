@@ -9,6 +9,9 @@ from dateutil import parser
 from haystack.errors import FilterError
 from weaviate.collections.classes.filters import Filter, FilterReturn
 
+# Object ids are UUID5s generated from Document ids (version digit 5), so they can never be the nil UUID.
+_NIL_UUID = "00000000-0000-0000-0000-000000000000"
+
 
 def validate_filters(filters: dict[str, Any] | None) -> None:
     """
@@ -249,7 +252,8 @@ def _in(field: str, value: Any) -> FilterReturn:
         raise FilterError(msg)
     if not value:
         # `contains_any` rejects an empty list, but `in []` must match no Document, like the other Document Stores.
-        return _match_no_document(field)
+        # It doesn't depend on the field, so match on the object id: no stored object has the nil UUID.
+        return weaviate.classes.query.Filter.by_id().equal(_NIL_UUID)
     return weaviate.classes.query.Filter.by_property(field).contains_any(value)
 
 
@@ -259,7 +263,7 @@ def _not_in(field: str, value: Any) -> FilterReturn:
         raise FilterError(msg)
     if not value:
         # `Filter.all_of` rejects an empty list, but `not in []` must match every Document.
-        return _match_all_documents(field)
+        return weaviate.classes.query.Filter.by_id().not_equal(_NIL_UUID)
     operands = [weaviate.classes.query.Filter.by_property(field).not_equal(v) for v in value]
     return Filter.all_of(operands)
 
