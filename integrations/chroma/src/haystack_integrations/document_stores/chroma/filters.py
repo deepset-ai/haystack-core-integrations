@@ -147,12 +147,8 @@ def _parse_comparison_condition(condition: dict[str, Any]) -> dict[str, Any]:
     if "field" not in condition:
         msg = f"'field' key missing in {condition}"
         raise ChromaDocumentStoreFilterError(msg)
-    field: str = ""
-    # remove the "meta." prefix from the field name
-    if condition["field"].startswith("meta."):
-        field = condition["field"].split(".")[-1]
-    else:
-        field = condition["field"]
+    # remove only the "meta." prefix: a metadata key can itself contain dots
+    field: str = condition["field"].removeprefix("meta.")
 
     if "operator" not in condition:
         msg = f"'operator' key missing in {condition}"
