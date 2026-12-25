@@ -80,6 +80,12 @@ def test_parse_comparison_condition_errors(condition, match):
         _parse_comparison_condition(condition)
 
 
+def test_only_the_meta_prefix_is_removed_from_field_names():
+    result = _convert_filters({"field": "meta.file.name", "operator": "==", "value": "a.pdf"})
+
+    assert result.where == {"file.name": {"$eq": "a.pdf"}}
+
+
 @pytest.mark.parametrize(
     ("operator", "value", "chroma_operator"),
     [
