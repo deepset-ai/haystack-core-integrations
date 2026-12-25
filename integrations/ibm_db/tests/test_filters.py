@@ -5,7 +5,7 @@
 import pytest
 from haystack.errors import FilterError
 
-from haystack_integrations.document_stores.ibm_db.filters import FilterTranslator, _is_iso_date
+from haystack_integrations.document_stores.ibm_db.filters import _NUMBER, FilterTranslator, _is_iso_date
 
 
 def _translate(filters):
@@ -540,3 +540,40 @@ class TestIsIsoDateFunction:
 
 
 # Made with Bob
+
+
+@pytest.mark.parametrize(
+    ("operator", "value", "predicate"),
+    [
+        (">", 5, "> ?"),
+        (">=", 5, ">= ?"),
+        ("<", 5, "< ?"),
+        ("<=", 5, "<= ?"),
+        ("in", [5, 6], "IN (?, ?)"),
+    ],
+)
+def test_negated_comparison_is_null_safe(operator, value, predicate):
+    """A missing field must make the comparison false, not UNKNOWN, or NOT drops the document."""
+    condition = {"field": "meta.number", "operator": operator, "value": value}
+    sql, params = _translate({"operator": "NOT", "conditions": [condition]})
+
+    field = FilterTranslator._field_to_sql("meta.number")
+    if operator != "in":
+        field = f"CASE WHEN REGEXP_LIKE({field}, '{_NUMBER}') THEN CAST({field} AS DOUBLE) END"
+    assert sql == f"(NOT (({field} IS NOT NULL AND {field} {predicate})))"
+    assert params == (value if isinstance(value, list) else [value])
+
+
+@pytest.mark.parametrize("operator", [">", ">=", "<", "<="])
+def test_range_operator_with_none_matches_nothing(operator):
+    """No NULL is bound, so the predicate can be negated."""
+    sql, params = _translate({"field": "meta.number", "operator": operator, "value": None})
+    assert sql == "1 = 0"
+    assert params == []
+
+
+def test_range_operator_with_iso_date_compares_text():
+    """ISO dates are stored as text and sort correctly as text."""
+    sql, params = _translate({"field": "meta.date", "operator": ">", "value": "2024-01-01"})
+    assert "AS DOUBLE" not in sql
+    assert params == ["2024-01-01"]
