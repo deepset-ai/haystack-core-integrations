@@ -75,7 +75,7 @@ class MarkItDownConverter:
                     file_path_str = source.meta.get("file_path", "")
                     ext = Path(file_path_str).suffix if file_path_str else ""
                     result = self._converter.convert_stream(
-                        io.BytesIO(source.data), stream_info=StreamInfo(extension=ext)
+                        io.BytesIO(source.data), stream_info=StreamInfo(extension=ext, mimetype=source.mime_type)
                     )
                 else:
                     result = self._converter.convert(str(source))
