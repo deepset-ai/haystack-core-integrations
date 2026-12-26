@@ -1378,13 +1378,19 @@ class SolrDocumentStore:
         return self._bm25_documents(payload, scale_score=scale_score)
 
     def _embedding_payload(
-        self, query_embedding: list[float], *, filters: dict[str, Any] | None, top_k: int
+        self,
+        query_embedding: list[float],
+        *,
+        filters: dict[str, Any] | None,
+        top_k: int,
+        num_candidates: int | None,
     ) -> dict[str, Any]:
         vector = "[" + ",".join(repr(float(value)) for value in query_embedding) + "]"
+        candidates = num_candidates if num_candidates is not None else top_k
         return {
             # `{!knn}` has to be the main query: inside `fq` Solr applies no implicit graph
             # pre-filter, and the search then returns fewer than `top_k` documents once filters bite.
-            "query": f"{{!knn f={EMBEDDING_FIELD} topK={top_k}}}{vector}",
+            "query": f"{{!knn f={EMBEDDING_FIELD} topK={candidates}}}{vector}",
             "filter": self._filter_clauses(filters),
             "limit": top_k,
             "fields": self._requested_fields(with_score=True),
@@ -1396,6 +1402,7 @@ class SolrDocumentStore:
         *,
         filters: dict[str, Any] | None = None,
         top_k: int = 10,
+        num_candidates: int | None = None,
     ) -> list[Document]:
         """
         Retrieve documents whose embeddings are closest to `query_embedding`.
@@ -1404,6 +1411,8 @@ class SolrDocumentStore:
         :param filters: filters applied to the search. They act as a k-NN graph pre-filter, so the
             search still returns up to `top_k` documents.
         :param top_k: maximum number of documents to return.
+        :param num_candidates: how many candidates the approximate search collects before the best `top_k` are
+            returned. `None` collects `top_k`.
         :returns: the matching documents, most similar first.
         """
         if not query_embedding:
@@ -1413,7 +1422,9 @@ class SolrDocumentStore:
         payload = self._solr_client.request(
             "POST",
             f"{self._core}/query",
-            json_body=self._embedding_payload(query_embedding, filters=filters, top_k=top_k),
+            json_body=self._embedding_payload(
+                query_embedding, filters=filters, top_k=top_k, num_candidates=num_candidates
+            ),
         )
         return self._documents_from_response(payload, with_score=True)
 
@@ -1423,6 +1434,7 @@ class SolrDocumentStore:
         *,
         filters: dict[str, Any] | None = None,
         top_k: int = 10,
+        num_candidates: int | None = None,
     ) -> list[Document]:
         """
         Retrieve documents whose embeddings are closest to `query_embedding`.
@@ -1430,6 +1442,8 @@ class SolrDocumentStore:
         :param query_embedding: the query embedding.
         :param filters: filters applied to the search.
         :param top_k: maximum number of documents to return.
+        :param num_candidates: how many candidates the approximate search collects before the best `top_k` are
+            returned. `None` collects `top_k`.
         :returns: the matching documents, most similar first.
         """
         if not query_embedding:
@@ -1439,6 +1453,8 @@ class SolrDocumentStore:
         payload = await self._solr_client.request_async(
             "POST",
             f"{self._core}/query",
-            json_body=self._embedding_payload(query_embedding, filters=filters, top_k=top_k),
+            json_body=self._embedding_payload(
+                query_embedding, filters=filters, top_k=top_k, num_candidates=num_candidates
+            ),
         )
         return self._documents_from_response(payload, with_score=True)

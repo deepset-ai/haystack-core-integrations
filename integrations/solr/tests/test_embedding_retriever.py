@@ -41,8 +41,23 @@ class TestInit:
         with pytest.raises(ValueError, match="top_k must be > 0"):
             SolrEmbeddingRetriever(document_store=store, top_k=0)
 
+    def test_rejects_num_candidates_below_top_k(self, store):
+        with pytest.raises(ValueError, match="num_candidates must be >= top_k"):
+            SolrEmbeddingRetriever(document_store=store, top_k=10, num_candidates=9)
+
+    def test_accepts_num_candidates_equal_to_top_k(self, store):
+        retriever = SolrEmbeddingRetriever(document_store=store, top_k=10, num_candidates=10)
+        assert retriever._num_candidates == 10
+
 
 class TestSerialization:
+    def test_num_candidates_round_trip(self, store):
+        retriever = SolrEmbeddingRetriever(document_store=store, num_candidates=50)
+        data = retriever.to_dict()
+        assert data["init_parameters"]["num_candidates"] == 50
+        restored = SolrEmbeddingRetriever.from_dict(data)
+        assert restored._num_candidates == 50
+
     def test_to_dict(self, store):
         data = SolrEmbeddingRetriever(document_store=store, top_k=3).to_dict()
         assert (
@@ -78,7 +93,23 @@ class TestRun:
         SolrEmbeddingRetriever(document_store=store, top_k=4).run(query_embedding=[0.1, 0.2])
         args, kwargs = store._embedding_retrieval.call_args
         assert args[0] == [0.1, 0.2]
-        assert kwargs == {"filters": {}, "top_k": 4}
+        assert kwargs == {"filters": {}, "top_k": 4, "num_candidates": None}
+
+    def test_num_candidates_forwards_init_value(self, store):
+        store._embedding_retrieval = MagicMock(return_value=[])
+        retriever = SolrEmbeddingRetriever(document_store=store, top_k=3, num_candidates=50)
+        retriever.run(query_embedding=[0.1, 0.2])
+        _, kwargs = store._embedding_retrieval.call_args
+        assert kwargs["top_k"] == 3
+        assert kwargs["num_candidates"] == 50
+
+    async def test_num_candidates_run_async(self, store):
+        store._embedding_retrieval_async = AsyncMock(return_value=[])
+        retriever = SolrEmbeddingRetriever(document_store=store, top_k=3, num_candidates=50)
+        await retriever.run_async(query_embedding=[0.1, 0.2])
+        _, kwargs = store._embedding_retrieval_async.call_args
+        assert kwargs["top_k"] == 3
+        assert kwargs["num_candidates"] == 50
 
     def test_runtime_values_win(self, store):
         store._embedding_retrieval = MagicMock(return_value=[])
@@ -90,6 +121,20 @@ class TestRun:
         with pytest.raises(ValueError, match="top_k must be > 0"):
             SolrEmbeddingRetriever(document_store=store).run(query_embedding=[0.1], top_k=-1)
         store._embedding_retrieval.assert_not_called()
+
+    def test_rejects_a_runtime_top_k_above_num_candidates(self, store):
+        store._embedding_retrieval = MagicMock(return_value=[])
+        retriever = SolrEmbeddingRetriever(document_store=store, num_candidates=50, raise_on_failure=False)
+        with pytest.raises(ValueError, match="num_candidates must be >= top_k"):
+            retriever.run(query_embedding=[0.1], top_k=100)
+        store._embedding_retrieval.assert_not_called()
+
+    async def test_run_async_rejects_a_runtime_top_k_above_num_candidates(self, store):
+        store._embedding_retrieval_async = AsyncMock(return_value=[])
+        retriever = SolrEmbeddingRetriever(document_store=store, num_candidates=50, raise_on_failure=False)
+        with pytest.raises(ValueError, match="num_candidates must be >= top_k"):
+            await retriever.run_async(query_embedding=[0.1], top_k=100)
+        store._embedding_retrieval_async.assert_not_called()
 
     def test_merge_filter_policy(self, store):
         store._embedding_retrieval = MagicMock(return_value=[])
@@ -185,6 +230,16 @@ class TestEmbeddingRetrieverIntegration:
         )
         retriever = SolrEmbeddingRetriever(document_store=document_store, top_k=2)
         assert len(retriever.run(query_embedding=[1.0, 0.0] + [0.0] * 766)["documents"]) == 2
+
+    def test_num_candidates_keeps_top_k_on_real_solr(self, document_store):
+        document_store.write_documents(
+            [Document(id=str(index), content="x", embedding=[1.0, float(index)] + [0.0] * 766) for index in range(5)],
+            DuplicatePolicy.OVERWRITE,
+        )
+        retriever = SolrEmbeddingRetriever(document_store=document_store, top_k=2, num_candidates=5)
+        documents = retriever.run(query_embedding=[1.0, 0.0] + [0.0] * 766)["documents"]
+        assert len(documents) == 2
+        assert [doc.id for doc in documents] == ["0", "1"]
 
     async def test_run_async(self, document_store):
         await document_store.write_documents_async(self._documents(), DuplicatePolicy.OVERWRITE)

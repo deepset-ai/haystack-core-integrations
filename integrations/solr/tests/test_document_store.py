@@ -303,6 +303,31 @@ class TestRequestConstruction:
         assert captured["body"]["filter"] == ['meta_s_page:"1"']
         assert captured["body"]["limit"] == 3
 
+    @pytest.mark.parametrize(("num_candidates", "expected_top_k"), [(None, 3), (50, 50)])
+    def test_num_candidates_widens_the_search_but_not_the_result(self, num_candidates, expected_top_k):
+        captured = {}
+
+        def query_handler(request: httpx.Request) -> httpx.Response:
+            captured["body"] = json.loads(request.content)
+            return httpx.Response(200, json=_FAKE_SOLR)
+
+        store = _mock_store(_bootstrap_aware(query_handler))
+        store._embedding_retrieval([0.1, 0.2], top_k=3, num_candidates=num_candidates)
+        assert captured["body"]["query"].startswith(f"{{!knn f=embedding topK={expected_top_k}}}[")
+        assert captured["body"]["limit"] == 3
+
+    async def test_num_candidates_reaches_solr_from_the_async_twin(self):
+        captured = {}
+
+        def query_handler(request: httpx.Request) -> httpx.Response:
+            captured["body"] = json.loads(request.content)
+            return httpx.Response(200, json=_FAKE_SOLR)
+
+        store = _mock_store_async(_bootstrap_aware(query_handler))
+        await store._embedding_retrieval_async([0.1, 0.2], top_k=3, num_candidates=50)
+        assert captured["body"]["query"].startswith("{!knn f=embedding topK=50}[")
+        assert captured["body"]["limit"] == 3
+
     def test_embeddings_are_left_off_the_wire_by_default(self):
         store = SolrDocumentStore(auth=None, return_embedding=False)
         assert "embedding" not in store._requested_fields()
