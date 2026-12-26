@@ -4,6 +4,7 @@
 
 """ArcadeDB DocumentStore for Haystack 2.x — document storage + vector search via HTTP/JSON API."""
 
+import json
 from collections import defaultdict
 from contextlib import suppress
 from http import HTTPStatus
@@ -20,7 +21,7 @@ from haystack_integrations.document_stores.arcadedb.converters import (
     _from_arcadedb_to_haystack,
     _from_haystack_to_arcadedb,
 )
-from haystack_integrations.document_stores.arcadedb.filters import _convert_filters
+from haystack_integrations.document_stores.arcadedb.filters import _convert_filters, _sql_value
 
 logger = logging.getLogger(__name__)
 
@@ -407,29 +408,25 @@ class ArcadeDBDocumentStore:
         for record in records:
             emb = record["embedding"]
             if emb is None or not isinstance(emb, list) or len(emb) != self._embedding_dimension:
-                emb = [0.0] * self._embedding_dimension
-            embedding_str = str(emb)
-            meta_str = _map_literal(record["meta"]) if record["meta"] else "{}"
+                record["embedding"] = [0.0] * self._embedding_dimension
+            record["meta"] = _to_json_types(record["meta"])
 
             if policy == DuplicatePolicy.OVERWRITE:
                 sql = (
-                    f"UPDATE `{self._type_name}` SET "
-                    f"content = {_sql_str(record['content'])}, "
-                    f"embedding = {embedding_str}, "
-                    f"meta = {meta_str} "
+                    f"UPDATE `{self._type_name}` SET content = ?, embedding = ?, meta = ? "
                     f"WHERE id = {_sql_str(record['id'])}"
                 )
-                result = self._command(sql)
+                result = self._command(sql, positional_params=[record["content"], record["embedding"], record["meta"]])
                 updated = int(result[0].get("count", 0)) if result else 0
                 if updated == 0:
-                    self._insert_record(record, embedding_str, meta_str)
+                    self._insert_record(record)
                 written += 1
 
             elif policy == DuplicatePolicy.SKIP:
                 existing = self._command(f"SELECT id FROM `{self._type_name}` WHERE id = {_sql_str(record['id'])}")
                 if existing:
                     continue
-                self._insert_record(record, embedding_str, meta_str)
+                self._insert_record(record)
                 written += 1
 
             else:
@@ -438,20 +435,16 @@ class ArcadeDBDocumentStore:
                 if existing:
                     msg = f"Document with id '{record['id']}' already exists."
                     raise DuplicateDocumentError(msg)
-                self._insert_record(record, embedding_str, meta_str)
+                self._insert_record(record)
                 written += 1
 
         return written
 
-    def _insert_record(self, record: dict[str, Any], embedding_str: str, meta_str: str) -> None:
-        sql = (
-            f"INSERT INTO `{self._type_name}` SET "
-            f"id = {_sql_str(record['id'])}, "
-            f"content = {_sql_str(record['content'])}, "
-            f"embedding = {embedding_str}, "
-            f"meta = {meta_str}"
+    def _insert_record(self, record: dict[str, Any]) -> None:
+        self._command(
+            f"INSERT INTO `{self._type_name}` SET id = ?, content = ?, embedding = ?, meta = ?",
+            positional_params=[record["id"], record["content"], record["embedding"], record["meta"]],
         )
-        self._command(sql)
 
     def delete_documents(self, document_ids: list[str]) -> None:
         """
@@ -518,9 +511,10 @@ class ArcadeDBDocumentStore:
         # Read-modify-write: fetch matching docs, merge meta in Python, write back.
         rows = self._command(f"SELECT id, meta FROM `{self._type_name}` WHERE {where}")
         for row in rows:
-            merged = {**(row.get("meta") or {}), **meta}
-            meta_str = _map_literal(merged)
-            self._command(f"UPDATE `{self._type_name}` SET meta = {meta_str} WHERE id = {_sql_str(row['id'])}")
+            merged = _to_json_types({**(row.get("meta") or {}), **meta})
+            self._command(
+                f"UPDATE `{self._type_name}` SET meta = ? WHERE id = {_sql_str(row['id'])}", positional_params=[merged]
+            )
         return len(rows)
 
     def count_documents_by_filter(self, filters: dict[str, Any]) -> int:
@@ -733,33 +727,9 @@ class ArcadeDBDocumentStore:
 
 def _sql_str(value: str | None) -> str:
     """Escape and quote a string value for ArcadeDB SQL."""
-    if value is None:
-        return "NULL"
-    escaped = value.replace("\\", "\\\\").replace("'", "\\'")
-    return f"'{escaped}'"
+    return _sql_value(value)
 
 
-def _map_literal_base(value: object) -> str | float | list[Any]:
-    """Map Python type to ArcadeDB type."""
-    if isinstance(value, str):
-        return _sql_str(value)
-    elif isinstance(value, bool):
-        return "true" if value else "false"
-    elif isinstance(value, int | float):
-        return value
-    elif value is None:
-        return "NULL"
-    elif isinstance(value, list):
-        return value
-    else:
-        return _sql_str(str(value))
-
-
-def _map_literal(meta: dict[str, Any]) -> str:
-    """Build an ArcadeDB MAP literal from a Python dict."""
-    if not meta:
-        return "{}"
-    pairs = []
-    for key, value in meta.items():
-        pairs.append(f'"{key}": {_map_literal_base(value)}')
-    return "{" + ", ".join(pairs) + "}"
+def _to_json_types(meta: dict[str, Any]) -> dict[str, Any]:
+    """Convert metadata to JSON types. Values JSON can't represent, such as dates, are stored as strings."""
+    return json.loads(json.dumps(meta, default=str))

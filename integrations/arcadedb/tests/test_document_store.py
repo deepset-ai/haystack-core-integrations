@@ -25,9 +25,8 @@ from haystack.testing.document_store import (
 
 from haystack_integrations.document_stores.arcadedb import ArcadeDBDocumentStore
 from haystack_integrations.document_stores.arcadedb.document_store import (
-    _map_literal,
-    _map_literal_base,
     _sql_str,
+    _to_json_types,
 )
 
 ARCADEDB_URL = os.getenv("ARCADEDB_URL", "http://localhost:2480")
@@ -55,35 +54,20 @@ class TestSqlHelpers:
             ("it's", "'it\\'s'"),
             ("a\\b", "'a\\\\b'"),
             ("", "''"),
+            ("a\r\nb", "'a\\r\\nb'"),
         ],
     )
     def test_sql_str(self, value, expected):
         assert _sql_str(value) == expected
 
-    @pytest.mark.parametrize(
-        "value,expected",
-        [
-            ("hello", "'hello'"),
-            (True, "true"),
-            (False, "false"),
-            (42, 42),
-            (1.5, 1.5),
-            (None, "NULL"),
-            ([1, 2, 3], [1, 2, 3]),
-        ],
-    )
-    def test_map_literal_base_known_types(self, value, expected):
-        assert _map_literal_base(value) == expected
-
-    def test_map_literal_base_fallback_to_str(self):
-        date = dt.date(2024, 1, 2)
-        assert _map_literal_base(date) == "'2024-01-02'"
-
-    def test_map_literal_empty_dict(self):
-        assert _map_literal({}) == "{}"
-
-    def test_map_literal_pairs(self):
-        assert _map_literal({"a": 1, "b": "x"}) == '{"a": 1, "b": \'x\'}'
+    def test_to_json_types(self):
+        meta = {"date": dt.date(2024, 1, 2), "nested": {"dates": [dt.date(2024, 1, 2)]}, "n": 1, "none": None}
+        assert _to_json_types(meta) == {
+            "date": "2024-01-02",
+            "nested": {"dates": ["2024-01-02"]},
+            "n": 1,
+            "none": None,
+        }
 
 
 class TestStaticHelpers:
@@ -287,6 +271,12 @@ class TestDocumentStoreUnit:
         )
         assert written == 1
         assert store._command.call_count == 2
+
+    def test_write_documents_sends_values_as_params(self, store):
+        store._command = MagicMock(return_value=[])
+        meta = {"a": {"b": 1}}
+        store.write_documents([Document(id="x", content="l1\nl2", embedding=[0.1] * 4, meta=meta)])
+        assert store._command.call_args.kwargs["positional_params"] == ["x", "l1\nl2", [0.1] * 4, meta]
 
     def test_write_documents_skip_returns_existing(self, store):
         store._command = MagicMock(return_value=[{"id": "x"}])

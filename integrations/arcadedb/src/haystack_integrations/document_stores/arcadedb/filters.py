@@ -118,6 +118,8 @@ def _sql_value(value: Any) -> str:
     """Format a Python value as an ArcadeDB SQL literal."""
     if isinstance(value, str):
         escaped = value.replace("\\", "\\\\").replace("'", "\\'")
+        # ArcadeDB rejects raw line breaks inside string literals
+        escaped = escaped.replace("\n", "\\n").replace("\r", "\\r")
         return f"'{escaped}'"
     if isinstance(value, bool):
         return "true" if value else "false"
