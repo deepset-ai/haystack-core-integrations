@@ -1446,6 +1446,22 @@ class TestConvertMessagesToAnthropicFormat:
         with pytest.raises(ValueError, match="File content is only supported for user messages"):
             _convert_messages_to_anthropic_format([message])
 
+    @pytest.mark.parametrize("cached", [0, 1])
+    def test_convert_merged_tool_results_keep_their_own_cache_control(self, cached):
+        """Test that merging consecutive tool results does not move or drop a cache breakpoint."""
+        messages = []
+        for i in range(2):
+            meta = {"cache_control": {"type": "ephemeral"}} if i == cached else {}
+            origin = ToolCall(id=str(i), tool_name="tool", arguments={})
+            messages.append(ChatMessage.from_tool(tool_result="result", origin=origin, meta=meta))
+
+        _, anthropic_messages = _convert_messages_to_anthropic_format(messages)
+
+        assert len(anthropic_messages) == 1
+        assert [block.get("cache_control") for block in anthropic_messages[0]["content"]] == [
+            {"type": "ephemeral"} if i == cached else None for i in range(2)
+        ]
+
 
 class TestConvertImageContentToAnthropicFormat:
     def test_convert_image_content_to_anthropic_format_with_unsupported_mime_type(self):
