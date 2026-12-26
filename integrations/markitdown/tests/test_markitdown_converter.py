@@ -191,3 +191,53 @@ class TestMarkItDownConverter:
 
         assert len(result["documents"]) == 1
         assert "Hello" in result["documents"][0].content
+
+    @pytest.mark.parametrize(
+        "text",
+        ["मला मराठी येते.", "வணக்கம் உலகம்", "Καλημέρα κόσμε", "Привет, мир"],
+    )
+    def test_run_with_bytestream_mime_type_short_non_latin_text(self, text):
+        source = ByteStream(data=text.encode("utf-8"), mime_type="text/plain")
+
+        result = MarkItDownConverter().run(sources=[source])
+
+        assert [doc.content for doc in result["documents"]] == [text]
+
+    def test_run_passes_bytestream_mime_type_to_markitdown(self, mock_result):
+        bytestream = ByteStream(data=b"some content", mime_type="text/plain")
+
+        converter = MarkItDownConverter()
+        converter._converter = MagicMock()
+        converter._converter.convert_stream.return_value = mock_result
+
+        converter.run(sources=[bytestream])
+
+        stream_info = converter._converter.convert_stream.call_args.kwargs["stream_info"]
+        assert stream_info.mimetype == "text/plain"
+        assert stream_info.extension == ""
+
+    def test_run_passes_bytestream_mime_type_and_file_path_extension(self, mock_result):
+        bytestream = ByteStream(data=b"a,b", mime_type="text/csv", meta={"file_path": "data.csv"})
+
+        converter = MarkItDownConverter()
+        converter._converter = MagicMock()
+        converter._converter.convert_stream.return_value = mock_result
+
+        converter.run(sources=[bytestream])
+
+        stream_info = converter._converter.convert_stream.call_args.kwargs["stream_info"]
+        assert stream_info.mimetype == "text/csv"
+        assert stream_info.extension == ".csv"
+
+    def test_run_without_bytestream_mime_type_keeps_mimetype_unset(self, mock_result):
+        bytestream = ByteStream(data=b"some content", meta={"file_path": "doc.txt"})
+
+        converter = MarkItDownConverter()
+        converter._converter = MagicMock()
+        converter._converter.convert_stream.return_value = mock_result
+
+        converter.run(sources=[bytestream])
+
+        stream_info = converter._converter.convert_stream.call_args.kwargs["stream_info"]
+        assert stream_info.mimetype is None
+        assert stream_info.extension == ".txt"
