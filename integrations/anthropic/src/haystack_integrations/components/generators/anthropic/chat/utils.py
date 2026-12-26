@@ -345,20 +345,18 @@ def _convert_messages_to_anthropic_format(
             content.extend(tool_use_blocks)
 
         if message.tool_call_results:
-            results = message.tool_call_results.copy()
-            # Handle consecutive tool call results
-            while (i + 1) < len(messages) and messages[i + 1].tool_call_results:
+            # Consecutive tool results are merged into one Anthropic message. Each ChatMessage keeps its own
+            # cache_control, so the breakpoint stays on the tool result it was set on.
+            while True:
+                first_new_block = len(content)
+                _update_anthropic_message_with_tool_call_results(messages[i].tool_call_results, content)
+                if result_cache_control := messages[i].meta.get("cache_control"):
+                    for blk in content[first_new_block:]:
+                        # ignore: mypy doesn't know these are tool_result blocks, which accept cache_control
+                        blk["cache_control"] = result_cache_control  # type: ignore [typeddict-unknown-key]
+                if not ((i + 1) < len(messages) and messages[i + 1].tool_call_results):
+                    break
                 i += 1
-                results.extend(messages[i].tool_call_results)
-
-            _update_anthropic_message_with_tool_call_results(results, content)
-            if cache_control:
-                for blk in content:
-                    if blk.get("type") == "tool_result":
-                        # thinking block does not support cache_control
-                        # we have a check to ensure that block is not a thinking block
-                        # but mypy doesnt know that
-                        blk["cache_control"] = cache_control  # type: ignore [typeddict-unknown-key]
 
         if not content and not message.is_from(ChatRole.ASSISTANT):
             msg = (
