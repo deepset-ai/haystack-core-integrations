@@ -115,6 +115,22 @@ def _extract_first_text_element(tool_call_result: str) -> str | dict[str, Any]:
     return parsed
 
 
+def _lost_call_message(tool_name: str, error_type: str, error_msg: str) -> str:
+    """
+    Build the error message for a call that lost its connection and was not sent again.
+
+    :param tool_name: Name of the tool that was called.
+    :param error_type: Type name of the connection error.
+    :param error_msg: Message of the connection error.
+    :returns: The error message.
+    """
+    return (
+        f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}. "
+        f"The call may or may not have run on the server. It was not sent again because the "
+        f"tool is not annotated readOnlyHint or idempotentHint; check its effect before retrying."
+    )
+
+
 def _is_resend_safe(tool: types.Tool) -> bool:
     """
     Whether a tool call can be sent again after its reply was lost.
@@ -333,8 +349,9 @@ class MCPClient(ABC):
         Call a tool on the connected MCP server.
 
         If the connection drops during the call on SSE or streamable HTTP, the client reconnects and sends the call
-        again only for tools the server annotates `readOnlyHint` or `idempotentHint`. For any other tool the request
-        may already have run, so it is not resent: the client reconnects and raises `MCPInvocationError`.
+        again only for tools the server annotates `readOnlyHint` or `idempotentHint`, as listed by the server after
+        reconnecting. For any other tool the request may already have run, so it is not resent: the client raises
+        `MCPInvocationError` and reconnects at the start of the next call.
 
         :param tool_name: Name of the tool to call
         :param tool_args: Arguments to pass to the tool
@@ -379,18 +396,12 @@ class MCPClient(ABC):
                 # The request may have reached the server before the connection dropped. Sending it again is only
                 # safe for tools the server marks read-only or idempotent; for any other tool a resend can repeat a
                 # write (a second refund, a second email). Reconnect so later calls work, but do not resend this one.
+                # The reconnect is left to the next call: reconnecting here can be cancelled by the old transport's
+                # cancel scope on streamable HTTP, which would hide this error behind a bare CancelledError.
                 if isinstance(self, SSEClient | StreamableHttpClient) and not self._resend_safe.get(tool_name, False):
                     logger.warning(f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}")
-                    try:
-                        await self.connect()
-                    except Exception as reconnect_error:
-                        logger.warning(f"Reconnection after lost call to '{tool_name}' failed: {reconnect_error}")
-                        self._needs_reconnect = True
-                    message = (
-                        f"Connection lost during tool call '{tool_name}': {error_type}: {error_msg}. "
-                        f"The call may or may not have run on the server. It was not sent again because the "
-                        f"tool is not annotated readOnlyHint or idempotentHint; check its effect before retrying."
-                    )
+                    self._needs_reconnect = True
+                    message = _lost_call_message(tool_name, error_type, error_msg)
                     raise MCPInvocationError(message, tool_name, tool_args) from e
 
                 # Don't retry on the last attempt
@@ -416,7 +427,6 @@ class MCPClient(ABC):
                         logger.info(f"Attempting reconnection {attempt + 1}/{self.max_retries}")
                         await self.connect()
                         logger.info(f"Reconnection {attempt + 1} successful")
-                        # Continue to next iteration to retry the tool call
 
                     except Exception as reconnect_error:
                         logger.error(f"Reconnection attempt {attempt + 1} failed: {reconnect_error}")
@@ -429,6 +439,13 @@ class MCPClient(ABC):
                             )
                             raise MCPInvocationError(message, tool_name, tool_args) from e
                         # Continue to next iteration for another reconnection attempt
+                    else:
+                        # connect() refreshed the tool listing. The tool may have lost its readOnlyHint or
+                        # idempotentHint on the reconnected server, so check again before sending it a second time.
+                        if not self._resend_safe.get(tool_name, False):
+                            message = _lost_call_message(tool_name, error_type, error_msg)
+                            raise MCPInvocationError(message, tool_name, tool_args) from e
+                        # Continue to next iteration to retry the tool call
                 else:
                     # For non-HTTP transports, don't attempt reconnection
                     message = (
