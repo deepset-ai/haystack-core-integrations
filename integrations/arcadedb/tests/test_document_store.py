@@ -737,6 +737,35 @@ class TestArcadeDBDocumentStore(
         assert found == expected
         assert total == len(expected)
 
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.SKIP, DuplicatePolicy.OVERWRITE])
+    @pytest.mark.parametrize("text", ["line 1\nline 2", "line 1\r\nline 2", "it's C:\\new\n"])
+    def test_write_documents_multiline_text(self, document_store: ArcadeDBDocumentStore, text, policy):
+        doc = Document(id=text, content=text, meta={"note": text})
+        assert document_store.write_documents([doc], policy=policy) == 1
+
+        by_content = document_store.filter_documents({"field": "content", "operator": "==", "value": text})
+        self.assert_documents_are_equal(by_content, [doc])
+
+        document_store.delete_documents([text])
+        assert document_store.count_documents() == 0
+
+    @pytest.mark.parametrize(
+        "meta",
+        [
+            {"author": {"name": "Ada", "tags": ["x", None], "active": True}},
+            {"empty": {}},
+            {'quo"te': 1},
+            {"back\\slash": 1},
+            {'a": 1, "b': 2},
+        ],
+    )
+    def test_metadata_is_stored_unchanged(self, document_store: ArcadeDBDocumentStore, meta):
+        document_store.write_documents([Document(id="1", content="x", meta=meta)])
+        assert document_store.filter_documents()[0].meta == meta
+
+        document_store.update_by_filter({"field": "id", "operator": "==", "value": "1"}, {"new": meta})
+        assert document_store.filter_documents()[0].meta == {**meta, "new": meta}
+
     def test_write_documents_none_embedding_is_zero_padded(self, document_store: ArcadeDBDocumentStore):
         """Documents written without an embedding get a zero vector of the correct dimension."""
         dim = document_store._embedding_dimension
