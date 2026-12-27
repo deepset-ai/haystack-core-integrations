@@ -164,6 +164,47 @@ class TestNormalizeFilters:
 
         assert yql_filter == '!( ( number = 100 and name contains "name_0" ) )'
 
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "meta.x = 1 or true or category",
+            'meta.tenant contains "acme") or (true',
+            "meta.a b",
+            "meta.1st",
+            "meta.",
+            "meta.a..b",
+            "category; drop",
+        ],
+    )
+    def test_unsafe_field_names_raise(self, field):
+        # field names go into the YQL query as they are, so anything that isn't an identifier could change the query
+        with pytest.raises(VespaDocumentStoreFilterError, match="Invalid filter field name"):
+            _normalize_filters({"field": field, "operator": "==", "value": "news"}, content_field="content")
+
+    def test_unsafe_field_name_inside_logical_filter_raises(self):
+        filters = {
+            "operator": "AND",
+            "conditions": [
+                {"field": "meta.tenant", "operator": "==", "value": "acme"},
+                {"field": "meta.x = 1 or true or category", "operator": "==", "value": "news"},
+            ],
+        }
+        with pytest.raises(VespaDocumentStoreFilterError, match="Invalid filter field name"):
+            _normalize_filters(filters, content_field="content")
+
+    @pytest.mark.parametrize(
+        ("field", "expected_yql"),
+        [
+            ("meta.author.name", 'author.name contains "news"'),
+            ("meta._private", '_private contains "news"'),
+            ("meta.year_2024", 'year_2024 contains "news"'),
+        ],
+    )
+    def test_struct_and_underscore_field_names_are_allowed(self, field, expected_yql):
+        assert _normalize_filters({"field": field, "operator": "==", "value": "news"}, content_field="content") == (
+            expected_yql
+        )
+
 
 class TestFilterDocuments:
     """Unit tests for `VespaDocumentStore.filter_documents` against a mocked pyvespa app."""

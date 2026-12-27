@@ -5,12 +5,17 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from typing import Any
 
 from haystack.errors import FilterError
 
 from .errors import VespaDocumentStoreFilterError
+
+# Field names are written into the YQL query as they are, so they must be plain identifiers. Dots are kept for
+# struct and map fields such as `author.name`.
+_SAFE_FIELD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 def _format_yql_value(value: Any) -> str:
@@ -52,9 +57,14 @@ def _validate_in_values(field: str, operator: str, value: list[Any]) -> None:
 def _normalize_field_name(field: str, *, content_field: str) -> str:
     if field == "content":
         return content_field
-    if field.startswith("meta."):
-        return field[5:]
-    return field
+    name = field[5:] if field.startswith("meta.") else field
+    if not _SAFE_FIELD_RE.fullmatch(name):
+        msg = (
+            f"Invalid filter field name: {field!r}. Vespa field names can contain only letters, digits and "
+            "underscores, and can't start with a digit. Use dots for struct fields."
+        )
+        raise VespaDocumentStoreFilterError(msg)
+    return name
 
 
 def _validate_ordered_filter_value(operator: str, value: Any) -> None:
