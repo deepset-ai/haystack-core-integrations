@@ -122,7 +122,7 @@ class LocalWhisperTranscriber:
             - `documents`: A list of documents where each document is a transcribed audio file. The content of
                 the document is the transcription text, and the document's metadata contains the values returned by
                 the Whisper model, such as the alignment data and the path to the audio file used
-                for the transcription.
+                for the transcription, along with any metadata from a ByteStream source.
         """
         self.warm_up()
         assert self._model is not None  # noqa: S101
@@ -148,9 +148,12 @@ class LocalWhisperTranscriber:
         """
         transcriptions = self._raw_transcribe(sources, **kwargs)
         documents = []
-        for path, transcript in transcriptions.items():
+        for source, (path, transcript) in zip(sources, transcriptions, strict=True):
+            source_meta = source.meta.copy() if isinstance(source, ByteStream) else {}
+            if source_meta.get("file_path") is not None:
+                source_meta["file_path"] = str(source_meta["file_path"])
             content = transcript.pop("text")
-            doc = Document(content=content, meta={"audio_file": str(path), **transcript})
+            doc = Document(content=content, meta={**source_meta, "audio_file": str(path), **transcript})
             documents.append(doc)
         return documents
 
@@ -166,7 +169,9 @@ class LocalWhisperTranscriber:
             source.to_file(path)
         return path
 
-    def _raw_transcribe(self, sources: list[str | Path | ByteStream], **kwargs: Any) -> dict[Path, Any]:
+    def _raw_transcribe(
+        self, sources: list[str | Path | ByteStream], **kwargs: Any
+    ) -> list[tuple[Path, dict[str, Any]]]:
         """
         Transcribes the given audio files. Returns the output of the model, a dictionary, for each input file.
 
@@ -177,13 +182,13 @@ class LocalWhisperTranscriber:
         :param sources:
             A list of paths or binary streams to transcribe.
         :returns:
-            A dictionary mapping 'file_path' to 'transcription'.
+            A list of (path, transcription) pairs, one per source in input order.
         """
         self.warm_up()
         assert self._model is not None  # noqa: S101
 
         return_segments = kwargs.pop("return_segments", False)
-        transcriptions = {}
+        transcriptions = []
 
         for source in sources:
             path = self._get_path(source)
@@ -193,6 +198,6 @@ class LocalWhisperTranscriber:
             if not return_segments:
                 transcription.pop("segments", None)
 
-            transcriptions[path] = transcription
+            transcriptions.append((path, transcription))
 
         return transcriptions
