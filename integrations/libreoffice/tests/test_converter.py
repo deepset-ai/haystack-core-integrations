@@ -137,6 +137,21 @@ class TestConvert:
         # The source handed to soffice is the temporary file, not the original path.
         assert Path(fake_soffice.calls[-1][-1]).name == "input"
 
+    async def test_preserves_bytestream_metadata(
+        self, mock_converter: LibreOfficeFileConverter, fake_soffice: SimpleNamespace, is_async: bool
+    ) -> None:
+        metas = [{"file_path": "first.doc", "tenant": "a"}, {"file_path": "second.doc", "tenant": "b"}]
+        sources = [ByteStream(data=b"raw doc bytes", meta=meta.copy()) for meta in metas]
+
+        result = await _convert(mock_converter, is_async, sources, output_file_type="pdf")
+
+        assert [stream.meta for stream in result["output"]] == metas
+        assert len(fake_soffice.calls) == 2
+
+        # Each output has its own dict, so changing it leaves the source untouched.
+        result["output"][0].meta["tenant"] = "changed"
+        assert sources[0].meta == metas[0]
+
     async def test_rejects_a_source_that_does_not_exist(
         self, mock_converter: LibreOfficeFileConverter, is_async: bool
     ) -> None:

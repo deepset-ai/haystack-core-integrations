@@ -272,6 +272,7 @@ class LibreOfficeFileConverter:
             A dictionary with the following key:
             - `output`: List of `ByteStream` objects containing the converted file
               data, in the same order as `sources`.
+              Metadata of `ByteStream` sources is preserved.
         :raises FileNotFoundError: If a source file path does not exist.
         :raises OSError: If the internal temporary output directory is not writable.
         :raises ValueError: If a source's file type is not in :attr:`SUPPORTED_TYPES`,
@@ -300,6 +301,7 @@ class LibreOfficeFileConverter:
                         ByteStream(
                             data=output_path.read_bytes(),
                             mime_type=self._resolve_mime_type(output_path, resolved_output_file_type),
+                            meta=source.meta.copy(),
                         )
                     )
                     continue
@@ -341,6 +343,7 @@ class LibreOfficeFileConverter:
             A dictionary with the following key:
             - `output`: List of `ByteStream` objects containing the converted file
               data, in the same order as `sources`.
+              Metadata of `ByteStream` sources is preserved.
         :raises FileNotFoundError: If a source file path does not exist.
         :raises OSError: If the internal temporary output directory is not writable.
         :raises ValueError: If a source's file type is not in :attr:`SUPPORTED_TYPES`,
@@ -372,6 +375,7 @@ class LibreOfficeFileConverter:
                         ByteStream(
                             data=output_path.read_bytes(),
                             mime_type=self._resolve_mime_type(output_path, resolved_output_file_type),
+                            meta=source.meta.copy(),
                         )
                     )
                     continue
