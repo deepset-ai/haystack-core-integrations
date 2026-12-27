@@ -70,8 +70,12 @@ class TestGitHubIssueViewer:
         assert viewer.raise_on_failure is False
         assert viewer.retry_attempts == 3
 
+    @pytest.mark.parametrize(
+        ("issue_author", "comment_author"),
+        [("test_user", "commenter1"), (None, "commenter1"), ("test_user", None)],
+    )
     @patch("requests.get")
-    def test_run(self, mock_get, monkeypatch):
+    def test_run(self, mock_get, monkeypatch, issue_author, comment_author):
         monkeypatch.setenv("GITHUB_TOKEN", "test-token")
 
         mock_get.return_value.json.return_value = {
@@ -81,7 +85,7 @@ class TestGitHubIssueViewer:
             "state": "open",
             "created_at": "2023-01-01T00:00:00Z",
             "updated_at": "2023-01-02T00:00:00Z",
-            "user": {"login": "test_user"},
+            "user": {"login": issue_author} if issue_author else None,
             "html_url": "https://github.com/owner/repo/issues/123",
             "comments": 2,
             "comments_url": "https://api.github.com/repos/owner/repo/issues/123/comments",
@@ -99,7 +103,7 @@ class TestGitHubIssueViewer:
                             "body": "Comment 1",
                             "created_at": "2023-01-01T01:00:00Z",
                             "updated_at": "2023-01-01T01:00:00Z",
-                            "user": {"login": "commenter1"},
+                            "user": {"login": comment_author} if comment_author else None,
                             "html_url": "https://github.com/owner/repo/issues/123#issuecomment-1",
                         },
                         {
@@ -123,6 +127,8 @@ class TestGitHubIssueViewer:
         assert result["documents"][0].meta["type"] == "issue"
         assert result["documents"][1].meta["type"] == "comment"
         assert result["documents"][2].meta["type"] == "comment"
+
+        assert [doc.meta["author"] for doc in result["documents"]] == [issue_author, comment_author, "commenter2"]
 
         assert mock_get.call_count == 2
 
