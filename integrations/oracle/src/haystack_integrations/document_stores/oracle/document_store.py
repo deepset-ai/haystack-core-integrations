@@ -825,8 +825,9 @@ class OracleDocumentStore:
             filters_fragment = FilterTranslator().translate(filters, params, counter)
             base_sql += f" AND {filters_fragment}"
         if search_term:
-            base_sql += f" AND UPPER({json_extract}) LIKE UPPER(:search)"
-            params["search"] = f"%{search_term}%"
+            # LIKE reads % and _ as wildcards; INSTR matches search_term as a literal substring.
+            base_sql += f" AND INSTR(UPPER({json_extract}), UPPER(:search)) > 0"
+            params["search"] = search_term
 
         sql_count = f"SELECT COUNT(DISTINCT {json_extract}) {base_sql}"
         with self._get_connection() as conn, conn.cursor() as cur:

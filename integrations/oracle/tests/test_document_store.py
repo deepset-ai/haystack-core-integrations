@@ -199,10 +199,30 @@ class TestOracleDocumentStoreUnit:
         vals_sql, vals_params = cursor.execute.call_args_list[1][0]
 
         for sql in (count_sql, vals_sql):
-            assert "UPPER(JSON_QUERY(metadata, '$.category')) LIKE UPPER(:search)" in sql
+            assert "LIKE" not in sql
+            assert "INSTR(UPPER(JSON_QUERY(metadata, '$.category')), UPPER(:search)) > 0" in sql
 
-        assert count_params["search"] == "%bar%"
-        assert vals_params["search"] == "%bar%"
+        assert count_params["search"] == "bar"
+        assert vals_params["search"] == "bar"
+
+    @pytest.mark.parametrize("search_term", ["50%", "en_US", "a\\b"])
+    def test_get_metadata_field_unique_values_search_term_is_literal(self, patched_store, mock_pool, search_term):
+        """search_term wildcards must be matched as literals rather than SQL LIKE patterns."""
+        _, _, cursor = mock_pool
+        cursor.fetchone.return_value = (0,)
+        cursor.fetchall.return_value = []
+
+        patched_store.get_metadata_field_unique_values("tag", search_term=search_term)
+
+        count_sql, count_params = cursor.execute.call_args_list[0][0]
+        vals_sql, vals_params = cursor.execute.call_args_list[1][0]
+
+        for sql in (count_sql, vals_sql):
+            assert "LIKE" not in sql
+            assert "INSTR(UPPER(JSON_QUERY(metadata, '$.tag')), UPPER(:search)) > 0" in sql
+
+        assert count_params["search"] == search_term
+        assert vals_params["search"] == search_term
 
     def test_get_metadata_field_unique_values_parses_json_scalar_types(self, patched_store, mock_pool):
         """oracledb decodes a JSON_QUERY result from our native JSON column directly into a Python
@@ -380,6 +400,26 @@ class TestOracleDocumentStore(
         assert str_values == ["1"] and type(str_values[0]) is str
         assert float_values == [1.5] and type(float_values[0]) is float
         assert bool_values == [True] and type(bool_values[0]) is bool
+
+    @pytest.mark.parametrize(
+        ("search_term", "expected"),
+        [
+            ("50%", ["50% off"]),
+            ("en_US", ["en_US"]),
+            ("PLAIN", ["plain"]),
+        ],
+    )
+    def test_get_metadata_field_unique_values_search_term_is_literal(
+        self, document_store: OracleDocumentStore, search_term: str, expected: list
+    ):
+        """% and _ in search_term match only themselves, not SQL LIKE wildcards."""
+        values = ["50% off", "500 off", "en_US", "enXUS", "plain"]
+        document_store.write_documents([Document(content=v, meta={"tag": v}) for v in values])
+
+        found, total = document_store.get_metadata_field_unique_values("tag", search_term=search_term)
+
+        assert found == expected
+        assert total == len(expected)
 
     # test_comparison_equal_with_none     → IS NULL
     # test_comparison_not_equal_with_none → IS NOT NULL
