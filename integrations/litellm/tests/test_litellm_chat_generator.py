@@ -420,6 +420,20 @@ class TestRun:
             assert len(call_kwargs.kwargs["tools"]) == 1
             assert call_kwargs.kwargs["tools"][0]["function"]["name"] == "weather"
 
+    def test_tools_sent_with_default_model(self):
+        tool = _weather_tool()
+        gen = LiteLLMChatGenerator(tools=[tool])
+        fake_litellm = types.ModuleType("litellm")
+        fake_litellm.completion = MagicMock(return_value=_make_mock_response(model=gen.model))
+
+        with mock.patch.dict(sys.modules, {"litellm": fake_litellm}):
+            gen.run(messages=[ChatMessage.from_user("Weather in Paris?")])
+
+        fake_litellm.completion.assert_called_once()
+        kwargs = fake_litellm.completion.call_args.kwargs
+        assert kwargs["model"] == gen.model
+        assert kwargs["tools"] == [{"type": "function", "function": tool.tool_spec}]
+
     def test_empty_tools_overrides_init_tools(self):
         gen = LiteLLMChatGenerator(model="openai/gpt-4o", tools=[_weather_tool()])
         # an empty list must disable tools for this call, not fall back to the init tools
@@ -460,6 +474,21 @@ class TestSerializationRoundTrip:
 
 @pytest.mark.unit
 class TestAsync:
+    @pytest.mark.asyncio
+    async def test_tools_sent_with_default_model_async(self):
+        tool = _weather_tool()
+        gen = LiteLLMChatGenerator(tools=[tool])
+        fake_litellm = types.ModuleType("litellm")
+        fake_litellm.acompletion = mock.AsyncMock(return_value=_make_mock_response(model=gen.model))
+
+        with mock.patch.dict(sys.modules, {"litellm": fake_litellm}):
+            await gen.run_async(messages=[ChatMessage.from_user("Weather in Paris?")])
+
+        fake_litellm.acompletion.assert_awaited_once()
+        kwargs = fake_litellm.acompletion.await_args.kwargs
+        assert kwargs["model"] == gen.model
+        assert kwargs["tools"] == [{"type": "function", "function": tool.tool_spec}]
+
     @pytest.mark.asyncio
     async def test_run_async_basic(self):
         gen = LiteLLMChatGenerator(model="openai/gpt-4o")
