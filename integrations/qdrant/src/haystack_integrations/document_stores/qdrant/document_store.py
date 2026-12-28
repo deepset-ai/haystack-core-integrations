@@ -1076,9 +1076,9 @@ class QdrantDocumentStore:
         """
         Returns the number of documents that match the provided filters.
 
-        :param filters: A Haystack filter dictionary or a native `qdrant_client.models.Filter`.
+        :param filters: A [Haystack filter dictionary](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            or a native `qdrant_client.models.Filter`.
             For native filters, use payload paths such as `meta.tags` for document metadata.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
 
         :returns: The number of documents that match the filters.
         :raises QdrantStoreError: Counting documents matching the filters fails.
@@ -1101,9 +1101,9 @@ class QdrantDocumentStore:
         """
         Asynchronously returns the number of documents that match the provided filters.
 
-        :param filters: A Haystack filter dictionary or a native `qdrant_client.models.Filter`.
+        :param filters: A [Haystack filter dictionary](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            or a native `qdrant_client.models.Filter`.
             For native filters, use payload paths such as `meta.tags` for document metadata.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
 
         :returns:
             The number of documents that match the filters.
