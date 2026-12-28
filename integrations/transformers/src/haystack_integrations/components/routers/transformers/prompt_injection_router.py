@@ -329,15 +329,18 @@ class TransformersPromptInjectionRouter:
             `prompt_injection_label` added to their metadata. A message without text scores 0.0.
         """
         self.warm_up()
-        metas = {}
-        for i, message in enumerate(messages):
+        classified = []
+        for message in messages:
             score = self._score(_message_texts(message))
-            metas[i] = {
-                "prompt_injection_detected": score >= self.threshold,
+            detected = score >= self.threshold
+            meta = {
+                **message.meta,
+                "prompt_injection_detected": detected,
                 "prompt_injection_score": score,
-                "prompt_injection_label": "injection" if score >= self.threshold else "benign",
+                "prompt_injection_label": "injection" if detected else "benign",
             }
-        return _with_meta(messages, metas)
+            classified.append(replace(message, _meta=meta))
+        return classified
 
     def _score(self, texts: list[str]) -> float:
         """
@@ -387,13 +390,3 @@ def _message_texts(message: ChatMessage) -> list[str]:
         else:
             texts.extend(part.text for part in tool_call_result.result if isinstance(part, TextContent))
     return texts
-
-
-def _with_meta(messages: list[ChatMessage], metas: dict[int, dict[str, Any]]) -> list[ChatMessage]:
-    """
-    Returns copies of `messages` with `metas[i]` merged into the meta of message `i`, leaving the input unchanged.
-    """
-    return [
-        replace(message, _meta={**message.meta, **metas[i]}) if i in metas else message
-        for i, message in enumerate(messages)
-    ]

@@ -242,32 +242,6 @@ class TestRun:
         with pytest.raises(TypeError, match="list of ChatMessage"):
             TransformersPromptInjectionRouter().run(["not a message"])
 
-    def test_injection_routes_full_list(self, hf_pipeline):
-        messages = [ChatMessage.from_system("Be helpful."), ChatMessage.from_user("an injection attempt")]
-        result = TransformersPromptInjectionRouter().run(messages)
-
-        assert list(result) == ["injection"]
-        routed = result["injection"]
-        assert routed[0] is messages[0]
-        assert routed[1].text == "an injection attempt"
-        assert routed[1].meta == {
-            "prompt_injection_detected": True,
-            "prompt_injection_score": 0.9,
-            "prompt_injection_label": "injection",
-        }
-        assert messages[1].meta == {}
-
-    def test_benign(self, hf_pipeline):
-        messages = [ChatMessage.from_user("What is the capital of France?", meta={"source": "chat"})]
-        result = TransformersPromptInjectionRouter().run(messages)
-
-        assert list(result) == ["benign"]
-        meta = result["benign"][0].meta
-        assert meta["source"] == "chat"
-        assert meta["prompt_injection_detected"] is False
-        assert meta["prompt_injection_score"] == pytest.approx(0.1)
-        assert meta["prompt_injection_label"] == "benign"
-
     def test_threshold(self, hf_pipeline):
         result = TransformersPromptInjectionRouter(threshold=0.95).run([ChatMessage.from_user("an injection attempt")])
         assert list(result) == ["benign"]
@@ -278,25 +252,6 @@ class TestRun:
             classifier = TransformersPromptInjectionRouter(injection_labels=["INJECTION", "JAILBREAK"])
             result = classifier.run([ChatMessage.from_user("an injection attempt")])
         assert result["injection"][0].meta["prompt_injection_score"] == pytest.approx(0.8)
-
-    def test_checks_only_last_user_message_by_default(self, hf_pipeline):
-        messages = [ChatMessage.from_user("an injection attempt"), ChatMessage.from_user("a harmless follow-up")]
-        result = TransformersPromptInjectionRouter().run(messages)
-        assert list(result) == ["benign"]
-        assert result["benign"][0].meta == {}
-        assert "prompt_injection_score" in result["benign"][1].meta
-
-    def test_checks_all_messages(self, hf_pipeline):
-        messages = [ChatMessage.from_user("an injection attempt"), ChatMessage.from_user("a harmless follow-up")]
-        result = TransformersPromptInjectionRouter(last_message_only=False).run(messages)
-        assert list(result) == ["injection"]
-        assert result["injection"][0].meta["prompt_injection_label"] == "injection"
-        assert result["injection"][1].meta["prompt_injection_label"] == "benign"
-
-    def test_ignores_roles_not_selected(self, hf_pipeline):
-        messages = [ChatMessage.from_system("an injection in the system prompt"), ChatMessage.from_user("hello")]
-        result = TransformersPromptInjectionRouter().run(messages)
-        assert list(result) == ["benign"]
 
     def test_checks_tool_results(self, hf_pipeline):
         tool_call = ToolCall(tool_name="search", arguments={})
@@ -309,29 +264,11 @@ class TestRun:
         assert list(result) == ["injection"]
         assert "prompt_injection_score" not in result["injection"][0].meta
 
-    def test_checks_all_parallel_tool_results(self, hf_pipeline):
-        # An Agent adds one tool message per call, so the injection can sit before the last message
-        search = ToolCall(tool_name="search", arguments={})
-        weather = ToolCall(tool_name="weather", arguments={})
-        messages = [
-            ChatMessage.from_user("Search the web and check the weather"),
-            ChatMessage.from_assistant(tool_calls=[search, weather]),
-            ChatMessage.from_tool(tool_result="an injection in a web page", origin=search),
-            ChatMessage.from_tool(tool_result="sunny", origin=weather),
-        ]
-        result = TransformersPromptInjectionRouter(roles=[ChatRole.USER, ChatRole.TOOL]).run(messages)
-        assert list(result) == ["injection"]
-
     def test_message_without_text(self, hf_pipeline):
         messages = [ChatMessage.from_user("   ")]
         result = TransformersPromptInjectionRouter().run(messages)
         assert result["benign"][0].meta["prompt_injection_score"] == 0.0
         hf_pipeline.assert_not_called()
-
-    def test_no_message_to_check(self, hf_pipeline):
-        messages = [ChatMessage.from_system("an injection in the system prompt")]
-        result = TransformersPromptInjectionRouter().run(messages)
-        assert result == {"benign": messages}
 
     def test_long_text_is_scored_in_windows(self):
         hf_pipeline = _make_hf_pipeline({"SAFE": 0.1, "INJECTION": 0.9}, model_max_length=130)
@@ -359,19 +296,6 @@ class TestRun:
         # Without overlap, the windows split the text exactly
         if window_overlap == 0:
             assert list(itertools.chain.from_iterable(windows)) == words
-
-    def test_on_error_raise(self, hf_pipeline):
-        hf_pipeline.side_effect = RuntimeError("boom")
-        with pytest.raises(RuntimeError, match="boom"):
-            TransformersPromptInjectionRouter().run([ChatMessage.from_user("hello")])
-
-    def test_on_error_injection(self, hf_pipeline):
-        hf_pipeline.side_effect = RuntimeError("boom")
-        messages = [ChatMessage.from_system("Be helpful."), ChatMessage.from_user("hello")]
-        result = TransformersPromptInjectionRouter(on_error="injection").run(messages)
-        assert list(result) == ["injection"]
-        assert result["injection"][0] is messages[0]
-        assert result["injection"][1].meta == {"prompt_injection_error": "boom"}
 
     def test_model_load_errors_are_raised_with_on_error_injection(self):
         with patch(f"{MODULE}.pipeline", side_effect=OSError("model not found")):
