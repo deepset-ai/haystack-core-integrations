@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/amazon_bedrock-v9.3.1] - 2026-12-28
+
+### 🐛 Bug Fixes
+
+- Amazon Bedrock - replay all reasoning blocks of a response (#4559)
+
+
 ## [integrations/amazon_bedrock-v9.3.0] - 2026-12-18
 
 ### 🚀 Features
