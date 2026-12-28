@@ -6,10 +6,10 @@
 |-------------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/generators/anthropic/chat/chat\_generator.py          |      227 |       10 |       96 |       11 |     93% |268, 334, 385-386, 469, 479-\>483, 485-\>487, 488, 530-\>529, 553-555, 565-\>569, 571-\>573, 574 |
 | src/haystack\_integrations/components/generators/anthropic/chat/foundry\_chat\_generator.py |       69 |        3 |       20 |        4 |     92% |205, 210, 271-\>273, 274 |
-| src/haystack\_integrations/components/generators/anthropic/chat/utils.py                    |      308 |       34 |      188 |       22 |     85% |92-\>82, 99, 101, 104-\>82, 207-\>218, 216-217, 288-292, 305-320, 324-325, 329, 337, 357-\>356, 398-\>403, 403-\>406, 465-466, 472-473, 542, 607-615, 620-\>622, 623, 625, 642-643 |
+| src/haystack\_integrations/components/generators/anthropic/chat/utils.py                    |      302 |       22 |      184 |       21 |     90% |92-\>82, 99, 101, 104-\>82, 207-\>218, 216-217, 288-292, 305-\>298, 309-313, 314-\>307, 324-325, 329, 337, 357-\>356, 398-\>403, 403-\>406, 465-466, 472-473, 542, 615, 632-633 |
 | src/haystack\_integrations/components/generators/anthropic/chat/vertex\_chat\_generator.py  |       53 |        0 |       10 |        1 |     98% | 225-\>228 |
 | src/haystack\_integrations/token\_counters/anthropic/token\_counter.py                      |       49 |        4 |       16 |        3 |     89% |69, 71, 93-94 |
-| **TOTAL**                                                                                   |  **706** |   **51** |  **330** |   **41** | **89%** |           |
+| **TOTAL**                                                                                   |  **700** |   **39** |  **326** |   **40** | **91%** |           |
 
 
 ## Setup coverage badge
