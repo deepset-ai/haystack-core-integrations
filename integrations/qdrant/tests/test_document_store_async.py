@@ -265,6 +265,16 @@ class TestQdrantDocumentStoreAsyncUnit:
                 await getattr(document_store, method_name)(*args)
             assert exc_info.value.__cause__ is err
 
+    async def test_count_documents_by_filter_async_accepts_native_qdrant_filter(self):
+        document_store = QdrantDocumentStore(location=":memory:")
+        await document_store._initialize_async_client()
+        native_filter = rest.Filter(
+            must=[rest.FieldCondition(key="meta.category", match=rest.MatchValue(value="news"))]
+        )
+        with patch.object(document_store._async_client, "count", return_value=SimpleNamespace(count=3)) as mock_count:
+            assert await document_store.count_documents_by_filter_async(filters=native_filter) == 3
+        mock_count.assert_awaited_once_with(collection_name=document_store.index, count_filter=native_filter)
+
     async def test_get_metadata_fields_info_async_includes_unindexed_fields_when_some_are_indexed(self):
         document_store = QdrantDocumentStore(location=":memory:")
         schema = {"meta.category": rest.PayloadIndexInfo(data_type=rest.PayloadSchemaType.TEXT, points=1)}

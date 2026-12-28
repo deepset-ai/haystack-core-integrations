@@ -575,6 +575,16 @@ class TestQdrantDocumentStoreUnit:
                 getattr(document_store, method_name)(*args)
             assert exc_info.value.__cause__ is err
 
+    def test_count_documents_by_filter_accepts_native_qdrant_filter(self):
+        document_store = QdrantDocumentStore(location=":memory:")
+        document_store._initialize_client()
+        native_filter = rest.Filter(
+            must=[rest.FieldCondition(key="meta.category", match=rest.MatchValue(value="news"))]
+        )
+        with patch.object(document_store._client, "count", return_value=SimpleNamespace(count=3)) as mock_count:
+            assert document_store.count_documents_by_filter(filters=native_filter) == 3
+        mock_count.assert_called_once_with(collection_name=document_store.index, count_filter=native_filter)
+
     def test_get_metadata_fields_info_includes_unindexed_fields_when_some_are_indexed(self):
         document_store = QdrantDocumentStore(location=":memory:")
         schema = {"meta.category": rest.PayloadIndexInfo(data_type=rest.PayloadSchemaType.TEXT, points=1)}
