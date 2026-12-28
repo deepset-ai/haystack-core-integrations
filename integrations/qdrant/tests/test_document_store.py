@@ -4,6 +4,7 @@
 
 import math
 from types import SimpleNamespace
+from typing import get_args, get_type_hints
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -41,6 +42,21 @@ from haystack_integrations.document_stores.qdrant.document_store import (
 
 
 class TestQdrantDocumentStoreUnit:
+    def test_count_documents_by_filter_with_native_filter(
+        self, native_filter_case: tuple[list[Document], rest.Filter]
+    ) -> None:
+        documents, native = native_filter_case
+        filter_type = get_type_hints(QdrantDocumentStore.count_documents_by_filter)["filters"]
+        assert rest.Filter in get_args(filter_type)
+
+        store = QdrantDocumentStore(location=":memory:", embedding_dim=2, progress_bar=False)
+        try:
+            store.write_documents(documents)
+            assert store.count_documents() == 2
+            assert store.count_documents_by_filter(filters=native) == 1
+        finally:
+            store.close()
+
     def test_init_is_lazy(self):
         with patch("haystack_integrations.document_stores.qdrant.document_store.qdrant_client") as mocked_qdrant:
             QdrantDocumentStore(location=":memory:", use_sparse_embeddings=True)
