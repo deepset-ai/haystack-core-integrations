@@ -7,8 +7,8 @@ from dataclasses import replace
 from typing import Any, Literal
 
 from haystack import component, default_from_dict, default_to_dict
-from haystack.dataclasses import ChatMessage, ChatRole, TextContent
-from haystack.hooks.prompt_injection import route_prompt_injection
+from haystack.dataclasses import ChatMessage, ChatRole
+from haystack.hooks.prompt_injection import get_message_texts, route_prompt_injection
 from haystack.utils import ComponentDevice, Secret
 from haystack.utils.hf import deserialize_hf_model_kwargs, serialize_hf_model_kwargs
 
@@ -331,7 +331,7 @@ class TransformersPromptInjectionRouter:
         self.warm_up()
         classified = []
         for message in messages:
-            score = self._score(_message_texts(message))
+            score = self._score(get_message_texts(message))
             detected = score >= self.threshold
             meta = {
                 **message.meta,
@@ -377,16 +377,3 @@ class TransformersPromptInjectionRouter:
         return tokenizer.batch_decode(
             [token_ids[start : start + window_size] for start in range(0, len(token_ids) - self.window_overlap, step)]
         )
-
-
-def _message_texts(message: ChatMessage) -> list[str]:
-    """
-    Returns the texts of `message` to classify: its text parts and the text of its tool call results.
-    """
-    texts = list(message.texts)
-    for tool_call_result in message.tool_call_results:
-        if isinstance(tool_call_result.result, str):
-            texts.append(tool_call_result.result)
-        else:
-            texts.extend(part.text for part in tool_call_result.result if isinstance(part, TextContent))
-    return texts

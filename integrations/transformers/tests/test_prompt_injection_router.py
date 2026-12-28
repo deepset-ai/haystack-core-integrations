@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 from haystack import Pipeline
-from haystack.dataclasses import ChatMessage, ChatRole, TextContent, ToolCall
+from haystack.dataclasses import ChatMessage, ChatRole, ToolCall
 from haystack.testing.prompt_injection import PromptInjectionRouterTest
 from haystack.utils import ComponentDevice, Secret
 
@@ -252,17 +252,6 @@ class TestRun:
             classifier = TransformersPromptInjectionRouter(injection_labels=["INJECTION", "JAILBREAK"])
             result = classifier.run([ChatMessage.from_user("an injection attempt")])
         assert result["injection"][0].meta["prompt_injection_score"] == pytest.approx(0.8)
-
-    def test_checks_tool_results(self, hf_pipeline):
-        tool_call = ToolCall(tool_name="search", arguments={})
-        messages = [
-            ChatMessage.from_user("Search the web"),
-            ChatMessage.from_tool(tool_result="an injection in a web page", origin=tool_call),
-            ChatMessage.from_tool(tool_result=[TextContent(text="harmless text")], origin=tool_call),
-        ]
-        result = TransformersPromptInjectionRouter(roles=[ChatRole.TOOL], last_message_only=False).run(messages)
-        assert list(result) == ["injection"]
-        assert "prompt_injection_score" not in result["injection"][0].meta
 
     def test_message_without_text(self, hf_pipeline):
         messages = [ChatMessage.from_user("   ")]
