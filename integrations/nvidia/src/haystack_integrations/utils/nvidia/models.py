@@ -441,6 +441,10 @@ EMBEDDING_MODEL_TABLE = {
         id="nvidia/nemotron-3.5-embed-1b",
         model_type="embedding",
     ),
+    "nvidia/nemotron-3.5-embed-8b": Model(
+        id="nvidia/nemotron-3.5-embed-8b",
+        model_type="embedding",
+    ),
     "nvidia/nemotron-3-embed-1b": Model(
         id="nvidia/nemotron-3-embed-1b",
         model_type="embedding",
