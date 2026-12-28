@@ -115,6 +115,18 @@ def _extract_first_text_element(tool_call_result: str) -> str | dict[str, Any]:
     return parsed
 
 
+def _error_details(result: types.CallToolResult) -> str:
+    """
+    Return the details an MCP tool sent with an error result, as text an LLM can read.
+
+    Text blocks contribute their text; any other block is kept as JSON, like successful results are.
+    """
+    return "\n".join(
+        block.text if isinstance(block, types.TextContent) else block.model_dump_json(by_alias=True)
+        for block in result.content
+    )
+
+
 class AsyncExecutor:
     """Thread-safe event loop executor for running async code from sync contexts."""
 
@@ -325,7 +337,7 @@ class MCPClient(ABC):
             try:
                 result = await self.session.call_tool(tool_name, tool_args)
                 if mcp_field_value(model=result, name="is_error"):
-                    message = f"Tool '{tool_name}' returned an error: {result.content!s}"
+                    message = f"Tool '{tool_name}' returned an error: {_error_details(result)}"
                     raise MCPInvocationError(message=message, tool_name=tool_name)
                 return result.model_dump_json(by_alias=True)
             except (MCPError, MCPInvocationError):
