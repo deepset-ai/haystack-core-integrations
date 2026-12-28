@@ -64,7 +64,7 @@ class TestUnit:
         # Check that the component calls the Anthropic API with the correct parameters
         _, kwargs = mock_anthropic_completion_async.call_args
         assert kwargs["max_tokens"] == 10
-        assert kwargs["temperature"] == 0.5
+        assert kwargs["extra_body"] == {"temperature": 0.5}
 
         # Check that the component returns the correct response
         assert isinstance(response, dict)
@@ -85,7 +85,7 @@ class TestUnit:
 
         _, kwargs = mock_anthropic_completion_async.call_args
         assert kwargs["max_tokens"] == 10
-        assert kwargs["temperature"] == 0.9
+        assert kwargs["extra_body"] == {"temperature": 0.9}
 
 
 @pytest.mark.integration
