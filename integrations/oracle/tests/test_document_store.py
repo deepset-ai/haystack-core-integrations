@@ -237,6 +237,37 @@ class TestOracleDocumentStoreUnit:
         assert docs[0].score == 1.5
 
     @pytest.mark.parametrize(
+        ("distance_metric", "distances", "expected_scores"),
+        [
+            pytest.param("COSINE", [0.0, 0.25, 2.0], [1.0, 0.75, -1.0], id="cosine"),
+            pytest.param("EUCLIDEAN", [0.0, 1.0, 3.0], [1.0, 0.5, 0.25], id="euclidean"),
+            # Oracle returns the negated inner product
+            pytest.param("DOT", [-2.0, -1.0, 1.0], [2.0, 1.0, -1.0], id="dot"),
+            # Oracle accepts the metric in any case
+            pytest.param("cosine", [0.0, 0.25, 2.0], [1.0, 0.75, -1.0], id="cosine-lowercase"),
+            pytest.param("dot", [-2.0, -1.0, 1.0], [2.0, 1.0, -1.0], id="dot-lowercase"),
+        ],
+    )
+    def test_embedding_retrieval_converts_distances_to_scores(
+        self, patched_store, mock_pool, distance_metric, distances, expected_scores
+    ):
+        _, _, cursor = mock_pool
+        cursor.fetchall.return_value = [(f"id{i}", "text", "{}", distance) for i, distance in enumerate(distances)]
+        patched_store.distance_metric = distance_metric
+
+        docs = patched_store._embedding_retrieval([0.1, 0.2, 0.3, 0.4])
+
+        assert [doc.score for doc in docs] == pytest.approx(expected_scores)
+
+    def test_embedding_retrieval_keeps_missing_score_for_document_without_embedding(self, patched_store, mock_pool):
+        _, _, cursor = mock_pool
+        cursor.fetchall.return_value = [("id1", "text", "{}", None)]
+
+        docs = patched_store._embedding_retrieval([0.1, 0.2, 0.3, 0.4])
+
+        assert docs[0].score is None
+
+    @pytest.mark.parametrize(
         "operation",
         [
             pytest.param(lambda s: s._embedding_retrieval([0.1, 0.2, 0.3, 0.4]), id="embedding_retrieval"),
@@ -431,6 +462,28 @@ class TestOracleDocumentStore(
         assert results[0].content == "near"
         assert len(results) == 3
 
+    @pytest.mark.parametrize(
+        ("distance_metric", "expected_scores"),
+        [("COSINE", [1.0, 0.0, -1.0]), ("EUCLIDEAN", [0.5, 0.4142, 0.3333]), ("DOT", [2.0, 0.0, -1.0])],
+    )
+    def test_embedding_retrieval_scores_closer_documents_higher(
+        self, embedding_store, distance_metric, expected_scores
+    ):
+        # Without a vector index, the metric is only used at query time
+        embedding_store.distance_metric = distance_metric
+        embedding_store.write_documents(
+            [
+                _doc(_uid("Q001"), content="opposite", embedding=[-1.0, 0.0, 0.0, 0.0]),
+                _doc(_uid("Q002"), content="near", embedding=[2.0, 0.0, 0.0, 0.0]),
+                _doc(_uid("Q003"), content="orthogonal", embedding=[0.0, 1.0, 0.0, 0.0]),
+            ]
+        )
+
+        results = embedding_store._embedding_retrieval([1.0, 0.0, 0.0, 0.0], top_k=3)
+
+        assert [doc.content for doc in results] == ["near", "orthogonal", "opposite"]
+        assert [doc.score for doc in results] == pytest.approx(expected_scores, abs=1e-4)
+
     def test_embedding_retrieval_top_k(self, embedding_store):
         tag = _uid("K")[:8]
         embedding_store.write_documents(
@@ -565,3 +618,4 @@ class TestOracleDocumentStoreAsync(
         await embedding_store.write_documents_async([_doc(doc_id, embedding=[0.5, 0.5, 0.0, 0.0])])
         results = await embedding_store._embedding_retrieval_async([0.5, 0.5, 0.0, 0.0], top_k=1)
         assert len(results) >= 1
+        assert results[0].score == pytest.approx(1.0)
