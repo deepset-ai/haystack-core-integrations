@@ -251,7 +251,7 @@ class TestOpenSearchHybridRetriever:
             filters={"key": "value"},
             top_k=1,
             custom_query=None,
-            efficient_filtering=False,
+            efficient_filtering=True,
             search_kwargs=None,
         )
 
@@ -284,6 +284,6 @@ class TestOpenSearchHybridRetriever:
             filters={},
             top_k=10,
             custom_query=None,
-            efficient_filtering=False,
+            efficient_filtering=True,
             search_kwargs=None,
         )
