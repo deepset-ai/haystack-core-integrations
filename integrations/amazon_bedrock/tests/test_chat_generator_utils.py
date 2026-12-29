@@ -1301,6 +1301,52 @@ class TestAmazonBedrockChatGeneratorUtils:
             ],
         }
 
+    def test_parse_completion_response_with_multiple_citation_blocks(self):
+        first_block = {
+            "content": [{"text": "revenue grew 10%"}],
+            "citations": [
+                {
+                    "title": "report",
+                    "sourceContent": [{"text": "Revenue grew 10%."}],
+                    "location": {"documentPage": {"documentIndex": 0, "start": 2, "end": 3}},
+                }
+            ],
+        }
+        second_block = {
+            "content": [{"text": "costs fell 3%"}],
+            "citations": [
+                {
+                    "title": "report",
+                    "sourceContent": [{"text": "Costs fell 3%."}],
+                    "location": {"documentPage": {"documentIndex": 0, "start": 7, "end": 8}},
+                }
+            ],
+        }
+        response_body = {
+            "output": {
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"text": "According to the report, "},
+                        {"citationsContent": first_block},
+                        {"text": " and "},
+                        {"citationsContent": second_block},
+                        {"text": "."},
+                    ],
+                }
+            },
+        }
+
+        replies = _parse_completion_response(response_body, "global.anthropic.claude-sonnet-4-6")
+
+        assert replies[0].text == "According to the report, revenue grew 10% and costs fell 3%."
+        assert replies[0].meta["citations"] == {
+            "content": first_block["content"] + second_block["content"],
+            "citations": first_block["citations"] + second_block["citations"],
+        }
+        # The response itself is left as it was
+        assert len(first_block["citations"]) == 1
+
     def test_process_streaming_response_one_tool_call(self):
         """
         Test that process_streaming_response correctly handles streaming events and accumulates responses
