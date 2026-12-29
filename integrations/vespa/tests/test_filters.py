@@ -174,6 +174,8 @@ class TestNormalizeFilters:
             "meta.",
             "meta.a..b",
             "category; drop",
+            'meta.my_map{"key"}',
+            "meta.category\n",
         ],
     )
     def test_unsafe_field_names_raise(self, field):

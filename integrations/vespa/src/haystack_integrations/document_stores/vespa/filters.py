@@ -14,7 +14,7 @@ from haystack.errors import FilterError
 from .errors import VespaDocumentStoreFilterError
 
 # Field names are written into the YQL query as they are, so they must be plain identifiers. Dots are kept for
-# struct and map fields such as `author.name`.
+# struct fields such as `author.name`. Map lookups such as `my_map{"key"}` are not supported.
 _SAFE_FIELD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
