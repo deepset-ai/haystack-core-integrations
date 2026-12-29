@@ -1,5 +1,11 @@
 # Changelog
 
+## [integrations/anthropic-v8.2.2] - 2026-12-28
+
+### 🐛 Bug Fixes
+
+- Anthropic - replay streamed thinking blocks with empty text (#4560)
+
 ## [integrations/anthropic-v8.2.0] - 2026-11-23
 
 ### 🚀 Features

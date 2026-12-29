@@ -137,6 +137,27 @@ def test_from_dict_with_http_auth_str(_mock_opensearch_client):
     assert document_store._http_auth == ("admin", "admin")
 
 
+@pytest.mark.parametrize("kwargs", [{}, {"efficient_filtering": True}, {"efficient_filtering": False}])
+def test_prepare_embedding_search_request_filter_placement(kwargs):
+    """Filters go inside the `knn` clause by default, and in `bool.filter` only with `efficient_filtering=False`."""
+    store = OpenSearchDocumentStore(hosts="some fake host")
+    body = store._prepare_embedding_search_request(
+        query_embedding=[0.1, 0.2],
+        filters={"field": "meta.lang", "operator": "==", "value": "en"},
+        top_k=3,
+        custom_query=None,
+        **kwargs,
+    )
+    bool_query = body["query"]["bool"]
+    knn_query = bool_query["must"][0]["knn"]["embedding"]
+    if kwargs.get("efficient_filtering", True):
+        assert "filter" in knn_query
+        assert "filter" not in bool_query
+    else:
+        assert "filter" not in knn_query
+        assert "filter" in bool_query
+
+
 @patch("haystack_integrations.document_stores.opensearch.document_store.OpenSearch")
 def test_resolve_http_auth_with_secrets(_mock_opensearch_client, monkeypatch):
     monkeypatch.setenv("OPENSEARCH_USERNAME", "admin")
@@ -971,10 +992,9 @@ class TestDocumentStore(
         document_store_embedding_dim_4_no_emb_returned.write_documents(docs)
 
         filters = {"field": "meta_field", "operator": "==", "value": "custom_value"}
-        # we set top_k=3, to make the test pass as we are not sure whether efficient filtering is supported for nmslib
-        # TODO: remove top_k=3, when efficient filtering is supported for nmslib
+        # with top_k=1, the matching document is only found if the filter is applied during the kNN search
         results = document_store_embedding_dim_4_no_emb_returned._embedding_retrieval(
-            query_embedding=[0.1, 0.1, 0.1, 0.1], top_k=3, filters=filters
+            query_embedding=[0.1, 0.1, 0.1, 0.1], top_k=1, filters=filters
         )
         assert len(results) == 1
         assert results[0].content == "Not very similar document with meta field"
@@ -996,6 +1016,7 @@ class TestDocumentStore(
         filters = {"field": "meta_field", "operator": "==", "value": "custom_value"}
         results = document_store_embedding_dim_4_no_emb_returned_faiss._embedding_retrieval(
             query_embedding=[0.1, 0.1, 0.1, 0.1],
+            top_k=1,
             filters=filters,
             efficient_filtering=True,
         )

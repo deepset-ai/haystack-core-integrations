@@ -56,6 +56,7 @@ from haystack_integrations.components.generators.anthropic.chat.utils import (
     _get_openai_compatible_usage,
     _has_server_tool_blocks,
     _merge_streaming_usage,
+    _process_reasoning_contents,
 )
 
 CITATION = {
@@ -1514,6 +1515,36 @@ class TestHasServerToolBlocks:
 
 
 class TestFinalizeReasoningGroup:
+    @pytest.mark.parametrize("texts", [("A", "B"), ("", "B"), ("A", ""), ("", "")])
+    def test_streamed_thinking_blocks_are_all_replayed(self, texts):
+        """Test that streamed thinking blocks keep their own signature, also when their text is empty."""
+        events = []
+        for i, text in enumerate(texts):
+            events.append(
+                RawContentBlockStartEvent(
+                    content_block=ThinkingBlock(type="thinking", signature="", thinking=""),
+                    index=i,
+                    type="content_block_start",
+                )
+            )
+            deltas = [ThinkingDelta(thinking=text, type="thinking_delta")] if text else []
+            deltas.append(SignatureDelta(signature=f"sig_{i}", type="signature_delta"))
+            events += [RawContentBlockDeltaEvent(delta=d, index=i, type="content_block_delta") for d in deltas]
+        chunks = [
+            _convert_anthropic_chunk_to_streaming_chunk(
+                event, component_info=ComponentInfo(type="test"), tool_call_index=0
+            )
+            for event in events
+        ]
+
+        reasoning = _process_reasoning_contents(chunks)
+
+        assert reasoning.reasoning_text == "".join(texts)
+        message = ChatMessage.from_assistant("Hi", reasoning=reasoning)
+        assert _convert_messages_to_anthropic_format([message])[1][0]["content"][:-1] == [
+            {"type": "thinking", "thinking": text, "signature": f"sig_{i}"} for i, text in enumerate(texts)
+        ]
+
     def test_finalize_reasoning_group_with_thinking_text(self):
         """Test that _finalize_reasoning_group appends a reasoning_text entry."""
         formatted: list = []
