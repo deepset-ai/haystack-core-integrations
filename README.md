@@ -4,18 +4,17 @@
 
 | Name                                                                            |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |-------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/embedders/nvidia/document\_embedder.py    |      101 |        5 |       32 |        4 |     93% |110, 127-\>exit, 130-131, 138, 142 |
-| src/haystack\_integrations/components/embedders/nvidia/text\_embedder.py        |       75 |        5 |       24 |        4 |     91% |93, 116-\>exit, 119-120, 127, 131 |
+| src/haystack\_integrations/components/embedders/nvidia/document\_embedder.py    |       96 |        4 |       30 |        3 |     94% |109, 126-\>exit, 129-130, 141 |
+| src/haystack\_integrations/components/embedders/nvidia/text\_embedder.py        |       70 |        4 |       22 |        3 |     92% |92, 115-\>exit, 118-119, 130 |
 | src/haystack\_integrations/components/embedders/nvidia/truncate.py              |       15 |        0 |        2 |        0 |    100% |           |
 | src/haystack\_integrations/components/generators/nvidia/chat/chat\_generator.py |       17 |        0 |        0 |        0 |    100% |           |
-| src/haystack\_integrations/components/generators/nvidia/generator.py            |       57 |        2 |       14 |        2 |     94% |99, 116-\>exit, 141 |
-| src/haystack\_integrations/components/rankers/nvidia/ranker.py                  |       95 |        3 |       38 |        1 |     95% |126, 181-182 |
+| src/haystack\_integrations/components/rankers/nvidia/ranker.py                  |       90 |        2 |       34 |        1 |     98% |  125, 169 |
 | src/haystack\_integrations/components/rankers/nvidia/truncate.py                |        9 |        0 |        0 |        0 |    100% |           |
 | src/haystack\_integrations/utils/nvidia/client.py                               |       16 |        0 |        2 |        0 |    100% |           |
 | src/haystack\_integrations/utils/nvidia/models.py                               |       29 |        0 |        4 |        0 |    100% |           |
-| src/haystack\_integrations/utils/nvidia/nim\_backend.py                         |      118 |        0 |       32 |        4 |     97% |72-\>75, 164-\>166, 166-\>169, 187-\>189 |
+| src/haystack\_integrations/utils/nvidia/nim\_backend.py                         |       94 |        1 |       26 |        4 |     96% |38-\>41, 52, 69-\>72, 131-\>133 |
 | src/haystack\_integrations/utils/nvidia/utils.py                                |       46 |        0 |       24 |        0 |    100% |           |
-| **TOTAL**                                                                       |  **578** |   **15** |  **172** |   **15** | **96%** |           |
+| **TOTAL**                                                                       |  **482** |   **11** |  **144** |   **11** | **96%** |           |
 
 
 ## Setup coverage badge
