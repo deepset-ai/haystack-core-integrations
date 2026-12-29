@@ -212,14 +212,25 @@ class JinaDocumentImageEmbedder:
         return parameters
 
     @staticmethod
-    def _process_batch_response(resp: dict[str, Any], embeddings: list[list[float]]) -> None:
+    def _process_batch_response(resp: dict[str, Any], embeddings: list[list[float]], expected_count: int) -> None:
+        """Append one embedding per image in request order, using batch-local indices when provided."""
         if "data" not in resp:
             error_msg = resp.get("detail", "Unknown error occurred")
             msg = f"Jina API error: {error_msg}"
             raise RuntimeError(msg)
 
-        batch_embeddings = [item["embedding"] for item in resp["data"]]
-        embeddings.extend(batch_embeddings)
+        data = resp["data"]
+        if len(data) != expected_count:
+            msg = f"Expected {expected_count} image embeddings, received {len(data)}"
+            raise RuntimeError(msg)
+
+        if any("index" in item for item in data):
+            indices = [item.get("index") for item in data]
+            if not all(type(i) is int for i in indices) or set(indices) != set(range(expected_count)):
+                msg = "Jina API returned invalid image embedding indices"
+                raise RuntimeError(msg)
+            data = sorted(data, key=lambda item: item["index"])
+        embeddings.extend(item["embedding"] for item in data)
 
     @staticmethod
     def _build_result(
@@ -268,7 +279,7 @@ class JinaDocumentImageEmbedder:
                     msg = f"Error calling Jina API: {e}"
                     raise RuntimeError(msg) from e
 
-                self._process_batch_response(resp, embeddings)
+                self._process_batch_response(resp, embeddings, len(batch_images))
 
         return self._build_result(documents, embeddings, self.file_path_meta_field)
 
@@ -308,6 +319,6 @@ class JinaDocumentImageEmbedder:
                     msg = f"Error calling Jina API: {e}"
                     raise RuntimeError(msg) from e
 
-                self._process_batch_response(resp, embeddings)
+                self._process_batch_response(resp, embeddings, len(batch_images))
 
         return self._build_result(documents, embeddings, self.file_path_meta_field)

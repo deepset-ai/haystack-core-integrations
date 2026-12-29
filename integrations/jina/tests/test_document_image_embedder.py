@@ -212,7 +212,34 @@ class TestJinaDocumentImageEmbedder:
                 with pytest.raises(RuntimeError, match="Error calling Jina API: Connection failed"):
                     embedder.run(documents=documents)
 
-    def test_run_with_batch_processing(self):
+    @pytest.mark.parametrize(
+        "second", [{"index": 0}, {}, {"index": 2}, {"index": None}, {"index": "1"}, {"index": True}]
+    )
+    def test_invalid_image_indices(self, second):
+        response = {"data": [{"index": 0, "embedding": [1.0]}, {**second, "embedding": [2.0]}]}
+        with pytest.raises(RuntimeError, match="invalid image embedding indices"):
+            JinaDocumentImageEmbedder._process_batch_response(response, [], expected_count=2)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_rejects_short_batch_before_next_request(self, use_async):
+        documents = [Document(meta={"file_path": f"test{i}.jpg"}) for i in range(3)]
+        embedder = JinaDocumentImageEmbedder(api_key=Secret.from_token("fake-api-key"), batch_size=2)
+        client = "httpx.AsyncClient.post" if use_async else "httpx.Client.post"
+        response = httpx.Response(200, json={"data": [{"embedding": [1.0]}]})
+        with patch.object(embedder, "_extract_images_to_embed", return_value=["a", "b", "c"]):
+            with patch(client, return_value=response) as mock_post:
+                with pytest.raises(RuntimeError, match="Expected 2 image embeddings, received 1"):
+                    if use_async:
+                        await embedder.run_async(documents=documents)
+                    else:
+                        embedder.run(documents=documents)
+                mock_post.assert_called_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("use_async", [False, True])
+    @pytest.mark.parametrize("indexed", [False, True])
+    async def test_run_with_batch_processing(self, use_async, indexed):
         # Test with more documents than batch size
         documents = [Document(content=f"Test image {i}", meta={"file_path": f"test{i}.jpg"}) for i in range(12)]
         embedder = JinaDocumentImageEmbedder(api_key=Secret.from_token("fake-api-key"), batch_size=5)
@@ -220,19 +247,24 @@ class TestJinaDocumentImageEmbedder:
         fake_images = [f"data:image/jpeg;base64,fake_base64_{i}" for i in range(12)]
 
         def mock_response_func(*_args, **kwargs):
-            batch_size = len(kwargs["json"]["input"])
-            return httpx.Response(
-                200,
-                json={"data": [{"embedding": [1.0] * MOCK_EMBEDDING_DIM} for _ in range(batch_size)]},
-            )
+            batch = kwargs["json"]["input"]
+            data = [{"embedding": [float(fake_images.index(image))]} for image in batch]
+            if indexed:
+                # Indices restart at zero for each request.
+                data = [{"index": i, **item} for i, item in enumerate(data)][::-1]
+            return httpx.Response(200, json={"data": data})
 
         with patch.object(embedder, "_extract_images_to_embed", return_value=fake_images):
-            with patch("httpx.Client.post", side_effect=mock_response_func) as mock_post:
-                result = embedder.run(documents=documents)
+            client = "httpx.AsyncClient.post" if use_async else "httpx.Client.post"
+            with patch(client, side_effect=mock_response_func) as mock_post:
+                if use_async:
+                    result = await embedder.run_async(documents=documents)
+                else:
+                    result = embedder.run(documents=documents)
 
                 # Should have made 3 API calls (12 images / 5 batch_size = 3 batches: 5, 5, 2)
                 assert mock_post.call_count == 3
-                assert len(result["documents"]) == 12
+                assert [doc.embedding for doc in result["documents"]] == [[float(i)] for i in range(12)]
 
                 # Check batch sizes: first two should be 5, last should be 2
                 call_args_list = mock_post.call_args_list
