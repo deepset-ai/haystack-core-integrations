@@ -223,3 +223,20 @@ def test_equal_passes_through_values_that_are_not_dates():
     assert _parse_comparison_condition(
         {"field": "meta.number", "operator": "==", "value": 100}
     ) == weaviate.classes.query.Filter.by_property("number").equal(100)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("2024-03-10T10:00:00+05:00", "2024-03-10T10:00:00.000000+05:00"),
+        ("2024-03-10T10:00:00.25-03:30", "2024-03-10T10:00:00.250000-03:30"),
+        ("2024-03-10T10:00:00Z", "2024-03-10T10:00:00.000000Z"),
+        ("2024-03-10T10:00:00+00:00", "2024-03-10T10:00:00.000000Z"),
+        # Weaviate requires an offset, so a date without one is sent as UTC
+        ("2024-03-10T10:00:00", "2024-03-10T10:00:00.000000Z"),
+    ],
+)
+def test_date_filter_keeps_timezone_offset(value, expected):
+    result = _parse_comparison_condition({"field": "meta.date", "operator": ">", "value": value})
+
+    assert result == weaviate.classes.query.Filter.by_property("date").greater_than(expected)
