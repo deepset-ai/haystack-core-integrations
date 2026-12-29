@@ -1724,7 +1724,7 @@ class OpenSearchDocumentStore:
         filters: dict[str, Any] | None,
         top_k: int,
         custom_query: dict[str, Any] | None,
-        efficient_filtering: bool = False,
+        efficient_filtering: bool = True,
         search_kwargs: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not query_embedding:
@@ -1788,7 +1788,7 @@ class OpenSearchDocumentStore:
         filters: dict[str, Any] | None = None,
         top_k: int = 10,
         custom_query: dict[str, Any] | None = None,
-        efficient_filtering: bool = False,
+        efficient_filtering: bool = True,
         search_kwargs: dict[str, Any] | None = None,
     ) -> list[Document]:
         """
@@ -1821,7 +1821,7 @@ class OpenSearchDocumentStore:
         filters: dict[str, Any] | None = None,
         top_k: int = 10,
         custom_query: dict[str, Any] | None = None,
-        efficient_filtering: bool = False,
+        efficient_filtering: bool = True,
         search_kwargs: dict[str, Any] | None = None,
     ) -> list[Document]:
         """
