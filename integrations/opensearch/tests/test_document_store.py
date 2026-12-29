@@ -139,6 +139,7 @@ def test_from_dict_with_http_auth_str(_mock_opensearch_client):
 
 @pytest.mark.parametrize("kwargs", [{}, {"efficient_filtering": True}, {"efficient_filtering": False}])
 def test_prepare_embedding_search_request_filter_placement(kwargs):
+    """Filters go inside the `knn` clause by default, and in `bool.filter` only with `efficient_filtering=False`."""
     store = OpenSearchDocumentStore(hosts="some fake host")
     body = store._prepare_embedding_search_request(
         query_embedding=[0.1, 0.2],
