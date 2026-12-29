@@ -54,6 +54,11 @@ jobs:
       contents: write
       pull-requests: write
     runs-on: ${{ matrix.os }}
+    env:
+      # Some Windows runners advertise AMX but crash with an illegal instruction when oneDNN (used by PyTorch) runs it.
+      # Capping the ISA below AMX avoids that; an empty value means no cap.
+      # Remove once https://github.com/actions/runner-images/issues/14483 is fixed.
+      ONEDNN_MAX_CPU_ISA: ${{ startsWith(matrix.os, 'windows-') && 'AVX512_CORE_BF16' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -80,6 +85,13 @@ jobs:
       - name: Lint
         if: matrix.python-version == '3.11' && runner.os == 'Linux'
         run: hatch run fmt-check && hatch run test:types
+
+      # The CPU name and AMX flags show whether the runner is affected; oneDNN's verbose output shows the ISA it really uses.
+      - name: Log CPU (Windows)
+        if: runner.os == 'Windows'
+        env:
+          ONEDNN_VERBOSE: "1"
+        run: hatch -e test run python -c "import torch; print(torch.cpu.get_capabilities()); x = torch.ones(256, 256, dtype=torch.bfloat16); x @ x"
 
       - name: Run unit tests
         run: hatch run test:unit-cov-retry
