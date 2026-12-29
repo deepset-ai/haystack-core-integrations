@@ -330,18 +330,6 @@ class TestQdrantFilters(FilterDocumentsTest):
 
     # ======== OVERRIDES FOR NONE VALUED FILTERS ========
 
-    def test_comparison_equal_with_none(self, document_store, filterable_docs):
-        document_store.write_documents(filterable_docs)
-        with pytest.raises(FilterError):
-            result = document_store.filter_documents(filters={"field": "meta.number", "operator": "==", "value": None})
-            self.assert_documents_are_equal(result, [d for d in filterable_docs if d.meta.get("number") is None])
-
-    def test_comparison_not_equal_with_none(self, document_store, filterable_docs):
-        document_store.write_documents(filterable_docs)
-        with pytest.raises(FilterError):
-            result = document_store.filter_documents(filters={"field": "meta.number", "operator": "!=", "value": None})
-            self.assert_documents_are_equal(result, [d for d in filterable_docs if d.meta.get("number") is not None])
-
     def test_comparison_greater_than_with_none(self, document_store, filterable_docs):
         document_store.write_documents(filterable_docs)
         with pytest.raises(FilterError):
@@ -367,6 +355,31 @@ class TestQdrantFilters(FilterDocumentsTest):
             self.assert_documents_are_equal(result, [])
 
     # ======== ========================== ========
+
+    @pytest.mark.parametrize(
+        ("operator", "value", "expected"),
+        [
+            ("==", None, ["missing", "null"]),
+            ("!=", None, ["blank", "sales", "zero"]),
+            ("in", [None, "sales"], ["missing", "null", "sales"]),
+            ("not in", [None, "sales"], ["blank", "zero"]),
+        ],
+    )
+    def test_none_matches_missing_and_null_fields(self, document_store, operator, value, expected):
+        metas = {
+            "sales": {"team": "sales"},
+            "blank": {"team": ""},
+            "zero": {"team": 0},
+            "null": {"team": None},
+            "missing": {},
+        }
+        document_store.write_documents(
+            [Document(content=name, meta=meta, embedding=[0.1] * 768) for name, meta in metas.items()]
+        )
+
+        result = document_store.filter_documents({"field": "meta.team", "operator": operator, "value": value})
+
+        assert sorted(d.content for d in result) == expected
 
     @pytest.mark.skip(reason="Cannot distinguish errors yet")
     def test_missing_top_level_operator_key(self, document_store, filterable_docs): ...
