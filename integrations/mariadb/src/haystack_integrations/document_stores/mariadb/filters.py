@@ -106,18 +106,12 @@ def _build_field_expr(field: str, value: Any) -> str:
             msg = f"Invalid meta field name: '{field_name}'"
             raise FilterError(msg)
         # JSON_UNQUOTE(JSON_EXTRACT(meta, '$.field')) returns the value as a string.
-        # Cast to numeric types when the comparison value is numeric.
+        # An integer filter can still compare against fractional metadata.
+        # Use the same precision for both numeric types, including IN lists.
         base = f"JSON_UNQUOTE(JSON_EXTRACT(meta, '$.{field_name}'))"
-        if isinstance(value, int):
-            return f"CAST({base} AS SIGNED)"
-        if isinstance(value, float):
+        sample = value[0] if isinstance(value, list) and value else value
+        if isinstance(sample, (int, float)) and not isinstance(sample, bool):
             return f"CAST({base} AS DECIMAL(65,30))"
-        if isinstance(value, list) and value:
-            first = value[0]
-            if isinstance(first, int) and not isinstance(first, bool):
-                return f"CAST({base} AS SIGNED)"
-            if isinstance(first, float):
-                return f"CAST({base} AS DECIMAL(65,30))"
         return base
     # Backtick quoting alone does not protect against embedded backticks.
     if not _SAFE_FIELD_RE.fullmatch(field):

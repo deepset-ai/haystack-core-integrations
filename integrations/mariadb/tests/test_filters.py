@@ -30,7 +30,7 @@ class TestFilterConversion:
         ("value", "clause", "params"),
         [
             ("Alice", " WHERE JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) = ?", ["Alice"]),
-            (30, " WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) AS SIGNED) = ?", [30]),
+            (30, " WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) AS DECIMAL(65,30)) = ?", [30]),
             (0.9, " WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) AS DECIMAL(65,30)) = ?", [0.9]),
             (True, " WHERE JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) = ?", ["true"]),
             (False, " WHERE JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) = ?", ["false"]),
@@ -55,8 +55,8 @@ class TestFilterConversion:
                 ),
                 ["foo"],
             ),
-            (">", 5, " WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) AS SIGNED) > ?", [5]),
-            ("<", 100, " WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) AS SIGNED) < ?", [100]),
+            (">", 5, " WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) AS DECIMAL(65,30)) > ?", [5]),
+            ("<", 100, " WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) AS DECIMAL(65,30)) < ?", [100]),
             ("like", "%python%", " WHERE JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) LIKE ?", ["%python%"]),
             ("not like", "%java%", " WHERE JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) NOT LIKE ?", ["%java%"]),
         ],
@@ -70,6 +70,12 @@ class TestFilterConversion:
         ("operator", "value", "clause", "params"),
         [
             ("in", ["a", "b", "c"], " WHERE JSON_UNQUOTE(JSON_EXTRACT(meta, '$.tag')) IN (?, ?, ?)", ["a", "b", "c"]),
+            (
+                "in",
+                [3, 3.2],
+                " WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(meta, '$.tag')) AS DECIMAL(65,30)) IN (?, ?)",
+                [3, 3.2],
+            ),
             (
                 "in",
                 [1.5, 2.5],
@@ -134,7 +140,7 @@ class TestFilterConversion:
         }
         assert _convert_filters_to_where_clause_and_params(filters) == (
             (
-                " WHERE (CAST(JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) AS SIGNED) > ? "
+                " WHERE (CAST(JSON_UNQUOTE(JSON_EXTRACT(meta, '$.x')) AS DECIMAL(65,30)) > ? "
                 "AND (JSON_UNQUOTE(JSON_EXTRACT(meta, '$.tag')) = ? "
                 "OR JSON_UNQUOTE(JSON_EXTRACT(meta, '$.tag')) = ?))"
             ),
