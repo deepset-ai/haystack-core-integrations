@@ -26,6 +26,8 @@ class GitHubIssueViewer:
     - First document contains the main issue content
     - Subsequent documents contain the issue comments
 
+    The `author` metadata is `None` when GitHub returns a null user for an issue or comment.
+
     ### Usage example
     ```python
     from haystack_integrations.components.connectors.github import GitHubIssueViewer
@@ -157,7 +159,7 @@ class GitHubIssueViewer:
                 "state": issue_data["state"],
                 "created_at": issue_data["created_at"],
                 "updated_at": issue_data["updated_at"],
-                "author": issue_data["user"]["login"],
+                "author": issue_data["user"]["login"] if issue_data["user"] is not None else None,
                 "url": issue_data["html_url"],
             },
         )
@@ -177,7 +179,7 @@ class GitHubIssueViewer:
                 "issue_number": issue_number,
                 "created_at": comment_data["created_at"],
                 "updated_at": comment_data["updated_at"],
-                "author": comment_data["user"]["login"],
+                "author": comment_data["user"]["login"] if comment_data["user"] is not None else None,
                 "url": comment_data["html_url"],
             },
         )
