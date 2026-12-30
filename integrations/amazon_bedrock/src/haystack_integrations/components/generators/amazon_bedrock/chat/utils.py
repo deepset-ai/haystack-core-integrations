@@ -607,6 +607,7 @@ def _parse_completion_response(response_body: dict[str, Any], model: str) -> lis
             text_content = []
             tool_calls = []
             reasoning_blocks = []
+            citations: dict[str, list[dict[str, Any]]] = {}
             for content_block in content_blocks:
                 if "text" in content_block:
                     text_content.append(content_block["text"])
@@ -627,12 +628,18 @@ def _parse_completion_response(response_body: dict[str, Any], model: str) -> lis
                     reasoning_blocks.append(reasoning_block)
                 elif "citationsContent" in content_block:
                     citations_content = content_block["citationsContent"]
-                    meta["citations"] = citations_content
+                    # A reply can have several citationsContent blocks: collect them all
+                    for key in ("content", "citations"):
+                        if key in citations_content:
+                            citations.setdefault(key, []).extend(citations_content[key])
                     if "content" in citations_content:
                         for entry in citations_content["content"]:
                             text = entry.get("text", "")
                             if text.strip():
                                 text_content.append(text)
+
+            if citations:
+                meta["citations"] = citations
 
             # Create a single ChatMessage with combined text and tool calls
             replies.append(
