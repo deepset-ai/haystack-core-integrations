@@ -1,6 +1,7 @@
 import inspect
 import json
 from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime
 from typing import Any, ClassVar, Literal, get_args
 
 from haystack import component, default_from_dict, default_to_dict, logging
@@ -237,7 +238,7 @@ def _convert_cohere_chunk_to_streaming_chunk(
     start = False
     finish_reason = None
     tool_calls = None
-    meta: dict[str, Any] = {"model": model}
+    meta: dict[str, Any] = {"model": model, "received_at": datetime.now(UTC).isoformat()}
 
     if chunk.type == "content-delta" and chunk.delta and chunk.delta.message:
         if chunk.delta.message and chunk.delta.message.content and chunk.delta.message.content.text is not None:

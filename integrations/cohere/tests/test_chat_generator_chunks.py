@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 from cohere import ChatMessageEndEventDelta as MsgEndDelta
@@ -243,7 +243,7 @@ def cohere_chunks():
 
 @pytest.fixture
 def expected_streaming_chunks():
-    common_meta = {"model": "command-a-03-2025"}
+    common_meta = {"model": "command-a-03-2025", "received_at": ANY,}
     return [
         StreamingChunk(content="", meta=common_meta, index=0),
         StreamingChunk(content="I", meta=common_meta, index=0, start=True),
@@ -267,7 +267,7 @@ def expected_streaming_chunks():
         StreamingChunk(content=".", meta=common_meta, index=0),
         StreamingChunk(
             content="",
-            meta={"model": "command-a-03-2025", "tool_call_id": "calculator_mcdnh7tnn9v9"},
+            meta={"model": "command-a-03-2025", "tool_call_id": "calculator_mcdnh7tnn9v9", "received_at": ANY,},
             index=1,
             tool_calls=[ToolCallDelta(index=1, tool_name="calculator", id="calculator_mcdnh7tnn9v9")],
             start=True,
@@ -286,7 +286,7 @@ def expected_streaming_chunks():
         StreamingChunk(content="", meta=common_meta, index=1),
         StreamingChunk(
             content="",
-            meta={"model": "command-a-03-2025", "tool_call_id": "calculator_yk0yf8f7fzbe"},
+            meta={"model": "command-a-03-2025", "tool_call_id": "calculator_yk0yf8f7fzbe", "received_at": ANY,},
             index=2,
             tool_calls=[ToolCallDelta(index=2, tool_name="calculator", id="calculator_yk0yf8f7fzbe")],
             start=True,
@@ -309,6 +309,7 @@ def expected_streaming_chunks():
                 "model": "command-a-03-2025",
                 "finish_reason": "TOOL_CALL",
                 "usage": {"prompt_tokens": 60.0, "completion_tokens": 41.0},
+                "received_at": ANY,
             },
             index=2,
             finish_reason="tool_calls",
@@ -336,10 +337,11 @@ class TestCohereChunkConversion:
 
     def test_parse_response(self, cohere_chunks):
         cohere_stream = (chunk for chunk in cohere_chunks)
+        received = []
         chat_message = _parse_streaming_response(
             cohere_stream,
             model="command-a-03-2025",
-            streaming_callback=lambda _: None,
+            streaming_callback=received.append,
             component_info=ComponentInfo(type="type"),
         )
         assert chat_message == ChatMessage.from_assistant(
@@ -354,7 +356,7 @@ class TestCohereChunkConversion:
             ],
             meta={
                 "model": "command-a-03-2025",
-                "completion_start_time": None,
+                "completion_start_time": received[0].meta["received_at"],
                 "finish_reason": "tool_calls",
                 "index": 0,
                 "usage": {"prompt_tokens": 60.0, "completion_tokens": 41.0},
