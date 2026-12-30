@@ -30,6 +30,9 @@ from haystack.utils.callable_serialization import deserialize_callable, serializ
 
 logger = logging.getLogger(__name__)
 
+# OpenAI models that accept tools over Chat Completions only with `reasoning_effort="none"`.
+_NO_REASONING_TOOL_CALL_MODEL_PREFIXES = ("gpt-6.1-terra",)
+
 
 @component
 class LiteLLMChatGenerator:
@@ -40,7 +43,7 @@ class LiteLLMChatGenerator:
     Mistral, Groq, and many more through a single unified interface.
 
     Model names use LiteLLM format: ``provider/model-name``, e.g.
-    ``anthropic/claude-sonnet-4-20250514``, ``openai/gpt-4o``,
+    ``anthropic/claude-sonnet-4-20250514``, ``openai/gpt-6.1-terra``,
     ``bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0``.
 
     See https://docs.litellm.ai/docs/providers for the full list.
@@ -69,7 +72,7 @@ class LiteLLMChatGenerator:
         self,
         *,
         api_key: Secret | None = None,
-        model: str = "openai/gpt-4o",
+        model: str = "openai/gpt-6.1-terra",
         streaming_callback: StreamingCallbackT | None = None,
         api_base_url: str | None = None,
         timeout: float | None = None,
@@ -86,6 +89,8 @@ class LiteLLMChatGenerator:
             when you want Haystack to manage and serialize the key explicitly.
         :param model:
             The model name in LiteLLM format (provider/model-name).
+            With ``openai/gpt-6.1-terra``, ``reasoning_effort`` defaults to ``"none"`` when tools are used, because
+            OpenAI rejects tool calls otherwise. Set it in ``generation_kwargs`` to override.
         :param streaming_callback:
             A callback function invoked with each new StreamingChunk.
         :param api_base_url:
@@ -129,6 +134,14 @@ class LiteLLMChatGenerator:
         tool_defs = None
         if flattened_tools:
             tool_defs = [{"type": "function", "function": t.tool_spec} for t in flattened_tools]
+
+        if self.model.removeprefix("openai/").startswith(_NO_REASONING_TOOL_CALL_MODEL_PREFIXES):
+            if tool_defs:
+                merged_kwargs.setdefault("reasoning_effort", "none")
+            if "reasoning_effort" in merged_kwargs:
+                # With drop_params=True, LiteLLM drops reasoning_effort unless it is listed here
+                allowed_params = merged_kwargs.get("allowed_openai_params") or []
+                merged_kwargs["allowed_openai_params"] = [*allowed_params, "reasoning_effort"]
 
         # User-supplied generation_kwargs go first so the framework-controlled keys below
         # (model, messages, stream, tools, drop_params, credentials) always take precedence
