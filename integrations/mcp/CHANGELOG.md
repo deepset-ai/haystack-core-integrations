@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/mcp-v3.1.2] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- *(mcp)* Cancel pending connection workers after initialization timeout (#4588)
+
+
 ## [integrations/mcp-v3.1.1] - 2026-12-23
 
 ### 🐛 Bug Fixes
