@@ -31,7 +31,7 @@ class OllamaDocumentEmbedder:
     def __init__(
         self,
         model: str = "nomic-embed-text",
-        url: str = "http://localhost:11434",
+        url: str = "http://127.0.0.1:11434",
         generation_kwargs: dict[str, Any] | None = None,
         timeout: float = 120,
         keep_alive: float | str | None = None,

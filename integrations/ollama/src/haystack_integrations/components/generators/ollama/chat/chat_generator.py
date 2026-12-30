@@ -307,7 +307,7 @@ class OllamaChatGenerator:
     def __init__(
         self,
         model: str = "qwen3:0.6b",
-        url: str = "http://localhost:11434",
+        url: str = "http://127.0.0.1:11434",
         generation_kwargs: dict[str, Any] | None = None,
         timeout: float = 120,
         max_retries: int = 0,
@@ -323,7 +323,7 @@ class OllamaChatGenerator:
         :param model:
             The name of the model to use. The model must already be present (pulled) in the running Ollama instance.
         :param url:
-            The base URL of the Ollama server (default "http://localhost:11434").
+            The base URL of the Ollama server (default "http://127.0.0.1:11434").
         :param generation_kwargs:
             Optional arguments to pass to the Ollama generation endpoint, such as temperature,
             top_p, and others. See the available arguments in

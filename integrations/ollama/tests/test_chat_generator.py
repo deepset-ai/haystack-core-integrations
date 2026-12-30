@@ -892,7 +892,7 @@ class TestInitialization:
     def test_init_default(self):
         component = OllamaChatGenerator()
         assert component.model == "qwen3:0.6b"
-        assert component.url == "http://localhost:11434"
+        assert component.url == "http://127.0.0.1:11434"
         assert component.generation_kwargs == {}
         assert component.timeout == 120
         assert component.max_retries == 0
