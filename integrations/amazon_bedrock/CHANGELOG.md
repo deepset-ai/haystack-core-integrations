@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/amazon_bedrock-v9.3.3] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- Amazon Bedrock - make document names unique in Converse requests (#4618)
+
+
 ## [integrations/amazon_bedrock-v9.3.2] - 2026-12-30
 
 ### 🐛 Bug Fixes

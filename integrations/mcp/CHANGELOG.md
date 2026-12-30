@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/mcp-v3.1.3] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- MCP - send the server's error text to the LLM instead of the content repr (#4592)
+
+
 ## [integrations/mcp-v3.1.2] - 2026-12-30
 
 ### 🐛 Bug Fixes
