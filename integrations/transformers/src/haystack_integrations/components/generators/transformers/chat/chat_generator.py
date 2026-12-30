@@ -77,6 +77,22 @@ def default_tool_parser(text: str) -> list[ToolCall] | None:
         return None
 
 
+def _prepare_vision_messages(messages: list[dict[str, Any]]) -> list[str]:
+    """Adapt HF messages in place for the processor template and collect image data URLs in prompt order."""
+    images: list[str] = []
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, str):
+            message["content"] = [{"type": "text", "text": content}]
+        elif isinstance(content, list):
+            for part in content:
+                if part["type"] == "image_url":
+                    # Render only the placeholder. The pipeline loads the corresponding image separately.
+                    images.append(part.pop("image_url")["url"])
+                    part["type"] = "image"
+    return images
+
+
 @component
 class TransformersChatGenerator:
     """
@@ -85,6 +101,12 @@ class TransformersChatGenerator:
     Use this component with chat-based models,
     such as `Qwen/Qwen3-0.6B` or `meta-llama/Llama-2-7b-chat-hf`.
     LLMs running locally may need powerful hardware.
+
+    For [vision-language models](https://huggingface.co/docs/transformers/en/chat_templating_multimodal),
+    install `transformers[vision]` and use `task="image-text-to-text"`.
+    Pass images and text in order, for example `ChatMessage.from_user(content_parts=[image, "What is shown?"])`,
+    where `image` is a Haystack `ImageContent`. Prompt token counts use the rendered template and exclude the
+    additional tokens produced by image processing.
 
     ### Usage example
     ```python
@@ -338,11 +360,9 @@ class TransformersChatGenerator:
             - `replies`: A list containing the generated responses as ChatMessage instances.
         """
         self.warm_up()
-        assert self.pipeline is not None  # noqa: S101
-
         messages = _normalize_messages(messages)
 
-        prepared_inputs = self._prepare_inputs(
+        prepared_inputs, images = self._prepare_inputs(
             messages=messages, generation_kwargs=generation_kwargs, streaming_callback=streaming_callback, tools=tools
         )
 
@@ -359,7 +379,7 @@ class TransformersChatGenerator:
             )
 
         # Generate responses
-        output = self.pipeline(prepared_inputs["prepared_prompt"], **prepared_inputs["generation_kwargs"])
+        output = self._run_pipeline(prepared_inputs, images)
 
         chat_messages = self._convert_hf_output_to_chat_messages(hf_pipeline_output=output, **prepared_inputs)
 
@@ -457,12 +477,11 @@ class TransformersChatGenerator:
             - `replies`: A list containing the generated responses as ChatMessage instances.
         """
         self.warm_up()
-        assert self.pipeline is not None  # noqa: S101
         assert self.executor is not None  # noqa: S101
 
         messages = _normalize_messages(messages)
 
-        prepared_inputs = self._prepare_inputs(
+        prepared_inputs, images = self._prepare_inputs(
             messages=messages, generation_kwargs=generation_kwargs, streaming_callback=streaming_callback, tools=tools
         )
 
@@ -481,19 +500,11 @@ class TransformersChatGenerator:
             # Use async context manager for proper resource cleanup
             async with self._manage_queue_processor(async_handler):
                 output = await asyncio.get_running_loop().run_in_executor(
-                    self.executor,
-                    # have to ignore since assert self.pipeline is not None doesn't work
-                    lambda: self.pipeline(  # type: ignore[misc]
-                        prepared_inputs["prepared_prompt"], **prepared_inputs["generation_kwargs"]
-                    ),
+                    self.executor, self._run_pipeline, prepared_inputs, images
                 )
         else:
             output = await asyncio.get_running_loop().run_in_executor(
-                self.executor,
-                # have to ignore since assert self.pipeline is not None doesn't work
-                lambda: self.pipeline(  # type: ignore[misc]
-                    prepared_inputs["prepared_prompt"], **prepared_inputs["generation_kwargs"]
-                ),
+                self.executor, self._run_pipeline, prepared_inputs, images
             )
 
         chat_messages = self._convert_hf_output_to_chat_messages(hf_pipeline_output=output, **prepared_inputs)
@@ -516,13 +527,30 @@ class TransformersChatGenerator:
                 with suppress(asyncio.CancelledError):
                     await queue_processor
 
+    def _run_pipeline(self, inputs: dict[str, Any], images: list[str]) -> list[dict[str, Any]]:
+        assert self.pipeline is not None  # noqa: S101
+        prompt = inputs["prepared_prompt"]
+        kwargs = inputs["generation_kwargs"]
+        if self.pipeline.task == "image-text-to-text":
+            # Pass generation options separately from the image processor's arguments.
+            generate_kwargs = kwargs.copy()
+            return_full_text = generate_kwargs.pop("return_full_text", False)
+            streamer = generate_kwargs.get("streamer")
+            if isinstance(streamer, (_HFTokenStreamingHandler, _AsyncHFTokenStreamingHandler)):
+                # Match the vision pipeline's decoding so end-of-turn markers stay out of streamed replies.
+                streamer.decode_kwargs["skip_special_tokens"] = True
+            return self.pipeline(
+                images or None, text=prompt, generate_kwargs=generate_kwargs, return_full_text=return_full_text
+            )
+        return self.pipeline(prompt, **kwargs)
+
     def _prepare_inputs(
         self,
         messages: list[ChatMessage],
         generation_kwargs: dict[str, Any] | None = None,
         streaming_callback: StreamingCallbackT | None = None,
         tools: ToolsType | None = None,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], list[str]]:
         """
         Prepares the inputs for the Hugging Face pipeline.
 
@@ -530,8 +558,8 @@ class TransformersChatGenerator:
         :param generation_kwargs: Additional keyword arguments for text generation.
         :param streaming_callback: An optional callable for handling streaming responses.
         :param tools: A list of Tool and/or Toolset objects, or a single Toolset for which the model can prepare calls.
-        :returns: A dictionary containing the prepared prompt, tokenizer, generation kwargs, and tools.
-        :raises ValueError: If both tools and streaming_callback are provided.
+        :returns: The prepared inputs and the image data URLs in prompt order.
+        :raises ValueError: If tools and streaming_callback are combined or a text model receives images.
         """
         assert self.pipeline is not None  # noqa: S101
 
@@ -577,11 +605,15 @@ class TransformersChatGenerator:
         if stop_words_criteria:
             generation_kwargs["stopping_criteria"] = StoppingCriteriaList([stop_words_criteria])
 
-        # convert messages to HF format
-        hf_messages = [convert_message_to_hf_format(message) for message in messages]
+        is_vision = self.pipeline.task == "image-text-to-text"
+        if not is_vision and any(message.images for message in messages):
+            msg = "Image inputs require a vision-language model with task='image-text-to-text'."
+            raise ValueError(msg)
 
-        # mypy doesn't know tokenizer is set in warm_up
-        prepared_prompt = tokenizer.apply_chat_template(  # type: ignore[union-attr]
+        hf_messages = [convert_message_to_hf_format(message) for message in messages]
+        images = _prepare_vision_messages(hf_messages) if is_vision else []
+        renderer = self.pipeline.processor if is_vision else tokenizer
+        prepared_prompt = renderer.apply_chat_template(  # type: ignore[union-attr]
             hf_messages,
             tokenize=False,
             chat_template=self.chat_template,
@@ -604,7 +636,7 @@ class TransformersChatGenerator:
             "generation_kwargs": generation_kwargs,
             "tools": flat_tools,
             "stop_words": stop_words,
-        }
+        }, images
 
     def _convert_hf_output_to_chat_messages(
         self,
