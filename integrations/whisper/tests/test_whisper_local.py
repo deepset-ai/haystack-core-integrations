@@ -114,6 +114,54 @@ class TestComponentLifecycle:
 
 
 class TestRun:
+    def test_run_with_streams_sharing_path(self):
+        comp = LocalWhisperTranscriber(model="large-v2")
+        comp._model = MagicMock()
+        comp._model.transcribe.side_effect = lambda *_args, **_kwargs: {"text": "test transcription", "language": "en"}
+        sources = [
+            ByteStream(data=b"audio", meta={"file_path": "audio.wav", "tenant": "first", "audio_file": "old.wav"}),
+            ByteStream(data=b"audio", meta={"file_path": "audio.wav", "tenant": "second", "language": "old"}),
+        ]
+
+        documents = comp.run(sources=sources)["documents"]
+
+        assert [doc.meta["tenant"] for doc in documents] == ["first", "second"]
+        assert len(documents) == 2
+        assert documents[0].meta["audio_file"] == "audio.wav"
+        assert documents[1].meta["language"] == "en"
+
+    def test_run_with_duplicate_path(self):
+        comp = LocalWhisperTranscriber(model="large-v2")
+        comp._model = MagicMock()
+        comp._model.transcribe.side_effect = lambda *_args, **_kwargs: {"text": "test transcription"}
+        path = Path("audio.wav")
+
+        documents = comp.run(sources=[path, path])["documents"]
+
+        assert len(documents) == 2
+        assert [doc.meta["audio_file"] for doc in documents] == [str(path), str(path)]
+
+    def test_run_with_stream_path_metadata(self):
+        comp = LocalWhisperTranscriber(model="large-v2")
+        comp._model = MagicMock()
+        comp._model.transcribe.side_effect = lambda *_args, **_kwargs: {"text": "test transcription"}
+        source = ByteStream(data=b"audio", meta={"file_path": Path("audio.wav")})
+
+        document = comp.run(sources=[source])["documents"][0]
+
+        assert document.meta["file_path"] == "audio.wav"
+
+    def test_run_does_not_mutate_stream_metadata(self):
+        comp = LocalWhisperTranscriber(model="large-v2")
+        comp._model = MagicMock()
+        comp._model.transcribe.side_effect = lambda *_args, **_kwargs: {"text": "test transcription"}
+        source = ByteStream(data=b"audio", meta={"file_path": Path("audio.wav"), "tenant": "first"})
+        original_meta = source.meta.copy()
+
+        comp.run(sources=[source])
+
+        assert source.meta == original_meta
+
     def test_run_with_path(self):
         comp = LocalWhisperTranscriber(model="large-v2")
         comp._model = MagicMock()
@@ -179,7 +227,8 @@ class TestRun:
         bs.meta["file_path"] = path
         results = comp._transcribe(sources=[bs])
         expected = Document(
-            content="test transcription", meta={"audio_file": str(path), "other_metadata": ["other", "meta", "data"]}
+            content="test transcription",
+            meta={"file_path": str(path), "audio_file": str(path), "other_metadata": ["other", "meta", "data"]},
         )
         assert results == [expected]
 
