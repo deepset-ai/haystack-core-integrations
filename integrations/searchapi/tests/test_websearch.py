@@ -486,6 +486,51 @@ class TestSearchApiSearchAPI:
         assert documents[0].content == "Satya Nadella"
         assert links == []
 
+    def test_parse_response_organic_result_with_missing_fields(self) -> None:
+        response = Mock(
+            json=lambda: {
+                "organic_results": [
+                    {"title": "No snippet", "link": "https://example.com/a"},
+                    {"title": "Full", "snippet": "Has a snippet.", "link": "https://example.com/b"},
+                    {"snippet": "No title or link."},
+                ]
+            }
+        )
+        documents, links = SearchApiWebSearch._parse_response(response)
+        assert [doc.content for doc in documents] == ["", "Has a snippet.", "No title or link."]
+        assert links == ["https://example.com/a", "https://example.com/b"]
+
+    @pytest.mark.parametrize(
+        ("engine", "text_field"),
+        [
+            # https://www.searchapi.io/docs/youtube
+            ("youtube", "description"),
+            # https://www.searchapi.io/docs/google-videos
+            ("google_videos", "snippet"),
+        ],
+    )
+    def test_parse_response_videos(self, engine: str, text_field: str) -> None:
+        response = Mock(
+            json=lambda: {
+                "search_parameters": {"engine": engine, "q": "pgvector"},
+                "videos": [
+                    {
+                        "position": 1,
+                        "title": "pgvector in 10 minutes",
+                        "link": "https://www.youtube.com/watch?v=abc123",
+                        text_field: "Vector search inside Postgres.",
+                        "length": "10:02",
+                    },
+                    {"position": 2, "title": "No description", "link": "https://www.youtube.com/watch?v=def456"},
+                ],
+            }
+        )
+        documents, links = SearchApiWebSearch._parse_response(response)
+        assert [doc.meta["title"] for doc in documents] == ["pgvector in 10 minutes", "No description"]
+        assert documents[0].content == "Vector search inside Postgres."
+        assert documents[1].content == ""
+        assert links == ["https://www.youtube.com/watch?v=abc123", "https://www.youtube.com/watch?v=def456"]
+
     def test_parse_response_includes_google_ai_overview(self) -> None:
         response = Mock(
             json=lambda: {

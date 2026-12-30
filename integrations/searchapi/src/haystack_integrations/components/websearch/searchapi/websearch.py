@@ -43,6 +43,9 @@ class SearchApiWebSearch:
     With the default `google` engine, an AI overview included in the response becomes the first document, with
     `meta["type"] == "ai_answer"`, followed by the answer box, knowledge graph, organic results and answered
     related questions.
+
+    With `{"engine": "youtube"}` or `{"engine": "google_videos"}`, each video becomes a document with the video
+    description as content.
     """
 
     def __init__(
@@ -184,13 +187,27 @@ class SearchApiWebSearch:
         if any(key in json_result for key in ("text_blocks", "markdown", "reference_links")):
             return SearchApiWebSearch._parse_ai_answer(json_result)
 
-        # organic results are the main results from the search engine
-        organic_results = []
-        if "organic_results" in json_result:
-            for result in json_result["organic_results"]:
-                organic_results.append(
-                    Document.from_dict({"title": result["title"], "content": result["snippet"], "link": result["link"]})
-                )
+        # organic results are the main results from the search engine. Not every result carries a snippet,
+        # so missing fields default to empty strings instead of failing the whole search.
+        organic_results = [
+            Document.from_dict(
+                {"title": result.get("title", ""), "content": result.get("snippet", ""), "link": result.get("link", "")}
+            )
+            for result in json_result.get("organic_results", []) or []
+        ]
+
+        # the youtube and google_videos engines return their results under `videos` instead of `organic_results`;
+        # youtube describes a video with `description`, google_videos with `snippet`
+        videos = [
+            Document.from_dict(
+                {
+                    "title": result.get("title", ""),
+                    "content": result.get("description") or result.get("snippet", ""),
+                    "link": result.get("link", ""),
+                }
+            )
+            for result in json_result.get("videos", []) or []
+        ]
 
         # answer box has a direct answer to the query
         answer_box = []
@@ -249,9 +266,9 @@ class SearchApiWebSearch:
                     )
                 )
 
-        documents = ai_overview + answer_box + knowledge_graph + organic_results + related_questions
+        documents = ai_overview + answer_box + knowledge_graph + organic_results + videos + related_questions
 
-        links = [result["link"] for result in json_result.get("organic_results", [])]
+        links = [doc.meta["link"] for doc in organic_results + videos if doc.meta.get("link")]
         return documents, links
 
     @staticmethod
