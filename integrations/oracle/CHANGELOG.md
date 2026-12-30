@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/oracle-v1.0.3] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- Oracle - match documents with missing fields in NOT filters (#4569)
+
+
 ## [integrations/oracle-v1.0.2] - 2026-12-08
 
 ### 🐛 Bug Fixes
