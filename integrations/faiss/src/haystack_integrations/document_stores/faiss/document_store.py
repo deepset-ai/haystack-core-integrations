@@ -464,8 +464,7 @@ class FAISSDocumentStore:
         """
         docs_to_update = self.filter_documents(filters)
         for doc in docs_to_update:
-            doc.meta.update(meta)
-            # In this dict implementation, it's updated in place in memory.
+            self.documents[doc.id] = replace(doc, meta={**doc.meta, **meta})
         return len(docs_to_update)
 
     def get_metadata_fields_info(self) -> dict[str, dict[str, Any]]:
