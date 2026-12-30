@@ -157,7 +157,7 @@ class TestUnit:
         # check that the component calls the Anthropic API with the correct parameters
         _, kwargs = mock_chat_completion.call_args
         assert kwargs["max_tokens"] == 10
-        assert kwargs["temperature"] == 0.5
+        assert kwargs["extra_body"] == {"temperature": 0.5}
 
         # check that the component returns the correct response
         assert isinstance(response, dict)

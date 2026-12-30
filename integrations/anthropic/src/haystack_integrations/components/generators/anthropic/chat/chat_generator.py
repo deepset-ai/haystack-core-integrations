@@ -117,6 +117,9 @@ class AnthropicChatGenerator:
         "cache_control",
     ]
 
+    # Sampling parameters the API still accepts but the SDK no longer exposes as keyword arguments.
+    _SAMPLING_PARAMS: ClassVar[tuple[str, ...]] = ("temperature", "top_p", "top_k")
+
     SUPPORTED_MODELS: ClassVar[list[str]] = [
         "claude-fable-5-1",
         "claude-fable-5",
@@ -367,6 +370,12 @@ class AnthropicChatGenerator:
                 )
                 raise ValueError(msg)
             anthropic_tools.extend(self.anthropic_server_tools)
+
+        # anthropic 1.0 removed temperature, top_p and top_k from the messages.create() signature.
+        # Send them in extra_body instead, which puts them in the same JSON body on 0.x and 1.x+.
+        sampling = {key: generation_kwargs.pop(key) for key in self._SAMPLING_PARAMS if key in generation_kwargs}
+        if sampling:
+            generation_kwargs["extra_body"] = sampling
 
         return system_messages, non_system_messages, generation_kwargs, anthropic_tools
 
