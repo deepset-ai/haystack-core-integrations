@@ -5,6 +5,7 @@
 import logging
 import math
 from types import SimpleNamespace
+from typing import get_args, get_type_hints
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -42,6 +43,21 @@ from haystack_integrations.document_stores.qdrant.document_store import (
 
 @pytest.mark.asyncio
 class TestQdrantDocumentStoreAsyncUnit:
+    async def test_count_documents_by_filter_async_with_native_filter(
+        self, native_filter_case: tuple[list[Document], rest.Filter]
+    ) -> None:
+        documents, native = native_filter_case
+        filter_type = get_type_hints(QdrantDocumentStore.count_documents_by_filter_async)["filters"]
+        assert rest.Filter in get_args(filter_type)
+
+        store = QdrantDocumentStore(location=":memory:", embedding_dim=2, progress_bar=False)
+        try:
+            await store.write_documents_async(documents)
+            assert await store.count_documents_async() == 2
+            assert await store.count_documents_by_filter_async(filters=native) == 1
+        finally:
+            await store.close_async()
+
     @pytest.mark.parametrize("port", [6333, 7333])
     async def test_client_kwargs_are_forwarded_async(self, port):
         document_store = QdrantDocumentStore(

@@ -1072,12 +1072,13 @@ class QdrantDocumentStore:
             msg = f"Error when calling QdrantDocumentStore.delete_all_documents_async(): {e}"
             raise QdrantStoreError(msg) from e
 
-    def count_documents_by_filter(self, filters: dict[str, Any]) -> int:
+    def count_documents_by_filter(self, filters: dict[str, Any] | rest.Filter) -> int:
         """
         Returns the number of documents that match the provided filters.
 
-        :param filters: The filters to apply to count documents.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+        :param filters: A [Haystack filter dictionary](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            or a native `qdrant_client.models.Filter`.
+            For native filters, use payload paths such as `meta.tags` for document metadata.
 
         :returns: The number of documents that match the filters.
         :raises QdrantStoreError: Counting documents matching the filters fails.
@@ -1096,12 +1097,13 @@ class QdrantDocumentStore:
             msg = f"Error when calling QdrantDocumentStore.count_documents_by_filter(): {e}"
             raise QdrantStoreError(msg) from e
 
-    async def count_documents_by_filter_async(self, filters: dict[str, Any]) -> int:
+    async def count_documents_by_filter_async(self, filters: dict[str, Any] | rest.Filter) -> int:
         """
         Asynchronously returns the number of documents that match the provided filters.
 
-        :param filters: The filters to apply to select documents for counting.
-            For filter syntax, see [Haystack metadata filtering](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+        :param filters: A [Haystack filter dictionary](https://docs.haystack.deepset.ai/docs/metadata-filtering)
+            or a native `qdrant_client.models.Filter`.
+            For native filters, use payload paths such as `meta.tags` for document metadata.
 
         :returns:
             The number of documents that match the filters.
