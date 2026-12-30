@@ -179,7 +179,8 @@ class TestRun:
         bs.meta["file_path"] = path
         results = comp._transcribe(sources=[bs])
         expected = Document(
-            content="test transcription", meta={"audio_file": str(path), "other_metadata": ["other", "meta", "data"]}
+            content="test transcription",
+            meta={"file_path": str(path), "audio_file": str(path), "other_metadata": ["other", "meta", "data"]},
         )
         assert results == [expected]
 
@@ -194,6 +195,80 @@ class TestRun:
         audio_file = Path(results[0].meta["audio_file"])
         assert audio_file.exists()
         assert audio_file.read_bytes() == b"fake audio bytes"
+
+    def test_run_transcribes_bytestream_data_instead_of_file_path(self, tmp_path):
+        on_disk = tmp_path / "meeting.wav"
+        on_disk.write_bytes(b"other audio")
+        transcribed = []
+
+        def transcribe(path, **_):
+            transcribed.append((Path(path), Path(path).read_bytes()))
+            return {"text": "test transcription"}
+
+        comp = LocalWhisperTranscriber(model="large-v2")
+        comp._model = MagicMock()
+        comp._model.transcribe.side_effect = transcribe
+        sources = [
+            ByteStream(data=b"first", meta={"file_path": str(on_disk)}),
+            ByteStream(data=b"second", meta={"file_path": "not_on_disk.wav"}),
+        ]
+        documents = comp.run(sources=sources)["documents"]
+
+        assert [data for _, data in transcribed] == [b"first", b"second"]
+        assert [doc.meta["audio_file"] for doc in documents] == [str(on_disk), "not_on_disk.wav"]
+        # the temporary copies are removed, the caller's file is left untouched
+        assert not any(path.exists() for path, _ in transcribed)
+        assert on_disk.read_bytes() == b"other audio"
+
+    def test_run_removes_temporary_file_when_transcription_fails(self):
+        transcribed = []
+
+        def transcribe(path, **_):
+            transcribed.append(Path(path))
+            msg = "cannot decode audio"
+            raise RuntimeError(msg)
+
+        comp = LocalWhisperTranscriber(model="large-v2")
+        comp._model = MagicMock()
+        comp._model.transcribe.side_effect = transcribe
+        with pytest.raises(RuntimeError, match="cannot decode audio"):
+            comp.run(sources=[ByteStream(data=b"audio", meta={"file_path": "meeting.wav"})])
+
+        assert transcribed[0].name != "meeting.wav"
+        assert not transcribed[0].exists()
+
+    @pytest.mark.parametrize(
+        "sources",
+        [
+            ["meeting.wav", "meeting.wav"],
+            [
+                ByteStream(data=b"first", meta={"file_path": "meeting.wav"}),
+                ByteStream(data=b"second", meta={"file_path": "meeting.wav"}),
+            ],
+        ],
+        ids=["paths", "bytestreams"],
+    )
+    def test_run_returns_one_document_per_source_with_same_path(self, sources):
+        comp = LocalWhisperTranscriber(model="large-v2")
+        comp._model = MagicMock()
+        comp._model.transcribe.side_effect = [{"text": "first"}, {"text": "second"}]
+        documents = comp.run(sources=sources)["documents"]
+        assert [doc.content for doc in documents] == ["first", "second"]
+
+    def test_run_keeps_bytestream_meta(self):
+        comp = LocalWhisperTranscriber(model="large-v2")
+        comp._model = MagicMock()
+        comp._model.transcribe.return_value = {"text": "test transcription", "language": "en"}
+        source = ByteStream(data=b"audio", meta={"file_path": Path("meeting.wav"), "speaker": "Jane", "language": "?"})
+        documents = comp.run(sources=[source])["documents"]
+        assert documents[0].meta == {
+            "file_path": "meeting.wav",
+            "speaker": "Jane",
+            "audio_file": "meeting.wav",
+            "language": "en",
+        }
+        # the caller's ByteStream is left untouched
+        assert source.meta == {"file_path": Path("meeting.wav"), "speaker": "Jane", "language": "?"}
 
     def test_run_warms_up_model_when_not_loaded(self):
         # `run` loads the model on first use if `warm_up` was not called explicitly.

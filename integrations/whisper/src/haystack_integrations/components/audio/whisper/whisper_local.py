@@ -120,9 +120,10 @@ class LocalWhisperTranscriber:
 
         :returns: A dictionary with the following keys:
             - `documents`: A list of documents where each document is a transcribed audio file. The content of
-                the document is the transcription text, and the document's metadata contains the values returned by
-                the Whisper model, such as the alignment data and the path to the audio file used
-                for the transcription.
+                the document is the transcription text, and the document's metadata contains the metadata of the
+                `ByteStream`, if any, the values returned by the Whisper model, such as the alignment data, and
+                `audio_file`, the path to the audio file. For a `ByteStream`, `audio_file` is the `file_path` in its
+                metadata or, if missing, the temporary file its data was written to.
         """
         self.warm_up()
         assert self._model is not None  # noqa: S101
@@ -146,53 +147,49 @@ class LocalWhisperTranscriber:
         :returns:
             A list of Documents, one for each file.
         """
-        transcriptions = self._raw_transcribe(sources, **kwargs)
-        documents = []
-        for path, transcript in transcriptions.items():
-            content = transcript.pop("text")
-            doc = Document(content=content, meta={"audio_file": str(path), **transcript})
-            documents.append(doc)
-        return documents
-
-    def _get_path(self, source: str | Path | ByteStream) -> Path:
-        if isinstance(source, (Path, str)):
-            return Path(source)
-
-        potential_path = source.meta.get("file_path")
-        if potential_path is not None:
-            return Path(potential_path)
-        with tempfile.NamedTemporaryFile(delete=False) as fp:
-            path = Path(fp.name)
-            source.to_file(path)
-        return path
-
-    def _raw_transcribe(self, sources: list[str | Path | ByteStream], **kwargs: Any) -> dict[Path, Any]:
-        """
-        Transcribes the given audio files. Returns the output of the model, a dictionary, for each input file.
-
-        For the supported audio formats, languages, and other parameters, see the
-        [Whisper API documentation](https://platform.openai.com/docs/guides/speech-to-text) and the official Whisper
-        [github repo](https://github.com/openai/whisper).
-
-        :param sources:
-            A list of paths or binary streams to transcribe.
-        :returns:
-            A dictionary mapping 'file_path' to 'transcription'.
-        """
         self.warm_up()
         assert self._model is not None  # noqa: S101
 
         return_segments = kwargs.pop("return_segments", False)
-        transcriptions = {}
+        documents = []
 
         for source in sources:
-            path = self._get_path(source)
+            path, is_temporary = self._get_path(source)
+            meta: dict[str, Any] = {}
+            audio_file = str(path)
+            if isinstance(source, ByteStream):
+                meta = dict(source.meta)
+                if meta.get("file_path") is not None:
+                    meta["file_path"] = audio_file = str(meta["file_path"])
 
-            transcription = self._model.transcribe(str(path), **kwargs)
+            try:
+                transcript = self._model.transcribe(str(path), **kwargs)
+            finally:
+                if is_temporary:
+                    path.unlink(missing_ok=True)
 
             if not return_segments:
-                transcription.pop("segments", None)
+                transcript.pop("segments", None)
 
-            transcriptions[path] = transcription
+            content = transcript.pop("text")
+            documents.append(Document(content=content, meta={**meta, "audio_file": audio_file, **transcript}))
 
-        return transcriptions
+        return documents
+
+    @staticmethod
+    def _get_path(source: str | Path | ByteStream) -> tuple[Path, bool]:
+        """
+        Returns the path of the audio file to transcribe and whether it must be deleted after the transcription.
+
+        The data of a `ByteStream` is always written to a temporary file, because `file_path` in its metadata may not
+        exist on this machine or may have different content. The temporary file is only kept if there is no `file_path`,
+        since the document then refers to it in `audio_file`.
+        """
+        if isinstance(source, (Path, str)):
+            return Path(source), False
+
+        file_path = source.meta.get("file_path")
+        suffix = Path(file_path).suffix if file_path is not None else None
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as fp:
+            fp.write(source.data)
+        return Path(fp.name), file_path is not None
