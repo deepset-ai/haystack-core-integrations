@@ -44,7 +44,8 @@ def test_to_dict(_mock_opensearch_client):
                     "index": "default",
                     "mappings": {
                         "dynamic_templates": [
-                            {"strings": {"mapping": {"type": "keyword"}, "match_mapping_type": "string"}}
+                            {"strings": {"mapping": {"type": "keyword"}, "match_mapping_type": "string"}},
+                            {"integers": {"match_mapping_type": "long", "mapping": {"type": "long", "coerce": False}}},
                         ],
                         "properties": {
                             "content": {"type": "text"},

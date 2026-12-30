@@ -112,6 +112,9 @@ class ElasticsearchDocumentStore:
 
         :param hosts: List of hosts running the Elasticsearch client.
         :param custom_mapping: Custom mapping for the index. If not provided, a default mapping will be used.
+            With the default mapping, a metadata field whose first value is an integer only accepts whole numbers:
+            writing `4.5` or `"4"` to it raises a `DocumentStoreError`. To mix integers and floats in a field, map it
+            as `double` in a custom mapping.
         :param index: Name of index in Elasticsearch.
         :param api_key: A Secret object containing the API key for authenticating or base64-encoded with the
                         concatenated secret and id for authenticating with Elasticsearch (separated by “:”).
@@ -200,7 +203,15 @@ class ElasticsearchDocumentStore:
                                 "type": "keyword",
                             },
                         }
-                    }
+                    },
+                    {
+                        # By default, floats written to a `long` field are silently truncated in the index,
+                        # so filters return the wrong documents. Reject them instead.
+                        "integers": {
+                            "match_mapping_type": "long",
+                            "mapping": {"type": "long", "coerce": False},
+                        }
+                    },
                 ],
             }
             if self._sparse_vector_field:
@@ -744,6 +755,10 @@ class ElasticsearchDocumentStore:
             duplicate_errors_ids = []
             other_errors = []
             for error in errors:
+                # With the OVERWRITE policy, errors are reported under "index" instead of "create"
+                if "create" not in error:
+                    other_errors.append(error)
+                    continue
                 error_type = error["create"]["error"]["type"]
                 if policy == DuplicatePolicy.FAIL and error_type == "version_conflict_engine_exception":
                     duplicate_errors_ids.append(error["create"]["_id"])
@@ -835,6 +850,10 @@ class ElasticsearchDocumentStore:
             duplicate_errors_ids = []
             other_errors = []
             for error in errors:
+                # With the OVERWRITE policy, errors are reported under "index" instead of "create"
+                if "create" not in error:
+                    other_errors.append(error)
+                    continue
                 error_type = error["create"]["error"]["type"]
                 if policy == DuplicatePolicy.FAIL and error_type == "version_conflict_engine_exception":
                     duplicate_errors_ids.append(error["create"]["_id"])

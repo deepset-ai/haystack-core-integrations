@@ -53,6 +53,7 @@ def test_to_dict(_mock_opensearch_client):
                                     "match_mapping_type": "string",
                                 },
                             },
+                            {"integers": {"match_mapping_type": "long", "mapping": {"type": "long", "coerce": False}}},
                         ],
                         "properties": {
                             "content": {

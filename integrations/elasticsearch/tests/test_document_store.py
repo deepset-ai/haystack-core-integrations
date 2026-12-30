@@ -870,6 +870,33 @@ class TestDocumentStore(
     def test_user_agent_header(self, document_store: ElasticsearchDocumentStore):
         assert document_store.client._headers["user-agent"].startswith("haystack-py-ds/")
 
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.OVERWRITE], ids=["fail", "overwrite"])
+    def test_write_documents_float_in_integer_field(self, document_store: ElasticsearchDocumentStore, policy):
+        document_store.write_documents([Document(id="4", meta={"rating": 4})], refresh=True)
+
+        with pytest.raises(DocumentStoreError, match=r"4\.5 cannot be converted to Long without data loss"):
+            document_store.write_documents([Document(id="4.5", meta={"rating": 4.5})], policy=policy, refresh=True)
+
+        assert [doc.id for doc in document_store.filter_documents()] == ["4"]
+
+    def test_write_documents_numeric_string_in_integer_field(self, document_store: ElasticsearchDocumentStore):
+        document_store.write_documents([Document(id="int", meta={"rating": 4})], refresh=True)
+
+        with pytest.raises(DocumentStoreError, match="Long value passed as String"):
+            document_store.write_documents([Document(id="str", meta={"rating": "4"})], refresh=True)
+
+        assert [doc.id for doc in document_store.filter_documents()] == ["int"]
+
+    def test_filters_on_float_field_with_integers(self, document_store: ElasticsearchDocumentStore):
+        document_store.write_documents([Document(id=str(r), meta={"rating": r}) for r in (4.5, 4, 5)], refresh=True)
+
+        documents = document_store.filter_documents({"field": "meta.rating", "operator": ">", "value": 4})
+        assert {doc.id for doc in documents} == {"4.5", "5"}
+
+        filters = {"field": "meta.rating", "operator": "<=", "value": 4}
+        assert document_store.delete_by_filter(filters, refresh=True) == 1
+        assert {doc.id for doc in document_store.filter_documents()} == {"4.5", "5"}
+
     def test_write_documents(self, document_store: ElasticsearchDocumentStore):
         docs = [Document(id="1")]
         assert document_store.write_documents(docs) == 1

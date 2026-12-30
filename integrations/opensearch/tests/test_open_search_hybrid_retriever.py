@@ -47,7 +47,13 @@ class TestOpenSearchHybridRetriever:
                                 "content": {"type": "text"},
                             },
                             "dynamic_templates": [
-                                {"strings": {"match_mapping_type": "string", "mapping": {"type": "keyword"}}}
+                                {"strings": {"match_mapping_type": "string", "mapping": {"type": "keyword"}}},
+                                {
+                                    "integers": {
+                                        "match_mapping_type": "long",
+                                        "mapping": {"type": "long", "coerce": False},
+                                    }
+                                },
                             ],
                         },
                         "settings": {"index.knn": True},

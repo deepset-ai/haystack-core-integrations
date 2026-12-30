@@ -201,6 +201,18 @@ class TestDocumentStoreAsync(
         assert document_store._async_client is not None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.OVERWRITE], ids=["fail", "overwrite"])
+    async def test_write_documents_float_in_integer_field_async(self, document_store: OpenSearchDocumentStore, policy):
+        await document_store.write_documents_async([Document(id="4", meta={"rating": 4})], refresh=True)
+
+        with pytest.raises(DocumentStoreError, match=r"4\.5 cannot be converted to Long without data loss"):
+            await document_store.write_documents_async(
+                [Document(id="4.5", meta={"rating": 4.5})], policy=policy, refresh=True
+            )
+
+        assert [doc.id for doc in await document_store.filter_documents_async()] == ["4"]
+
+    @pytest.mark.asyncio
     async def test_write_documents_async(self, document_store: OpenSearchDocumentStore):
         docs = [Document(id="1")]
         assert await document_store.write_documents_async(docs) == 1
