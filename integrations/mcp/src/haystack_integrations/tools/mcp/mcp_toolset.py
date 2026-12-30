@@ -34,6 +34,7 @@ from .mcp_tool import (
     StdioServerInfo,
     StreamableHttpServerInfo,
     _MCPClientSessionManager,
+    _remove_state_parameters,
 )
 
 logger = logging.getLogger(__name__)
@@ -230,6 +231,7 @@ class MCPToolset(Toolset):
                              If False (default), defer connection to warm_up.
         :param inputs_from_state: Optional dictionary mapping tool names to their inputs_from_state config.
                                  Each config maps state keys to tool parameter names.
+                                 The LLM does not see the mapped parameters.
                                  Tool names should match available tools from the server; a warning is logged for
                                  unknown tools. Note: With Haystack >= 2.22.0, parameter names are validated;
                                  ValueError is raised for invalid parameters. With earlier versions, invalid
@@ -379,6 +381,8 @@ class MCPToolset(Toolset):
                     outputs_to_state=tool_outputs_to_state,
                     outputs_to_string=self.outputs_to_string.get(tool_info.name),
                 )
+                # Done after creating the Tool, which validates inputs_from_state against the full schema
+                _remove_state_parameters(parameters=tool.parameters, inputs_from_state=tool.inputs_from_state)
                 haystack_tools.append(tool)
 
             # Validate per-tool configs reference known tools
