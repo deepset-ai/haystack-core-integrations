@@ -174,59 +174,6 @@ class TestFAISSDocumentStoreUnit:
         assert deleted == 6
         assert [doc.id for doc in nested_meta_store.filter_documents()] == ["ana"]
 
-
-@pytest.mark.integration
-class TestFAISSDocumentStore(
-    CountDocumentsTest,
-    DeleteDocumentsTest,
-    FilterDocumentsTest,
-    UpdateByFilterTest,
-    DeleteAllTest,
-    DeleteByFilterTest,
-    CountDocumentsByFilterTest,
-    CountUniqueMetadataByFilterTest,
-    GetMetadataFieldsInfoTest,
-    GetMetadataFieldMinMaxTest,
-    GetMetadataFieldUniqueValuesTest,
-):
-    @pytest.fixture
-    def document_store(self, tmp_path):
-        return FAISSDocumentStore(index_path=str(tmp_path / "test_index"))
-
-    def test_write_documents(self, document_store):
-        doc = Document(content="test")
-        document_store.write_documents([doc])
-        assert document_store.count_documents() == 1
-        assert document_store.filter_documents()[0].id == doc.id
-
-    def test_persistence(self, tmp_path):
-        path = tmp_path / "persistent_index"
-        ds = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
-
-        doc = Document(content="test persistence", embedding=[0.1, 0.2, 0.3])
-        ds.write_documents([doc])
-        ds.save(path)
-
-        # Load in new instance
-        ds_loaded = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
-        assert ds_loaded.count_documents() == 1
-        assert ds_loaded.filter_documents()[0].content == "test persistence"
-        assert ds_loaded.filter_documents()[0].embedding == [0.1, 0.2, 0.3]
-
-    def test_persistence_no_embeddings(self, tmp_path):
-        path = tmp_path / "persistent_index_no_embed"
-        ds = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
-
-        doc = Document(content="test no embedding")
-        ds.write_documents([doc])
-        ds.save(path)
-
-        # Load in new instance
-        ds_loaded = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
-        assert ds_loaded.count_documents() == 1
-        assert ds_loaded.filter_documents()[0].content == "test no embedding"
-        assert ds_loaded.filter_documents()[0].embedding is None
-
     @pytest.mark.parametrize(
         ("index_path", "file_stem"),
         [
@@ -284,6 +231,59 @@ class TestFAISSDocumentStore(
     def test_no_warning_for_a_new_store(self, tmp_path, caplog):
         FAISSDocumentStore(index_path=str(tmp_path / "docs-v1.5"), embedding_dim=3)
         assert caplog.text == ""
+
+
+@pytest.mark.integration
+class TestFAISSDocumentStore(
+    CountDocumentsTest,
+    DeleteDocumentsTest,
+    FilterDocumentsTest,
+    UpdateByFilterTest,
+    DeleteAllTest,
+    DeleteByFilterTest,
+    CountDocumentsByFilterTest,
+    CountUniqueMetadataByFilterTest,
+    GetMetadataFieldsInfoTest,
+    GetMetadataFieldMinMaxTest,
+    GetMetadataFieldUniqueValuesTest,
+):
+    @pytest.fixture
+    def document_store(self, tmp_path):
+        return FAISSDocumentStore(index_path=str(tmp_path / "test_index"))
+
+    def test_write_documents(self, document_store):
+        doc = Document(content="test")
+        document_store.write_documents([doc])
+        assert document_store.count_documents() == 1
+        assert document_store.filter_documents()[0].id == doc.id
+
+    def test_persistence(self, tmp_path):
+        path = tmp_path / "persistent_index"
+        ds = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
+
+        doc = Document(content="test persistence", embedding=[0.1, 0.2, 0.3])
+        ds.write_documents([doc])
+        ds.save(path)
+
+        # Load in new instance
+        ds_loaded = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
+        assert ds_loaded.count_documents() == 1
+        assert ds_loaded.filter_documents()[0].content == "test persistence"
+        assert ds_loaded.filter_documents()[0].embedding == [0.1, 0.2, 0.3]
+
+    def test_persistence_no_embeddings(self, tmp_path):
+        path = tmp_path / "persistent_index_no_embed"
+        ds = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
+
+        doc = Document(content="test no embedding")
+        ds.write_documents([doc])
+        ds.save(path)
+
+        # Load in new instance
+        ds_loaded = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
+        assert ds_loaded.count_documents() == 1
+        assert ds_loaded.filter_documents()[0].content == "test no embedding"
+        assert ds_loaded.filter_documents()[0].embedding is None
 
     def test_load_missing_files(self, tmp_path):
         path = tmp_path / "missing_index"
