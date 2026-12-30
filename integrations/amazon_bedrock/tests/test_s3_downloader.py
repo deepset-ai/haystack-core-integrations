@@ -19,7 +19,6 @@ def mock_s3_storage():
     mock = MagicMock(spec=S3Storage)
 
     def fake_download(key, local_file_path: Path):
-        Path(local_file_path).parent.mkdir(parents=True, exist_ok=True)
         Path(local_file_path).write_bytes(b"content")
 
     mock.download.side_effect = fake_download
@@ -358,6 +357,16 @@ class TestS3Downloader:
 
         assert [doc.meta["file_path"] for doc in out["documents"]] == [str(root / "nested" / "dir" / "file.txt")]
         assert not (tmp_path / "escaped.txt").exists()
+
+    def test_run_creates_folders_of_nested_file_names(self, tmp_path, mock_s3_storage):
+        d = S3Downloader(file_root_path=str(tmp_path))
+        d._storage = mock_s3_storage
+
+        out = d.run(documents=[Document(meta={"file_name": "reports/2026/a.txt"})])
+
+        file_path = tmp_path / "reports" / "2026" / "a.txt"
+        assert [doc.meta["file_path"] for doc in out["documents"]] == [str(file_path)]
+        assert file_path.read_bytes() == b"content"
 
     def test_cleanup_cache_evicts_old_files(self, tmp_path, mock_s3_storage):
         d = S3Downloader(file_root_path=str(tmp_path), max_cache_size=1)

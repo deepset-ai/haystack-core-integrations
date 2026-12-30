@@ -254,6 +254,8 @@ class S3Downloader:
             # download to a temp path to prevent other downloaders running concurrently to see a partially-written file
             tmp_path = file_path.with_name(f"{file_path.name}.tmp-{uuid.uuid4().hex}")
             try:
+                # S3 keys often contain folders (e.g. "reports/2026/a.pdf"), which boto3 does not create locally
+                file_path.parent.mkdir(parents=True, exist_ok=True)
                 # we know that _storage is not None after warm_up() is called, but mypy does not know that
                 self._storage.download(key=s3_key, local_file_path=tmp_path)  # type: ignore[union-attr]
                 os.replace(tmp_path, file_path)
