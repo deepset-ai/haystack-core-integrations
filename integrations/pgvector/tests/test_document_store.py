@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from contextlib import nullcontext
+from decimal import Decimal
 from typing import Any
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -444,6 +445,13 @@ def test_process_min_max_result_raises_when_no_values(result):
         PgvectorDocumentStore._process_min_max_result("priority", result)
 
 
+def test_process_min_max_result_returns_int_and_float():
+    result = {"min_value": Decimal("4"), "max_value": Decimal("4.0")}
+    max_value, min_value = PgvectorDocumentStore._process_min_max_result("priority", result)
+    assert (type(min_value), min_value) == (int, 4)
+    assert (type(max_value), max_value) == (float, 4.0)
+
+
 def test_process_count_unique_metadata_result_returns_zero_dict_when_result_none():
     counts = PgvectorDocumentStore._process_count_unique_metadata_result(None, ["category", "language"])
     assert counts == {"category": 0, "language": 0}
@@ -758,6 +766,23 @@ def test_get_metadata_field_min_max(document_store: PgvectorDocumentStore):
     # "Ángel" or "Zebra" will be maximum depending on byte encoding
     assert min_max_name["min"] == "Alpha"  # 'A' comes first in ASCII
     assert min_max_name["max"] in ["Ángel", "Zebra"]  # Depends on UTF-8 byte encoding
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        ([4, 4.5], {"min": 4, "max": 4.5}),
+        ([1766450000000, 1766460000000], {"min": 1766450000000, "max": 1766460000000}),
+        ([0.1, 16777217.0], {"min": 0.1, "max": 16777217.0}),
+    ],
+    ids=["int_then_float", "beyond_32_bits", "double_precision"],
+)
+def test_get_metadata_field_min_max_any_json_number(
+    document_store: PgvectorDocumentStore, values: list[float], expected: dict[str, float]
+):
+    document_store.write_documents([Document(content=str(value), meta={"number": value}) for value in values])
+    assert document_store.get_metadata_field_min_max("meta.number") == expected
 
 
 @pytest.mark.integration
