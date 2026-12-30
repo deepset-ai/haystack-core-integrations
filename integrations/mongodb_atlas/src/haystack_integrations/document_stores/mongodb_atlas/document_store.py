@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import re
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from typing import Any, Literal, overload
 
@@ -15,7 +16,7 @@ from pymongo import AsyncMongoClient, InsertOne, MongoClient, ReplaceOne, Update
 from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.collection import Collection
 from pymongo.driver_info import DriverInfo
-from pymongo.errors import BulkWriteError
+from pymongo.errors import BulkWriteError, PyMongoError
 
 from haystack_integrations.document_stores.mongodb_atlas.filters import _normalize_filters
 
@@ -46,6 +47,9 @@ class MongoDBAtlasDocumentStore:
     for full-text search operations. The `vector_search_index` supports a chosen metric
     (e.g., cosine, dot product, or Euclidean), while the `full_text_search_index` enables efficient text-based searches.
     Both indexes can be created through the Atlas web UI.
+
+    Writing documents with `DuplicatePolicy.FAIL` (the default) relies on a unique index on the `id` field. If the
+    collection doesn't have one, the document store creates it on the first such write.
 
     For more details on MongoDB Atlas, see the official
     MongoDB Atlas [documentation](https://www.mongodb.com/docs/atlas/getting-started/).
@@ -261,6 +265,49 @@ class MongoDBAtlasDocumentStore:
         if self._collection_async is None:
             database = self._connection_async[self.database_name]
             self._collection_async = database[self.collection_name]
+
+    @staticmethod
+    def _has_unique_id_index(indexes: Iterable[Mapping[str, Any]]) -> bool:
+        """
+        Checks if one of the indexes enforces unique values of the `id` field.
+        """
+        return any(list(index["key"]) == ["id"] and index.get("unique", False) for index in indexes)
+
+    def _unique_id_index_error_message(self, error: PyMongoError) -> str:
+        return (
+            f"Could not create a unique index on the 'id' field of collection '{self.collection_name}', which "
+            "DuplicatePolicy.FAIL needs to detect duplicates. Remove documents with a duplicate or missing 'id' from "
+            "the collection, drop any non-unique index on 'id', and check that the user is allowed to create indexes. "
+            f"Alternatively, use DuplicatePolicy.OVERWRITE or DuplicatePolicy.SKIP. Error: {error}"
+        )
+
+    def _ensure_unique_id_index(self) -> None:
+        """
+        Creates a unique index on the `id` field if the collection doesn't have one.
+
+        :raises DocumentStoreError: If the index can't be created.
+        """
+        assert self._collection is not None
+        try:
+            # Look for an existing index first: creating one that exists under a different name is an error in MongoDB
+            if not self._has_unique_id_index(self._collection.list_indexes()):
+                self._collection.create_index("id", unique=True)
+        except PyMongoError as e:
+            raise DocumentStoreError(self._unique_id_index_error_message(e)) from e
+
+    async def _ensure_unique_id_index_async(self) -> None:
+        """
+        Asynchronously creates a unique index on the `id` field if the collection doesn't have one.
+
+        :raises DocumentStoreError: If the index can't be created.
+        """
+        assert self._collection_async is not None
+        try:
+            indexes = await self._collection_async.list_indexes()
+            if not self._has_unique_id_index(await indexes.to_list(length=None)):
+                await self._collection_async.create_index("id", unique=True)
+        except PyMongoError as e:
+            raise DocumentStoreError(self._unique_id_index_error_message(e)) from e
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -713,6 +760,8 @@ class MongoDBAtlasDocumentStore:
         :param policy: The duplicate policy to use when writing documents.
         :raises DuplicateDocumentError: If a document with the same ID already exists in the document store
              and the policy is set to DuplicatePolicy.FAIL (or not specified).
+        :raises DocumentStoreError: If the policy is DuplicatePolicy.FAIL (or not specified) and the unique index on
+             the `id` field can't be created, for example because the collection already contains duplicate IDs.
         :raises ValueError: If the documents are not of type Document.
         :returns: The number of documents written to the document store.
         """
@@ -735,6 +784,7 @@ class MongoDBAtlasDocumentStore:
             existing_documents = self._collection.count_documents({"id": {"$in": [doc.id for doc in documents]}})
             written_docs -= existing_documents
         elif policy == DuplicatePolicy.FAIL:
+            self._ensure_unique_id_index()
             operations = [InsertOne(doc) for doc in mongo_documents]
         else:
             operations = [ReplaceOne({"id": doc["id"]}, upsert=True, replacement=doc) for doc in mongo_documents]
@@ -757,6 +807,8 @@ class MongoDBAtlasDocumentStore:
         :param policy: The duplicate policy to use when writing documents.
         :raises DuplicateDocumentError: If a document with the same ID already exists in the document store
              and the policy is set to DuplicatePolicy.FAIL (or not specified).
+        :raises DocumentStoreError: If the policy is DuplicatePolicy.FAIL (or not specified) and the unique index on
+             the `id` field can't be created, for example because the collection already contains duplicate IDs.
         :raises ValueError: If the documents are not of type Document.
         :returns: The number of documents written to the document store.
         """
@@ -782,6 +834,7 @@ class MongoDBAtlasDocumentStore:
             )
             written_docs -= existing_documents
         elif policy == DuplicatePolicy.FAIL:
+            await self._ensure_unique_id_index_async()
             operations = [InsertOne(doc) for doc in mongo_documents]
         else:
             operations = [ReplaceOne({"id": doc["id"]}, upsert=True, replacement=doc) for doc in mongo_documents]

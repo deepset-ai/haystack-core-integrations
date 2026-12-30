@@ -24,8 +24,12 @@ from haystack.testing.document_store_async import (
     UpdateByFilterAsyncTest,
     WriteDocumentsAsyncTest,
 )
+from pymongo.errors import OperationFailure
 
 from haystack_integrations.document_stores.mongodb_atlas import MongoDBAtlasDocumentStore
+
+_ID_INDEX = {"name": "_id_", "key": {"_id": 1}}
+_UNIQUE_ID_INDEX = {"name": "my_index", "key": {"id": 1}, "unique": True}
 
 
 class TestEnsureConnectionSetupAsync:
@@ -47,6 +51,32 @@ class TestEnsureConnectionSetupAsync:
 
 
 class TestMongoDBDocumentStoreAsyncUnit:
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.NONE, DuplicatePolicy.FAIL])
+    async def test_write_documents_creates_unique_id_index(self, mocked_store_collection_async, policy):
+        store, collection = mocked_store_collection_async
+        collection.list_indexes.return_value.to_list.return_value = [_ID_INDEX]
+
+        await store.write_documents_async([Document(content="text")], policy)
+
+        collection.create_index.assert_called_once_with("id", unique=True)
+
+    async def test_write_documents_reuses_existing_unique_id_index(self, mocked_store_collection_async):
+        store, collection = mocked_store_collection_async
+        collection.list_indexes.return_value.to_list.return_value = [_ID_INDEX, _UNIQUE_ID_INDEX]
+
+        await store.write_documents_async([Document(content="text")], DuplicatePolicy.FAIL)
+
+        collection.create_index.assert_not_called()
+
+    async def test_write_documents_raises_when_unique_id_index_cannot_be_created(self, mocked_store_collection_async):
+        store, collection = mocked_store_collection_async
+        collection.create_index.side_effect = OperationFailure("E11000 duplicate key error")
+
+        with pytest.raises(DocumentStoreError, match="Could not create a unique index"):
+            await store.write_documents_async([Document(content="text")], DuplicatePolicy.FAIL)
+
+        collection.bulk_write.assert_not_called()
+
     async def test_get_metadata_fields_info(self, mocked_store_collection_async):
         store, collection = mocked_store_collection_async
         cursor = MagicMock()
@@ -170,6 +200,19 @@ class TestDocumentStoreAsync(
         assert await document_store.write_documents_async(docs) == 1
         with pytest.raises(DuplicateDocumentError):
             await document_store.write_documents_async(docs, DuplicatePolicy.FAIL)
+        assert await document_store.count_documents_async() == 1
+
+    async def test_write_documents_to_collection_with_duplicates_async(self, document_store, real_collection):
+        database_name, collection_name, client = real_collection
+        client[database_name][collection_name].insert_many([{"id": "1", "content": "a"}, {"id": "1", "content": "b"}])
+
+        with pytest.raises(DocumentStoreError, match="Could not create a unique index"):
+            await document_store.write_documents_async([Document(id="2", content="c")], DuplicatePolicy.FAIL)
+
+        assert await document_store.count_documents_async() == 2
+        assert (
+            await document_store.write_documents_async([Document(id="2", content="c")], DuplicatePolicy.OVERWRITE) == 1
+        )
 
     async def test_get_metadata_field_unique_values_distinct_types_async(
         self, document_store: MongoDBAtlasDocumentStore

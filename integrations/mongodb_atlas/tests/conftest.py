@@ -47,6 +47,9 @@ def mocked_store_collection_async():
         cursor = MagicMock()
         cursor.to_list = AsyncMock(return_value=[])
         collection.aggregate = AsyncMock(return_value=cursor)
+        collection.list_indexes = AsyncMock(return_value=cursor)
+        collection.create_index = AsyncMock()
+        collection.bulk_write = AsyncMock()
         client = mock_cls.return_value
         db = MagicMock()
         client.__getitem__.return_value = db
@@ -67,7 +70,6 @@ def real_collection():
     if collection_name in database.list_collection_names():
         database[collection_name].drop()
     database.create_collection(collection_name)
-    database[collection_name].create_index("id", unique=True)
     try:
         yield database_name, collection_name, client
     finally:
