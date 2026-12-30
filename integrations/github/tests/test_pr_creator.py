@@ -96,7 +96,7 @@ class TestGitHubPRCreator:
                 },
                 json={
                     "title": "Test PR",
-                    "body": "Test body",
+                    "body": "Test body\n\nFixes #456",
                     "head": "test_user:feature-branch",
                     "base": "main",
                     "draft": False,
@@ -104,6 +104,36 @@ class TestGitHubPRCreator:
                 },
                 timeout=10,
             )
+
+    @pytest.mark.parametrize(
+        "body, expected_body",
+        [
+            ("", "Fixes #456"),
+            ("Addresses issue #456", "Addresses issue #456\n\nFixes #456"),
+            ("Fixes #4567", "Fixes #4567\n\nFixes #456"),
+            ("Closes #456", "Closes #456"),
+            ("resolved: #456 and more", "resolved: #456 and more"),
+            ("Fixes https://github.com/owner/repo/issues/456", "Fixes https://github.com/owner/repo/issues/456"),
+        ],
+    )
+    @patch("requests.get")
+    @patch("requests.post")
+    def test_run_links_the_issue(self, mock_post, mock_get, body, expected_body, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+        mock_get.return_value.json.return_value = {"login": "test_user"}
+        mock_post.return_value.json.return_value = {"number": 123}
+
+        pr_creator = GitHubPRCreator()
+        with patch.object(pr_creator, "_check_fork_exists", return_value=True):
+            pr_creator.run(
+                issue_url="https://github.com/owner/repo/issues/456",
+                title="Test PR",
+                branch="feature-branch",
+                base="main",
+                body=body,
+            )
+
+        assert mock_post.call_args.kwargs["json"]["body"] == expected_body
 
     @patch("requests.get")
     @patch("requests.post")
