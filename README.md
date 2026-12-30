@@ -7,10 +7,10 @@
 | src/haystack\_integrations/components/retrievers/weaviate/bm25\_retriever.py      |       36 |        0 |        2 |        0 |    100% |           |
 | src/haystack\_integrations/components/retrievers/weaviate/embedding\_retriever.py |       51 |        0 |        8 |        0 |    100% |           |
 | src/haystack\_integrations/components/retrievers/weaviate/hybrid\_retriever.py    |       51 |        0 |        8 |        0 |    100% |           |
-| src/haystack\_integrations/document\_stores/weaviate/\_filters.py                 |      166 |        1 |       72 |        1 |     99% |       119 |
+| src/haystack\_integrations/document\_stores/weaviate/\_filters.py                 |      171 |        1 |       74 |        1 |     99% |       120 |
 | src/haystack\_integrations/document\_stores/weaviate/auth.py                      |       85 |        0 |        6 |        0 |    100% |           |
 | src/haystack\_integrations/document\_stores/weaviate/document\_store.py           |      687 |       41 |      226 |       15 |     94% |622, 672, 914-\>924, 925, 977-979, 987-989, 1160, 1189, 1207-1208, 1223-\>1205, 1262-\>1242, 1386, 1435-1441, 1503-1508, 1578-1579, 1598-1599, 1626, 1646-\>1649, 1655-1659, 1662-1665, 1673-1678 |
-| **TOTAL**                                                                         | **1076** |   **42** |  **322** |   **16** | **96%** |           |
+| **TOTAL**                                                                         | **1081** |   **42** |  **324** |   **16** | **96%** |           |
 
 
 ## Setup coverage badge
