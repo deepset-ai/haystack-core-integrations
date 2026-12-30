@@ -374,8 +374,8 @@ class TestDocumentStoreUnit:
                 [
                     {
                         "neighbors": [
-                            {"record": {"id": "a", "content": "A", "meta": {}}, "distance": 0.1},
-                            {"record": {"id": "b", "content": "B", "meta": {}}, "distance": 0.2},
+                            {"id": "a", "content": "A", "meta": {}, "distance": 0.1},
+                            {"id": "b", "content": "B", "meta": {}, "distance": 0.2},
                         ]
                     }
                 ],
@@ -397,12 +397,18 @@ class TestDocumentStoreUnit:
                 filters={"operator": "??", "field": "x", "value": 1},
             )
 
-    def test_embedding_retrieval_without_filter_returns_all(self, store):
-        store._command = MagicMock(
-            return_value=[{"neighbors": [{"record": {"id": "a", "content": "A"}, "distance": 0.1}]}]
-        )
+    @pytest.mark.parametrize(
+        "neighbor",
+        [
+            {"id": "a", "content": "A", "meta": {"k": "v"}, "distance": 0.1},
+            # ArcadeDB 26.8 and older also nest the fields under "record"
+            {"record": {"id": "a", "content": "A", "meta": {"k": "v"}}, "distance": 0.1},
+        ],
+    )
+    def test_embedding_retrieval_without_filter_returns_all(self, store, neighbor):
+        store._command = MagicMock(return_value=[{"neighbors": [neighbor]}])
         docs = store._embedding_retrieval([0.0] * 4)
-        assert [d.id for d in docs] == ["a"]
+        assert [(d.id, d.content, d.meta) for d in docs] == [("a", "A", {"k": "v"})]
 
     def test_close(self, store):
         store._session = Mock()
@@ -618,6 +624,29 @@ class TestArcadeDBDocumentStore(
         )
         assert len(results) <= 3
         assert results[0].score is not None
+
+    def test_embedding_retrieval_returns_the_stored_documents(self, document_store: ArcadeDBDocumentStore):
+        """Results carry the stored id, content and meta, and a filter keeps the matching ones."""
+        dim = document_store._embedding_dimension
+
+        def axis(i: int) -> list[float]:
+            return [1.0 if j == i else 0.0 for j in range(dim)]
+
+        docs = [
+            Document(
+                id=f"doc-{i}", content=f"Document number {i}", embedding=axis(i), meta={"group": ["even", "odd"][i % 2]}
+            )
+            for i in range(4)
+        ]
+        document_store.write_documents(docs)
+
+        results = document_store._embedding_retrieval(query_embedding=axis(1), top_k=1)
+        assert [(d.id, d.content, d.meta) for d in results] == [("doc-1", "Document number 1", {"group": "odd"})]
+
+        results = document_store._embedding_retrieval(
+            query_embedding=axis(1), top_k=4, filters={"field": "meta.group", "operator": "==", "value": "even"}
+        )
+        assert sorted(d.id for d in results) == ["doc-0", "doc-2"]
 
     def test_not_operator_multiple_conditions(self, document_store: ArcadeDBDocumentStore):
         document_store.write_documents(
