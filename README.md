@@ -4,8 +4,8 @@
 
 | Name                                                                             |    Stmts |     Miss |   Branch |   BrPart |   Cover |   Missing |
 |--------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
-| src/haystack\_integrations/components/generators/litellm/chat/chat\_generator.py |      131 |        1 |       38 |        3 |     98% |243-\>238, 266, 303-\>315 |
-| **TOTAL**                                                                        |  **131** |    **1** |   **38** |    **3** | **98%** |           |
+| src/haystack\_integrations/components/generators/litellm/chat/chat\_generator.py |      138 |        1 |       44 |        3 |     98% |256-\>251, 279, 316-\>328 |
+| **TOTAL**                                                                        |  **138** |    **1** |   **44** |    **3** | **98%** |           |
 
 
 ## Setup coverage badge
