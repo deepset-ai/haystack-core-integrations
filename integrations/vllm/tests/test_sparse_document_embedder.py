@@ -203,7 +203,7 @@ class TestRun:
         )
         doc = Document(content="hello", meta={"topic": "ML"})
         texts = embedder._prepare_texts_to_embed([doc])
-        assert texts == {doc.id: "[ML | hello]"}
+        assert texts == ["[ML | hello]"]
 
     def test_prepare_input_adds_extra_body(self):
         embedder = VLLMSparseDocumentEmbedder(model=MODEL, extra_parameters={"truncate_prompt_tokens": 256})
@@ -244,6 +244,128 @@ class TestRun:
         ]
         assert all(d.embedding is None for d in result["documents"])
         assert result["meta"] == {"model": "fake-model", "usage": {"prompt_tokens": 3, "total_tokens": 3}}
+
+    def test_run_rejects_response_with_wrong_number_of_embeddings(self):
+        embedder = VLLMSparseDocumentEmbedder(model=MODEL, progress_bar=False)
+        embedder._client = MagicMock()
+        embedder._client.embeddings.create.return_value = _fake_response([[0.1]])
+
+        with pytest.raises(ValueError, match="Expected 2 sparse embeddings, got 1"):
+            embedder.run([Document(content="first"), Document(content="second")])
+
+    @pytest.mark.asyncio
+    async def test_run_async_rejects_response_with_wrong_number_of_embeddings(self):
+        embedder = VLLMSparseDocumentEmbedder(model=MODEL, progress_bar=False)
+        embedder._async_client = MagicMock()
+        embedder._async_client.embeddings.create = AsyncMock(return_value=_fake_response([[0.1]]))
+
+        with pytest.raises(ValueError, match="Expected 2 sparse embeddings, got 1"):
+            await embedder.run_async([Document(content="first"), Document(content="second")])
+
+    def test_run_preserves_documents_with_duplicate_ids(self):
+        embedder = VLLMSparseDocumentEmbedder(model=MODEL, progress_bar=False)
+        embedder._client = MagicMock()
+        embedder._client.embeddings.create.return_value = _fake_response([[0.1, 0.0], [0.0, 0.2]])
+        documents = [Document(id="shared", content="first text"), Document(id="shared", content="second text")]
+
+        result = embedder.run(documents)
+
+        assert embedder._client.embeddings.create.call_args.kwargs["input"] == ["first text", "second text"]
+        assert [doc.sparse_embedding for doc in result["documents"]] == [
+            SparseEmbedding(indices=[0], values=[0.1]),
+            SparseEmbedding(indices=[1], values=[0.2]),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_run_async_preserves_documents_with_duplicate_ids(self):
+        embedder = VLLMSparseDocumentEmbedder(model=MODEL, progress_bar=False)
+        embedder._async_client = MagicMock()
+        embedder._async_client.embeddings.create = AsyncMock(return_value=_fake_response([[0.1, 0.0], [0.0, 0.2]]))
+        documents = [Document(id="shared", content="first text"), Document(id="shared", content="second text")]
+
+        result = await embedder.run_async(documents)
+
+        assert embedder._async_client.embeddings.create.call_args.kwargs["input"] == ["first text", "second text"]
+        assert [doc.sparse_embedding for doc in result["documents"]] == [
+            SparseEmbedding(indices=[0], values=[0.1]),
+            SparseEmbedding(indices=[1], values=[0.2]),
+        ]
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    @pytest.mark.asyncio
+    async def test_repeated_document_ids_across_successful_batches_keep_embeddings_aligned(self, use_async):
+        embedder = VLLMSparseDocumentEmbedder(model=MODEL, batch_size=1, progress_bar=False)
+        responses = [_fake_response([[0.1]]), _fake_response([[0.2]])]
+        documents = [Document(id="shared", content="first"), Document(id="shared", content="second")]
+
+        if use_async:
+            embedder._async_client = MagicMock()
+            create = embedder._async_client.embeddings.create = AsyncMock(side_effect=responses)
+            result = await embedder.run_async(documents)
+        else:
+            embedder._client = MagicMock()
+            create = embedder._client.embeddings.create
+            create.side_effect = responses
+            result = embedder.run(documents)
+
+        assert [call.kwargs["input"] for call in create.call_args_list] == [["first"], ["second"]]
+        assert [doc.sparse_embedding for doc in result["documents"]] == [
+            SparseEmbedding(indices=[0], values=[0.1]),
+            SparseEmbedding(indices=[0], values=[0.2]),
+        ]
+        assert all(doc.sparse_embedding is None for doc in documents)
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    @pytest.mark.asyncio
+    async def test_repeated_document_ids_across_batches_keep_embeddings_aligned(self, use_async):
+        embedder = VLLMSparseDocumentEmbedder(model=MODEL, batch_size=1, progress_bar=False)
+        responses = [_fake_response([[0.1]]), _api_error(), _fake_response([[0.3]])]
+        documents = [Document(id="shared", content=text) for text in ("first", "failed", "third")]
+
+        if use_async:
+            embedder._async_client = MagicMock()
+            create = embedder._async_client.embeddings.create = AsyncMock(side_effect=responses)
+            result = await embedder.run_async(documents)
+        else:
+            embedder._client = MagicMock()
+            create = embedder._client.embeddings.create
+            create.side_effect = responses
+            result = embedder.run(documents)
+
+        assert [call.kwargs["input"] for call in create.call_args_list] == [["first"], ["failed"], ["third"]]
+        assert [doc.sparse_embedding for doc in result["documents"]] == [
+            SparseEmbedding(indices=[0], values=[0.1]),
+            None,
+            SparseEmbedding(indices=[0], values=[0.3]),
+        ]
+        assert all(doc.sparse_embedding is None for doc in documents)
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    @pytest.mark.asyncio
+    async def test_failed_duplicate_id_keeps_its_existing_embedding(self, use_async):
+        existing_embedding = SparseEmbedding(indices=[4], values=[0.9])
+        embedder = VLLMSparseDocumentEmbedder(model=MODEL, batch_size=1, progress_bar=False)
+        documents = [
+            Document(id="shared", content="first", sparse_embedding=existing_embedding),
+            Document(id="shared", content="failed", sparse_embedding=existing_embedding),
+        ]
+
+        if use_async:
+            embedder._async_client = MagicMock()
+            create = embedder._async_client.embeddings.create = AsyncMock(
+                side_effect=[_fake_response([[0.1]]), _api_error()]
+            )
+            result = await embedder.run_async(documents)
+        else:
+            embedder._client = MagicMock()
+            create = embedder._client.embeddings.create
+            create.side_effect = [_fake_response([[0.1]]), _api_error()]
+            result = embedder.run(documents)
+
+        assert [call.kwargs["input"] for call in create.call_args_list] == [["first"], ["failed"]]
+        assert result["documents"][0].sparse_embedding == SparseEmbedding(indices=[0], values=[0.1])
+        assert result["documents"][1].sparse_embedding == existing_embedding
+        assert all(doc.sparse_embedding == existing_embedding for doc in documents)
 
     def test_run_continues_on_api_error(self):
         """raise_on_failure=False: failed batches are skipped, surviving docs keep their sparse embedding."""
