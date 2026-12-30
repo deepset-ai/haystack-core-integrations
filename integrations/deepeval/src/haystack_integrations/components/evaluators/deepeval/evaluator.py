@@ -181,7 +181,12 @@ class DeepEvalEvaluator:
 
     @staticmethod
     def _invoke_deepeval(test_cases: list[LLMTestCase], metric: BaseMetric) -> EvaluationResult:
-        return evaluate(test_cases=test_cases, metrics=[metric])
+        results = evaluate(test_cases=test_cases, metrics=[metric])
+        # In async mode (DeepEval's default) results come back in completion order.
+        # `TestResult.index` holds the position of the test case in the input list.
+        if all(result.index is not None for result in results.test_results):
+            results.test_results.sort(key=lambda result: cast(int, result.index))
+        return results
 
     @staticmethod
     async def _invoke_deepeval_async(
