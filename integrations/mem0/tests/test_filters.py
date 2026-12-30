@@ -45,6 +45,14 @@ class TestNormalizeFilters:
                 {"categories": {"in": ["ml", "nlp"]}},
             ),
             (
+                {"field": "categories", "operator": "not in", "value": ["spam", "test"]},
+                {"NOT": {"categories": {"in": ["spam", "test"]}}},
+            ),
+            (
+                {"field": "user_id", "operator": "not in", "value": "u1"},
+                {"NOT": {"user_id": {"in": ["u1"]}}},
+            ),
+            (
                 {"field": "categories", "operator": "contains", "value": "finance"},
                 {"categories": {"contains": "finance"}},
             ),

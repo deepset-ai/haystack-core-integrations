@@ -169,7 +169,8 @@ def _parse_comparison_condition(condition: dict[str, Any]) -> dict[str, Any]:
         "<": lambda f, v: {f: {"lt": v}},
         "<=": lambda f, v: {f: {"lte": v}},
         "in": lambda f, v: {f: {"in": v if isinstance(v, list) else [v]}},
-        "not in": lambda f, v: {f: {"ne": v}},
+        # Mem0 Platform has no "not in" operator; its docs recommend wrapping `in` in `NOT`.
+        "not in": lambda f, v: {"NOT": {f: {"in": v if isinstance(v, list) else [v]}}},
         "contains": lambda f, v: {f: {"contains": v}},
         "icontains": lambda f, v: {f: {"icontains": v}},
     }
