@@ -370,6 +370,22 @@ def test_to_document_handles_vector_variants():
     assert WeaviateDocumentStore._to_document(data_list_vec).embedding == [0.1, 0.2]
 
 
+@pytest.mark.parametrize(
+    ("date", "expected"),
+    [
+        (parser.isoparse("2024-03-10T10:00:00+05:00"), "2024-03-10T10:00:00+05:00"),
+        (parser.isoparse("9999-12-31T23:59:59-05:00"), "9999-12-31T23:59:59-05:00"),
+        (parser.isoparse("2024-03-10T10:00:00Z"), "2024-03-10T10:00:00Z"),
+        (parser.isoparse("2024-03-10T10:00:00.25Z"), "2024-03-10T10:00:00.250000Z"),
+        # The Weaviate client returns this datetime without a timezone for dates in year 0
+        (parser.isoparse("0001-01-01T00:00:00"), "0001-01-01T00:00:00Z"),
+    ],
+)
+def test_to_document_formats_dates(date, expected):
+    data = DataObject(properties={"_original_id": "1", "when": date}, vector=None)
+    assert WeaviateDocumentStore._to_document(data).meta["when"] == expected
+
+
 def test_delete_by_filter_wraps_errors():
     ds = WeaviateDocumentStore()
     collection = MagicMock()
@@ -938,6 +954,34 @@ class TestWeaviateDocumentStore(
                 and parser.isoparse(d.meta["date"]) >= parser.isoparse("1969-07-21T20:17:40Z")
             ],
         )
+
+    def test_dates_with_timezone_offsets(self, document_store):
+        docs = [
+            Document(content="A", meta={"date": "2024-03-10T10:00:00+05:00"}),  # 05:00 UTC
+            Document(content="B", meta={"date": "2024-03-10T07:00:00Z"}),
+        ]
+        document_store.write_documents(docs)
+        self.assert_documents_are_equal(document_store.filter_documents(), docs)
+
+        # Not parametrized: the fixture names the collection after the test, and brackets aren't valid there
+        for operator, expected in [(">", docs[1:]), (">=", docs), ("<", []), ("<=", docs[:1]), ("==", docs[:1])]:
+            filters = {"field": "meta.date", "operator": operator, "value": "2024-03-10T10:00:00+05:00"}
+            self.assert_documents_are_equal(document_store.filter_documents(filters), expected)
+
+    def test_dates_can_be_written_back(self, document_store):
+        docs = [
+            Document(content="fraction", meta={"date": "2024-03-10T10:00:00.250000-03:30"}),
+            Document(content="year 0", meta={"date": "0000-01-01T00:00:00Z"}),
+        ]
+        document_store.write_documents(docs)
+        read = document_store.filter_documents()
+        assert {d.content: d.meta["date"] for d in read} == {
+            "fraction": "2024-03-10T10:00:00.250000-03:30",
+            "year 0": "0001-01-01T00:00:00Z",
+        }
+
+        document_store.write_documents(read, policy=DuplicatePolicy.OVERWRITE)
+        self.assert_documents_are_equal(document_store.filter_documents(), read)
 
     def test_comparison_less_than_with_iso_date(self, document_store, filterable_docs):
         """
