@@ -43,6 +43,9 @@ _VECTOR_INDEX_NAME = "haystack_vector_index"
 def _doc_to_arango(doc: Document) -> dict[str, Any]:
     d = doc.to_dict(flatten=False)
     d["_key"] = d.pop("id")
+    # The sparse vector index skips documents without the attribute but rejects a null value
+    if d.get("embedding") is None:
+        d.pop("embedding", None)
     return d
 
 
@@ -142,6 +145,7 @@ class ArangoDocumentStore:
         requires the collection to already contain training documents with non-null embeddings,
         and `nLists` must be `<=` the number of such documents. We use `nLists=1`, which
         probes the single Voronoi cell (a full scan) and therefore returns exact, complete results.
+        The index is sparse: documents without an embedding are stored but left out of vector search.
 
         If a vector index already exists on the `embedding` field, its `metric` and `dimension`
         must match this store's configuration; otherwise a `ValueError` is raised, since an
@@ -157,7 +161,12 @@ class ArangoDocumentStore:
                 continue
             params = index.get("params") or {}
             if params.get("metric") == metric and params.get("dimension") == self.embedding_dimension:
-                return
+                if index.get("sparse") or index.get("name") != _VECTOR_INDEX_NAME:
+                    return
+                # Created by an earlier version without `sparse`, so documents without an embedding can't be
+                # written. Rebuild it as sparse.
+                col.delete_index(index["id"])
+                break
             msg = (
                 f"Collection '{self.collection_name}' already has a vector index on 'embedding' "
                 f"with metric={params.get('metric')!r} and dimension={params.get('dimension')}, "
@@ -166,11 +175,21 @@ class ArangoDocumentStore:
                 f"Use a different collection or set recreate_collection=True to rebuild it."
             )
             raise ValueError(msg)
+        # Documents written without an embedding used to be stored with `embedding: null`, which the index
+        # rejects. Remove the null attribute so the sparse index skips them instead of failing to build.
+        db = cast(StandardDatabase, self._db)
+        db.aql.execute(
+            "FOR d IN @@collection FILTER HAS(d, 'embedding') AND d.embedding == null "
+            "UPDATE d WITH {embedding: null} IN @@collection OPTIONS {keepNull: false}",
+            bind_vars={"@collection": self.collection_name},
+        )
         col.add_index(
             {
                 "type": "vector",
                 "name": _VECTOR_INDEX_NAME,
                 "fields": ["embedding"],
+                # Sparse, so documents without an embedding can be stored and are left out of vector search
+                "sparse": True,
                 "params": {
                     "metric": metric,
                     "dimension": self.embedding_dimension,

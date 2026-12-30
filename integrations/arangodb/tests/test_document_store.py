@@ -14,6 +14,7 @@ from haystack.testing.document_store import DocumentStoreBaseTests
 from haystack.utils import Secret
 
 from haystack_integrations.document_stores.arangodb import ArangoDocumentStore
+from haystack_integrations.document_stores.arangodb.document_store import _doc_to_arango
 from haystack_integrations.document_stores.arangodb.filters import _convert_filters
 
 _MODULE = "haystack_integrations.document_stores.arangodb.document_store"
@@ -375,6 +376,17 @@ class TestFilterFieldNameBinding:
         assert bind_vars == {"fk0": "a", "fv1": 1, "fk2": "b", "fv3": 2}
 
 
+class TestDocToArango:
+    def test_document_without_embedding_has_no_embedding_attribute(self):
+        record = _doc_to_arango(Document(id="1", content="text only"))
+        assert record["_key"] == "1"
+        assert "embedding" not in record
+
+    def test_document_with_embedding_keeps_it(self):
+        record = _doc_to_arango(Document(id="1", content="x", embedding=[0.1, 0.2, 0.3]))
+        assert record["embedding"] == [0.1, 0.2, 0.3]
+
+
 class TestArangoDocumentStoreVectorIndex:
     @staticmethod
     def _vector_index(metric: str = "cosine", dimension: int = 3) -> dict:
@@ -395,6 +407,10 @@ class TestArangoDocumentStoreVectorIndex:
         assert definition["type"] == "vector"
         assert definition["fields"] == ["embedding"]
         assert definition["params"] == {"metric": "cosine", "dimension": 3, "nLists": 1}
+        assert definition["sparse"] is True
+        cleanup_query = store._db.aql.execute.call_args[0][0]
+        assert "d.embedding == null" in cleanup_query
+        assert "keepNull: false" in cleanup_query
 
     def test_uses_metric_for_similarity_function(self):
         store = _make_store(similarity_function="dot_product")
@@ -406,9 +422,18 @@ class TestArangoDocumentStoreVectorIndex:
     def test_skips_when_compatible_index_exists(self):
         store = _make_store()
         _mock_db(store)
-        store._col.indexes.return_value = [self._vector_index(metric="cosine", dimension=3)]
+        store._col.indexes.return_value = [{**self._vector_index(metric="cosine", dimension=3), "sparse": True}]
         store._ensure_vector_index()
         store._col.add_index.assert_not_called()
+        store._col.delete_index.assert_not_called()
+
+    def test_rebuilds_non_sparse_index_from_earlier_version(self):
+        store = _make_store()
+        _mock_db(store)
+        store._col.indexes.return_value = [{**self._vector_index(), "id": "test_docs/1", "sparse": False}]
+        store._ensure_vector_index()
+        store._col.delete_index.assert_called_once_with("test_docs/1")
+        assert store._col.add_index.call_args[0][0]["sparse"] is True
 
     def test_ignores_vector_index_on_other_field(self):
         store = _make_store()
@@ -477,7 +502,9 @@ class TestArangoDocumentStoreEmbeddingRetrieval:
         docs = store._embedding_retrieval(query_embedding=[0.1, 0.2, 0.3], top_k=5)
         assert len(docs) == 1
         assert docs[0].score == pytest.approx(0.99)
-        mock_db.aql.execute.assert_called_once()
+        # One query clears stored null embeddings before the vector index is created, the other is the search
+        assert mock_db.aql.execute.call_count == 2
+        assert "APPROX_NEAR_COSINE" in mock_db.aql.execute.call_args[0][0]
 
     def test_embedding_retrieval_uses_cosine_by_default(self):
         store = _make_store()
@@ -539,6 +566,69 @@ class TestArangoDocumentStoreIntegration(DocumentStoreBaseTests):
     def test_write_documents(self, document_store):
         docs = [Document(content="doc1"), Document(content="doc2")]
         assert document_store.write_documents(docs) == 2
+
+    def test_embedding_retrieval_with_documents_without_embedding(self):
+        host, _ = _require_live_arango()
+        store = ArangoDocumentStore(
+            host=host,
+            database="haystack_test",
+            username=Secret.from_env_var("ARANGO_USERNAME", strict=False),
+            password=Secret.from_env_var("ARANGO_PASSWORD"),
+            collection_name="test_docs_without_embedding",
+            embedding_dimension=3,
+            recreate_collection=True,
+        )
+        try:
+            docs = [
+                Document(id="1", content="hello", meta={"topic": "ai"}, embedding=[0.1, 0.2, 0.3]),
+                Document(id="2", content="text only", meta={"topic": "ai"}),
+            ]
+            assert store.write_documents(docs) == 2
+
+            # Documents without an embedding are skipped by vector search, with and without filters
+            assert [d.id for d in store._embedding_retrieval(query_embedding=[0.1, 0.2, 0.3], top_k=5)] == ["1"]
+            filters = {"field": "meta.topic", "operator": "==", "value": "ai"}
+            hits = store._embedding_retrieval(query_embedding=[0.1, 0.2, 0.3], top_k=5, filters=filters)
+            assert [d.id for d in hits] == ["1"]
+
+            # Once the vector index exists, documents without an embedding can still be written
+            assert store.write_documents([Document(id="3", content="more text")]) == 1
+            assert store.count_documents() == 3
+            assert store.filter_documents({"field": "id", "operator": "==", "value": "3"})[0].embedding is None
+        finally:
+            with contextlib.suppress(Exception):
+                store._ensure_connected()
+                if store._db and store._db.has_collection(store.collection_name):
+                    store._db.delete_collection(store.collection_name)
+            store.close()
+
+    def test_embedding_retrieval_with_stored_null_embedding(self, document_store):
+        # Collections written by earlier versions store `embedding: null` for documents without one
+        document_store._ensure_connected()
+        document_store._col.insert_many(
+            [
+                {"_key": "1", "content": "hello", "meta": {}, "embedding": [0.1] * 768},
+                {"_key": "2", "content": "text only", "meta": {}, "embedding": None},
+            ]
+        )
+        hits = document_store._embedding_retrieval(query_embedding=[0.1] * 768, top_k=5)
+        assert [d.id for d in hits] == ["1"]
+        assert document_store.count_documents() == 2
+
+    def test_write_document_without_embedding_after_non_sparse_index(self, document_store):
+        # Collections indexed by earlier versions have a non-sparse vector index
+        document_store.write_documents([Document(id="1", content="hello", embedding=[0.1] * 768)])
+        document_store._col.add_index(
+            {
+                "type": "vector",
+                "name": "haystack_vector_index",
+                "fields": ["embedding"],
+                "params": {"metric": "cosine", "dimension": 768, "nLists": 1},
+            }
+        )
+        assert [d.id for d in document_store._embedding_retrieval(query_embedding=[0.1] * 768, top_k=5)] == ["1"]
+        assert document_store.write_documents([Document(id="2", content="text only")]) == 1
+        assert document_store.count_documents() == 2
 
     def test_close_and_reopen(self, document_store):
         assert document_store.count_documents() == 0
