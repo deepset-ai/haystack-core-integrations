@@ -72,6 +72,60 @@ class TestFAISSDocumentStoreUnit:
         assert ds.count_documents() == 0
         assert ds.index.ntotal == 0
 
+    def test_write_documents_rejects_wrong_embedding_dim_without_partial_write(self):
+        # An embedding model switched without updating `embedding_dim` used to leave the store with documents
+        # that were counted but missing from the index, and made a retry fail with DuplicateDocumentError
+        ds = FAISSDocumentStore(embedding_dim=4)
+        docs = [
+            Document(id="ok", content="ok", embedding=[0.1, 0.2, 0.3, 0.4]),
+            Document(id="short", content="short", embedding=[0.1, 0.2, 0.3]),
+        ]
+        with pytest.raises(ValueError, match=r"'short' has an embedding of dimension 3.*expects dimension 4"):
+            ds.write_documents(docs)
+        assert ds.count_documents() == 0
+        assert ds.index.ntotal == 0
+
+        assert ds.write_documents(docs[:1]) == 1
+        assert ds.index.ntotal == 1
+
+    def test_write_documents_overwrite_with_wrong_embedding_dim_keeps_existing_document(self):
+        ds = FAISSDocumentStore(embedding_dim=2)
+        ds.write_documents([Document(id="a", content="old", embedding=[0.0, 0.0])])
+        id_maps = (dict(ds.id_map), dict(ds.inverse_id_map))
+
+        with pytest.raises(ValueError, match="expects dimension 2"):
+            ds.write_documents(
+                [Document(id="a", content="new", embedding=[0.1, 0.1, 0.1])], policy=DuplicatePolicy.OVERWRITE
+            )
+
+        # The rejected overwrite leaves the original document, its vector and the ID mappings as they were
+        assert ds.count_documents() == 1
+        assert ds.index.ntotal == 1
+        results = ds.search([0.0, 0.0], top_k=1)
+        assert [(doc.id, doc.content) for doc in results] == [("a", "old")]
+        assert (dict(ds.id_map), dict(ds.inverse_id_map)) == id_maps
+
+    def test_write_documents_skip_policy_rejects_wrong_embedding_dim_before_writing(self):
+        ds = FAISSDocumentStore(embedding_dim=2)
+        ds.write_documents([Document(id="a", content="old", embedding=[0.0, 0.0])])
+
+        # A document that SKIP would not write is still validated: the batch is rejected as a whole
+        docs = [
+            Document(id="b", content="new", embedding=[1.0, 1.0]),
+            Document(id="a", content="skipped", embedding=[0.1, 0.1, 0.1]),
+        ]
+        with pytest.raises(ValueError, match="expects dimension 2"):
+            ds.write_documents(docs, policy=DuplicatePolicy.SKIP)
+        assert ds.count_documents() == 1
+        assert ds.index.ntotal == 1
+
+        # Valid input still skips the existing id and writes the new one
+        docs[1] = Document(id="a", content="skipped", embedding=[0.1, 0.1])
+        assert ds.write_documents(docs, policy=DuplicatePolicy.SKIP) == 1
+        assert ds.count_documents() == 2
+        assert ds.index.ntotal == 2
+        assert ds.filter_documents(filters={"field": "id", "operator": "==", "value": "a"})[0].content == "old"
+
     def test_write_documents_overwrite_duplicate_in_same_batch_leaves_no_orphan_vector(self):
         ds = FAISSDocumentStore(embedding_dim=2)
         docs = [

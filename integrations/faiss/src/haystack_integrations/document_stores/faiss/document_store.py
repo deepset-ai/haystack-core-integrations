@@ -179,6 +179,17 @@ class FAISSDocumentStore:
         if policy == DuplicatePolicy.NONE:
             policy = DuplicatePolicy.FAIL
 
+        # Reject embeddings the index cannot hold before anything is written. FAISS only fails inside
+        # `add_with_ids`, after the documents and ID maps were updated, which leaves documents without vectors.
+        index_dim = self._get_index_or_raise().d
+        for doc in documents:
+            if doc.embedding is not None and len(doc.embedding) != index_dim:
+                msg = (
+                    f"Document with id '{doc.id}' has an embedding of dimension {len(doc.embedding)}, "
+                    f"but the FAISS index expects dimension {index_dim}."
+                )
+                raise ValueError(msg)
+
         # Check for duplicates first if policy is FAIL, including IDs repeated within this batch,
         # so that a failing batch is rejected before anything is written
         if policy == DuplicatePolicy.FAIL:
