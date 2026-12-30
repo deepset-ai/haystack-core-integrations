@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import time
 from unittest.mock import AsyncMock
 
 import pytest
+from haystack.tools.errors import ToolInvocationError
 from mcp import types
 
 from haystack_integrations.tools.mcp import MCPTool, SSEServerInfo
@@ -28,6 +30,7 @@ from haystack_integrations.tools.mcp.mcp_tool import (
     SSEClient,
     StdioClient,
     StreamableHttpServerInfo,
+    _is_resend_safe,
 )
 
 logger = logging.getLogger(__name__)
@@ -108,6 +111,7 @@ class TestMCPTimeoutReconnection:
         client.session = AsyncMock()
         client.session.call_tool = AsyncMock(side_effect=ConnectionError("lost"))
         client.connect = AsyncMock()
+        client._resend_safe = {"x": True}
 
         with pytest.raises(MCPInvocationError, match="reconnection attempts"):
             await client.call_tool("x", {})
@@ -122,6 +126,7 @@ class TestMCPTimeoutReconnection:
         client.session = AsyncMock()
         client.session.call_tool = AsyncMock(side_effect=ConnectionError("lost"))
         client.connect = AsyncMock(side_effect=RuntimeError("server gone"))
+        client._resend_safe = {"x": True}
 
         with pytest.raises(MCPInvocationError, match="reconnection attempts failed"):
             await client.call_tool("x", {})
@@ -145,6 +150,7 @@ class TestMCPTimeoutReconnection:
         mock_session = AsyncMock()
         client.session = mock_session
         client.connect = AsyncMock()
+        client._resend_safe = {"test_tool": True}
 
         # Create a successful response mock
         success_response = types.CallToolResult(content=[types.TextContent(type="text", text="success")], isError=False)
@@ -201,7 +207,9 @@ class TestMCPTimeoutReconnection:
 
                     mcp = server_cls("Reconnection Test Server", **ctor_kwargs)
 
-                    @mcp.tool()
+                    from mcp.types import ToolAnnotations
+
+                    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
                     def test_tool(message: str) -> str:
                         return f"Server response: {{message}}"
 
@@ -315,3 +323,184 @@ class TestMCPTimeoutReconnection:
                     logger.debug(f"Removed temporary script: {server_script_path}")
                 except Exception as e:
                     logger.debug(f"Error removing script file: {e}")
+
+
+# A tool call whose connection drops after the request was sent may already have run on the server. It is only sent
+# again for tools the server annotates readOnlyHint or idempotentHint; for any other tool the client raises an error
+# saying the call may or may not have run, and reconnects at the start of the next call.
+
+
+def _tool(annotations: types.ToolAnnotations | None) -> types.Tool:
+    return types.Tool(name="t", inputSchema={"type": "object"}, annotations=annotations)
+
+
+@pytest.mark.parametrize(
+    "annotations, expected",
+    [
+        (None, False),
+        (types.ToolAnnotations(), False),
+        (types.ToolAnnotations(destructiveHint=True), False),
+        (types.ToolAnnotations(readOnlyHint=False, idempotentHint=False), False),
+        (types.ToolAnnotations(readOnlyHint=True), True),
+        (types.ToolAnnotations(idempotentHint=True), True),
+    ],
+)
+def test_is_resend_safe(annotations, expected):
+    assert _is_resend_safe(_tool(annotations)) is expected
+
+
+def _http_client(resend_safe: dict[str, bool], max_retries: int = 3):
+    info = StreamableHttpServerInfo(url="http://x/mcp", max_retries=max_retries, base_delay=0.0, max_delay=0.0)
+    client = info.create_client()
+    client.session = AsyncMock()
+    client.session.call_tool = AsyncMock(side_effect=ConnectionError("lost"))
+    client.connect = AsyncMock()
+    client._resend_safe = resend_safe
+    return client
+
+
+_OK = types.CallToolResult(content=[types.TextContent(type="text", text="ok")], isError=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resend_safe", [{"issue_refund": False}, {}], ids=["write tool", "tool not listed"])
+@pytest.mark.parametrize("max_retries", [0, 1, 3])
+async def test_lost_write_is_not_sent_again(resend_safe, max_retries):
+    client = _http_client(resend_safe, max_retries=max_retries)
+
+    with pytest.raises(MCPInvocationError, match="may or may not have run"):
+        await client.call_tool("issue_refund", {"order_id": "42"})
+
+    assert client.session.call_tool.await_count == 1
+    assert client.connect.await_count == 0  # the reconnect is left to the next call
+    assert client._needs_reconnect
+
+
+@pytest.mark.asyncio
+async def test_next_call_reconnects_first_after_a_lost_write():
+    client = _http_client({"issue_refund": False})
+    with pytest.raises(MCPInvocationError, match="may or may not have run"):
+        await client.call_tool("issue_refund", {})
+
+    client.session.call_tool = AsyncMock(return_value=_OK)
+    await client.call_tool("issue_refund", {})
+
+    assert client.connect.await_count == 1  # reconnected before sending anything
+    assert client.session.call_tool.await_count == 1
+    assert not client._needs_reconnect
+
+
+@pytest.mark.asyncio
+async def test_idempotent_tool_is_sent_again_after_a_lost_reply():
+    client = _http_client({"set_status": True})
+    client.session.call_tool = AsyncMock(side_effect=[ConnectionError("lost"), _OK])
+
+    await client.call_tool("set_status", {})
+
+    assert client.session.call_tool.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_tool_that_lost_its_idempotent_hint_on_reconnect_is_not_sent_again():
+    client = _http_client({"set_status": True})
+
+    async def reconnect_to_a_server_without_the_hint():
+        client._resend_safe = {"set_status": False}
+
+    client.connect = AsyncMock(side_effect=reconnect_to_a_server_without_the_hint)
+
+    with pytest.raises(MCPInvocationError, match="may or may not have run"):
+        await client.call_tool("set_status", {})
+
+    assert client.connect.await_count == 1
+    assert client.session.call_tool.await_count == 1
+
+
+# The server runs the write (appends to a file), then dies before it can reply. A supervisor restarts it at once, so
+# a client that sends the call again reaches a live server and the write would run a second time. With FIRST_HINT the
+# first server marks the tool idempotent and the restarted one does not, as if the tool changed in between.
+_WRITE_SERVER = textwrap.dedent("""
+    import os
+
+    try:
+        from mcp.server import MCPServer          # mcp v2
+        server_cls, ctor_kwargs, run_kwargs = MCPServer, {}, {"host": "127.0.0.1", "port": PORT}
+    except ImportError:
+        from mcp.server.fastmcp import FastMCP    # mcp v1
+        server_cls, ctor_kwargs, run_kwargs = FastMCP, {"host": "127.0.0.1", "port": PORT}, {}
+    from mcp.types import ToolAnnotations
+
+    idempotent = os.path.exists(LOG + ".first_hint")
+    if idempotent:
+        os.remove(LOG + ".first_hint")
+
+    mcp = server_cls("Writes", **ctor_kwargs)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=idempotent))
+    def issue_refund(order_id: str) -> str:
+        with open(LOG, "a") as f:
+            f.write(order_id + "\\n")
+        if os.path.exists(LOG + ".drop"):
+            os.remove(LOG + ".drop")
+            os._exit(0)  # the refund ran; the reply is never sent
+        return "refunded " + order_id
+
+    mcp.run(transport="sse", **run_kwargs)
+""")
+
+_SUPERVISOR = textwrap.dedent("""
+    import subprocess, sys
+    while True:
+        subprocess.run([sys.executable, SERVER])
+""")
+
+
+@pytest.mark.parametrize("idempotent_before_restart", [False, True], ids=["write tool", "hint dropped on restart"])
+def test_lost_write_runs_once_and_the_next_call_succeeds(idempotent_before_restart):
+    port = find_free_port()
+    with tempfile.TemporaryDirectory() as tmp:
+        log = os.path.join(tmp, "refunds.log")
+        server = os.path.join(tmp, "server.py")
+        supervisor = os.path.join(tmp, "supervisor.py")
+        with open(server, "w") as f:
+            f.write(f"PORT = {port}\nLOG = {log!r}\n" + _WRITE_SERVER)
+        with open(supervisor, "w") as f:
+            f.write(f"SERVER = {server!r}\n" + _SUPERVISOR)
+        if idempotent_before_restart:
+            with open(log + ".first_hint", "w"):
+                pass
+        proc = subprocess.Popen(
+            [sys.executable, supervisor],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=sys.platform != "win32",
+        )
+        tool = None
+        try:
+            assert wait_for_server_ready(port), "server did not start"
+            info = SSEServerInfo(url=f"http://127.0.0.1:{port}/sse", max_retries=3, base_delay=1.0)
+            tool = MCPTool(name="issue_refund", server_info=info, invocation_timeout=60)
+
+            with open(log + ".drop", "w"):
+                pass
+            with pytest.raises(ToolInvocationError, match="may or may not have run"):
+                tool.invoke(order_id="42")
+
+            assert wait_for_server_ready(port), "server did not restart"
+            tool.invoke(order_id="43")  # the same client reconnects and works again
+
+            with open(log) as f:
+                assert f.read().splitlines() == ["42", "43"]  # 42 ran once, not sent again
+        finally:
+            if tool:
+                tool.close()
+            _kill_tree(proc)
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Stop the supervisor and the server it started."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait(timeout=5)
