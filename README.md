@@ -6,7 +6,7 @@
 |-------------------------------------------------------------------------------------------- | -------: | -------: | -------: | -------: | ------: | --------: |
 | src/haystack\_integrations/components/generators/anthropic/chat/chat\_generator.py          |      227 |        5 |       96 |        7 |     96% |268, 334, 385-386, 479-\>483, 554-\>529, 565-\>569, 571-\>573, 574 |
 | src/haystack\_integrations/components/generators/anthropic/chat/foundry\_chat\_generator.py |       69 |        3 |       20 |        4 |     92% |205, 210, 271-\>273, 274 |
-| src/haystack\_integrations/components/generators/anthropic/chat/utils.py                    |      302 |       22 |      184 |       21 |     90% |92-\>82, 99, 101, 104-\>82, 207-\>218, 216-217, 288-292, 305-\>298, 309-313, 314-\>307, 324-325, 329, 337, 357-\>356, 398-\>403, 403-\>406, 465-466, 472-473, 542, 615, 632-633 |
+| src/haystack\_integrations/components/generators/anthropic/chat/utils.py                    |      302 |       22 |      184 |       21 |     90% |92-\>82, 99, 101, 104-\>82, 207-\>218, 216-217, 288-292, 305-\>298, 309-313, 314-\>307, 324-325, 329, 337, 357-\>356, 398-\>403, 403-\>406, 465-466, 472-473, 543, 616, 633-634 |
 | src/haystack\_integrations/components/generators/anthropic/chat/vertex\_chat\_generator.py  |       53 |        0 |       10 |        1 |     98% | 225-\>228 |
 | src/haystack\_integrations/token\_counters/anthropic/token\_counter.py                      |       49 |        4 |       16 |        3 |     89% |69, 71, 93-94 |
 | **TOTAL**                                                                                   |  **700** |   **34** |  **326** |   **36** | **92%** |           |
