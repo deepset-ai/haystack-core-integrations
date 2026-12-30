@@ -711,7 +711,9 @@ class ArcadeDBDocumentStore:
 
         documents = []
         for neighbor in neighbors:
-            record = neighbor.get("record", {})
+            # The record's fields sit next to "distance". ArcadeDB 26.8 also nested them under "record",
+            # 26.12 no longer does.
+            record = neighbor.get("record") or neighbor
             distance = neighbor.get("distance", 0.0)
             score = 1.0 - distance
 
