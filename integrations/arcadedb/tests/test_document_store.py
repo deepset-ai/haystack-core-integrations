@@ -25,9 +25,8 @@ from haystack.testing.document_store import (
 
 from haystack_integrations.document_stores.arcadedb import ArcadeDBDocumentStore
 from haystack_integrations.document_stores.arcadedb.document_store import (
-    _map_literal,
-    _map_literal_base,
     _sql_str,
+    _to_json_types,
 )
 
 ARCADEDB_URL = os.getenv("ARCADEDB_URL", "http://localhost:2480")
@@ -55,35 +54,20 @@ class TestSqlHelpers:
             ("it's", "'it\\'s'"),
             ("a\\b", "'a\\\\b'"),
             ("", "''"),
+            ("a\r\nb", "'a\\r\\nb'"),
         ],
     )
     def test_sql_str(self, value, expected):
         assert _sql_str(value) == expected
 
-    @pytest.mark.parametrize(
-        "value,expected",
-        [
-            ("hello", "'hello'"),
-            (True, "true"),
-            (False, "false"),
-            (42, 42),
-            (1.5, 1.5),
-            (None, "NULL"),
-            ([1, 2, 3], [1, 2, 3]),
-        ],
-    )
-    def test_map_literal_base_known_types(self, value, expected):
-        assert _map_literal_base(value) == expected
-
-    def test_map_literal_base_fallback_to_str(self):
-        date = dt.date(2024, 1, 2)
-        assert _map_literal_base(date) == "'2024-01-02'"
-
-    def test_map_literal_empty_dict(self):
-        assert _map_literal({}) == "{}"
-
-    def test_map_literal_pairs(self):
-        assert _map_literal({"a": 1, "b": "x"}) == '{"a": 1, "b": \'x\'}'
+    def test_to_json_types(self):
+        meta = {"date": dt.date(2024, 1, 2), "nested": {"dates": [dt.date(2024, 1, 2)]}, "n": 1, "none": None}
+        assert _to_json_types(meta) == {
+            "date": "2024-01-02",
+            "nested": {"dates": ["2024-01-02"]},
+            "n": 1,
+            "none": None,
+        }
 
 
 class TestStaticHelpers:
@@ -287,6 +271,12 @@ class TestDocumentStoreUnit:
         )
         assert written == 1
         assert store._command.call_count == 2
+
+    def test_write_documents_sends_values_as_params(self, store):
+        store._command = MagicMock(return_value=[])
+        meta = {"a": {"b": 1}}
+        store.write_documents([Document(id="x", content="l1\nl2", embedding=[0.1] * 4, meta=meta)])
+        assert store._command.call_args.kwargs["positional_params"] == ["x", "l1\nl2", [0.1] * 4, meta]
 
     def test_write_documents_skip_returns_existing(self, store):
         store._command = MagicMock(return_value=[{"id": "x"}])
@@ -736,6 +726,35 @@ class TestArcadeDBDocumentStore(
 
         assert found == expected
         assert total == len(expected)
+
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.SKIP, DuplicatePolicy.OVERWRITE])
+    @pytest.mark.parametrize("text", ["line 1\nline 2", "line 1\r\nline 2", "it's C:\\new\n"])
+    def test_write_documents_multiline_text(self, document_store: ArcadeDBDocumentStore, text, policy):
+        doc = Document(id=text, content=text, meta={"note": text})
+        assert document_store.write_documents([doc], policy=policy) == 1
+
+        by_content = document_store.filter_documents({"field": "content", "operator": "==", "value": text})
+        self.assert_documents_are_equal(by_content, [doc])
+
+        document_store.delete_documents([text])
+        assert document_store.count_documents() == 0
+
+    @pytest.mark.parametrize(
+        "meta",
+        [
+            {"author": {"name": "Ada", "tags": ["x", None], "active": True}},
+            {"empty": {}},
+            {'quo"te': 1},
+            {"back\\slash": 1},
+            {'a": 1, "b': 2},
+        ],
+    )
+    def test_metadata_is_stored_unchanged(self, document_store: ArcadeDBDocumentStore, meta):
+        document_store.write_documents([Document(id="1", content="x", meta=meta)])
+        assert document_store.filter_documents()[0].meta == meta
+
+        document_store.update_by_filter({"field": "id", "operator": "==", "value": "1"}, {"new": meta})
+        assert document_store.filter_documents()[0].meta == {**meta, "new": meta}
 
     def test_write_documents_none_embedding_is_zero_padded(self, document_store: ArcadeDBDocumentStore):
         """Documents written without an embedding get a zero vector of the correct dimension."""
