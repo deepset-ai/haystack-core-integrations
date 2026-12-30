@@ -174,6 +174,64 @@ class TestFAISSDocumentStoreUnit:
         assert deleted == 6
         assert [doc.id for doc in nested_meta_store.filter_documents()] == ["ana"]
 
+    @pytest.mark.parametrize(
+        ("index_path", "file_stem"),
+        [
+            ("index", "index"),
+            ("index.faiss", "index"),
+            ("index.json", "index"),
+            ("nomic-embed-text-v1.5", "nomic-embed-text-v1.5"),
+            ("nomic-embed-text-v1.5.faiss", "nomic-embed-text-v1.5"),
+        ],
+    )
+    def test_save_file_names(self, tmp_path, index_path, file_stem):
+        path = tmp_path / index_path
+        ds = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
+        ds.write_documents([Document(content="test", embedding=[0.1, 0.2, 0.3])])
+        ds.save(path)
+
+        assert {file.name for file in tmp_path.iterdir()} == {f"{file_stem}.faiss", f"{file_stem}.json"}
+        assert FAISSDocumentStore(index_path=str(path), embedding_dim=3).count_documents() == 1
+
+    def test_index_paths_that_differ_after_a_dot_are_separate_stores(self, tmp_path):
+        path_v1 = tmp_path / "nomic-embed-text-v1"
+        path_v1_5 = tmp_path / "nomic-embed-text-v1.5"
+
+        ds_v1 = FAISSDocumentStore(index_path=str(path_v1), embedding_dim=3)
+        ds_v1.write_documents([Document(content="v1", embedding=[0.1, 0.2, 0.3])])
+        ds_v1.save(path_v1)
+
+        ds_v1_5 = FAISSDocumentStore(index_path=str(path_v1_5), embedding_dim=3)
+        assert ds_v1_5.count_documents() == 0
+        ds_v1_5.write_documents([Document(content="v1.5", embedding=[0.4, 0.5, 0.6])])
+        ds_v1_5.save(path_v1_5)
+
+        for path, content in [(path_v1, "v1"), (path_v1_5, "v1.5")]:
+            loaded = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
+            assert [doc.content for doc in loaded.filter_documents()] == [content]
+
+    def test_warns_when_only_a_file_with_the_shortened_name_exists(self, tmp_path, caplog):
+        # Earlier versions saved `docs-v1.5` as `docs-v1.faiss` and `docs-v1.json`
+        old_ds = FAISSDocumentStore(embedding_dim=3)
+        old_ds.write_documents([Document(content="old", embedding=[0.1, 0.2, 0.3])])
+        old_ds.save(tmp_path / "docs-v1")
+
+        path = tmp_path / "docs-v1.5"
+        ds = FAISSDocumentStore(index_path=str(path), embedding_dim=3)
+        assert ds.count_documents() == 0
+        assert "docs-v1.5.faiss" in caplog.text
+        assert "docs-v1.faiss" in caplog.text
+
+        # No warning once the store has its own files
+        ds.save(path)
+        caplog.clear()
+        FAISSDocumentStore(index_path=str(path), embedding_dim=3)
+        assert caplog.text == ""
+
+    def test_no_warning_for_a_new_store(self, tmp_path, caplog):
+        FAISSDocumentStore(index_path=str(tmp_path / "docs-v1.5"), embedding_dim=3)
+        assert caplog.text == ""
+
 
 @pytest.mark.integration
 class TestFAISSDocumentStore(
