@@ -574,6 +574,42 @@ class TestAmazonBedrockChatGeneratorUtils:
             ],
         }
 
+    def test_format_messages_makes_document_names_unique(self):
+        def pdf(filename: str | None) -> FileContent:
+            return FileContent(
+                base64_data=base64.b64encode(b"doc").decode(), mime_type="application/pdf", filename=filename
+            )
+
+        tool_call = ToolCall(id="123", tool_name="file_retriever", arguments={})
+        messages = [
+            ChatMessage.from_user(content_parts=["Compare these", pdf("report.pdf"), pdf(None), pdf(None)]),
+            ChatMessage.from_assistant("Done"),
+            # sanitized to the same name as "report.pdf"
+            ChatMessage.from_user(content_parts=["And this one", pdf("rep_ort.pdf"), pdf("report (2).pdf")]),
+            ChatMessage.from_assistant(tool_calls=[tool_call]),
+            ChatMessage.from_tool(tool_result=[TextContent("Found it"), pdf("report.pdf")], origin=tool_call),
+        ]
+
+        def document_names(formatted_messages: list[dict]) -> list[str]:
+            blocks = [block for message in formatted_messages for block in message["content"]]
+            nested = [content for block in blocks for content in block.get("toolResult", {}).get("content", [block])]
+            return [content["document"]["name"] for content in nested if "document" in content]
+
+        _, formatted_messages = _format_messages(messages)
+
+        assert document_names(formatted_messages) == [
+            "report",
+            "filename",
+            "filename (2)",
+            "report (2)",
+            "report (2) (2)",
+            "report (3)",
+        ]
+
+        # the names of earlier documents don't depend on later messages, so cached prefixes stay valid
+        _, formatted_first_message = _format_messages(messages[:1])
+        assert formatted_first_message == formatted_messages[:1]
+
     def test_format_tool_result_message_with_unsupported_list_item_raises(self):
         message = ChatMessage.from_tool(
             tool_result=[TextContent("This is supported"), 256],
