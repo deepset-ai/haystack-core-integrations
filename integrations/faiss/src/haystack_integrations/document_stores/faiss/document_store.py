@@ -34,6 +34,19 @@ def _dedup_key(value: Any) -> Any:
     return (type(value), value)
 
 
+def _get_file_paths(index_path: str | Path) -> tuple[Path, Path]:
+    """
+    Return the paths of the `.faiss` and `.json` files that belong to `index_path`.
+
+    Only a `.faiss` or `.json` ending is replaced. Any other text after a dot is part of the name, so that
+    `docs-v1.5` and `docs-v1.6` do not share the same files.
+    """
+    path = Path(index_path)
+    if path.suffix.lower() in (".faiss", ".json"):
+        path = path.with_suffix("")
+    return path.with_name(f"{path.name}.faiss"), path.with_name(f"{path.name}.json")
+
+
 class FAISSDocumentStore:
     """
     A Document Store using FAISS for vector search and a simple JSON file for metadata storage.
@@ -52,6 +65,8 @@ class FAISSDocumentStore:
         Initializes the FAISSDocumentStore.
 
         :param index_path: Path to save/load the index and documents. If None, the store is in-memory only.
+            The `.faiss` and `.json` extensions are added to this path, e.g. `docs-v1.5` is stored in
+            `docs-v1.5.faiss` and `docs-v1.5.json`.
         :param index_string: The FAISS index factory string. Default is "Flat".
         :param embedding_dim: The dimension of the embeddings. Default is 768.
         :raises DocumentStoreError: If the FAISS index cannot be initialized.
@@ -69,10 +84,26 @@ class FAISSDocumentStore:
 
         # Initialize FAISS index
         self.index: faiss.Index | None = None
-        if self.index_path and Path(self.index_path).with_suffix(".faiss").exists():
+        if self.index_path and _get_file_paths(self.index_path)[0].exists():
             self.load(self.index_path)
         else:
+            if self.index_path:
+                self._warn_if_shortened_name_exists(self.index_path)
             self._create_new_index()
+
+    @staticmethod
+    def _warn_if_shortened_name_exists(index_path: str) -> None:
+        """Warn if there is no index at `index_path`, but one with the name that earlier versions gave it."""
+        faiss_path, _ = _get_file_paths(index_path)
+        old_faiss_path = Path(index_path).with_suffix(".faiss")
+        if old_faiss_path != faiss_path and old_faiss_path.exists():
+            logger.warning(
+                "No index found at '{faiss_path}', so the store starts empty. Earlier versions dropped the text after "
+                "the last dot of `index_path` and used '{old_faiss_path}', which exists. If it belongs to this store, "
+                "rename it and its `.json` file to the new name.",
+                faiss_path=faiss_path,
+                old_faiss_path=old_faiss_path,
+            )
 
     def _create_new_index(self) -> None:
         """Creates a new FAISS index."""
@@ -596,8 +627,8 @@ class FAISSDocumentStore:
 
         :raises DocumentStoreError: If the FAISS index is unexpectedly unavailable.
         """
-        path = Path(index_path)
-        faiss.write_index(self._get_index_or_raise(), str(path.with_suffix(".faiss")))
+        faiss_path, json_path = _get_file_paths(index_path)
+        faiss.write_index(self._get_index_or_raise(), str(faiss_path))
 
         # Save documents and ID mapping
         data = {
@@ -607,7 +638,7 @@ class FAISSDocumentStore:
             "next_id": self._next_id,
         }
 
-        with open(path.with_suffix(".json"), "w", encoding="utf-8") as f:
+        with open(json_path, "w", encoding="utf-8") as f:
             json.dump(data, f)
 
     def load(self, index_path: str | Path) -> None:
@@ -616,14 +647,14 @@ class FAISSDocumentStore:
 
         :raises ValueError: If the `.faiss` file does not exist.
         """
-        path = Path(index_path)
-        if not path.with_suffix(".faiss").exists():
-            msg = f"File not found: {path.with_suffix('.faiss')}"
+        faiss_path, json_path = _get_file_paths(index_path)
+        if not faiss_path.exists():
+            msg = f"File not found: {faiss_path}"
             raise ValueError(msg)
 
-        self.index = faiss.read_index(str(path.with_suffix(".faiss")))
+        self.index = faiss.read_index(str(faiss_path))
 
-        with open(path.with_suffix(".json"), encoding="utf-8") as f:
+        with open(json_path, encoding="utf-8") as f:
             data = json.load(f)
 
         self.documents = {doc_dict["id"]: Document.from_dict(doc_dict) for doc_dict in data["documents"]}
