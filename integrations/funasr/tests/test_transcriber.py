@@ -224,6 +224,24 @@ class TestFunASRTranscriberRun:
         assert result["documents"][0].meta["idx"] == 0
         assert result["documents"][1].meta["idx"] == 1
 
+    def test_run_bytestream_keeps_metadata(self):
+        t = _make_transcriber()
+        _inject_mock_model(t, [{"text": "Hi"}])
+        source = ByteStream(data=b"x", mime_type="audio/wav", meta={"file_path": "/data/a.wav", "tenant": "acme"})
+
+        result = t.run(sources=[source])
+
+        assert result["documents"][0].meta == {"file_path": "a.wav", "tenant": "acme"}
+
+    def test_run_bytestream_user_meta_takes_precedence(self):
+        t = _make_transcriber()
+        _inject_mock_model(t, [{"text": "Hi"}])
+        source = ByteStream(data=b"x", mime_type="audio/wav", meta={"tenant": "acme"})
+
+        result = t.run(sources=[source], meta={"tenant": "other"})
+
+        assert result["documents"][0].meta["tenant"] == "other"
+
     def test_run_store_full_path(self, tmp_path):
         t = _make_transcriber(store_full_path=True)
         audio = tmp_path / "test.wav"
