@@ -6,7 +6,7 @@ from cohere.core import ApiError
 from haystack import Pipeline
 from haystack.components.agents import Agent
 from haystack.components.generators.utils import print_streaming_chunk
-from haystack.dataclasses import ChatMessage, ChatRole, ImageContent, ToolCall
+from haystack.dataclasses import ChatMessage, ChatRole, ImageContent, ReasoningContent, ToolCall
 from haystack.dataclasses.streaming_chunk import StreamingChunk
 from haystack.tools import Tool, Toolset
 from haystack.utils import Secret
@@ -684,6 +684,70 @@ class TestRun:
         _, kwargs = client.chat.call_args
         assert "tools" not in kwargs
 
+    @patch("haystack_integrations.components.generators.cohere.chat.chat_generator.ClientV2")
+    def test_run_with_reasoning(self, mock_client_cls):
+        generator = CohereChatGenerator(model="command-a-reasoning-08-2025", api_key=Secret.from_token("test-api-key"))
+
+        thinking_content = MagicMock()
+        thinking_content.type = "thinking"
+        thinking_content.thinking = "The area of a circle is pi * r^2, so pi * 49 is about 153.94."
+        text_content = MagicMock()
+        text_content.type = "text"
+        text_content.text = "The area is about 153.94 square units."
+
+        mock_response = MagicMock()
+        mock_response.message.content = [thinking_content, text_content]
+        mock_response.message.tool_calls = None
+        mock_response.finish_reason = "COMPLETE"
+        mock_response.usage = None
+
+        client = mock_client_cls.return_value
+        client.chat.return_value = mock_response
+
+        reply = generator.run([ChatMessage.from_user("What is the area of a circle with radius 7?")])["replies"][0]
+
+        assert reply.reasoning == ReasoningContent(
+            reasoning_text="The area of a circle is pi * r^2, so pi * 49 is about 153.94."
+        )
+        assert reply.text == "The area is about 153.94 square units."
+
+    @patch("haystack_integrations.components.generators.cohere.chat.chat_generator.ClientV2")
+    def test_run_with_reasoning_and_tool_calls(self, mock_client_cls):
+        weather_tool = Tool(
+            name="weather",
+            description="Get the weather in a city",
+            parameters={"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
+            function=weather,
+        )
+        generator = CohereChatGenerator(
+            model="command-a-reasoning-08-2025", api_key=Secret.from_token("test-api-key"), tools=[weather_tool]
+        )
+
+        thinking_content = MagicMock()
+        thinking_content.type = "thinking"
+        thinking_content.thinking = "I should call the weather tool for Paris."
+        tool_call = MagicMock()
+        tool_call.id = "call_123"
+        tool_call.function.name = "weather"
+        tool_call.function.arguments = '{"city": "Paris"}'
+
+        mock_response = MagicMock()
+        mock_response.message.content = [thinking_content]
+        mock_response.message.tool_calls = [tool_call]
+        mock_response.message.tool_plan = "I'll check the weather in Paris."
+        mock_response.finish_reason = "TOOL_CALL"
+        mock_response.usage = None
+
+        client = mock_client_cls.return_value
+        client.chat.return_value = mock_response
+
+        reply = generator.run([ChatMessage.from_user("What's the weather like in Paris?")])["replies"][0]
+
+        assert reply.reasoning == ReasoningContent(reasoning_text="I should call the weather tool for Paris.")
+        assert reply.tool_calls == [ToolCall(id="call_123", tool_name="weather", arguments={"city": "Paris"})]
+        assert reply.text == "I'll check the weather in Paris."
+        assert reply.meta["finish_reason"] == "tool_calls"
+
 
 @pytest.mark.skipif(
     not os.environ.get("COHERE_API_KEY", None) and not os.environ.get("CO_API_KEY", None),
@@ -925,6 +989,33 @@ class TestCohereChatGeneratorInference:
         assert len(results["replies"]) == 1
         assert isinstance(results["replies"][0], ChatMessage)
         assert len(results["replies"][0].text) > 0
+
+    def test_live_run_with_reasoning(self):
+        component = CohereChatGenerator(
+            model="command-a-reasoning-08-2025",
+            generation_kwargs={"thinking": {"type": "enabled", "token_budget": 1000}},
+        )
+        results = component.run([ChatMessage.from_user("What is the area of a circle with radius 7?")])
+
+        reply = results["replies"][0]
+        assert reply.reasoning is not None
+        assert reply.reasoning.reasoning_text
+        assert "153" in reply.text
+
+    def test_live_run_streaming_with_reasoning(self):
+        chunks: list[StreamingChunk] = []
+        component = CohereChatGenerator(
+            model="command-a-reasoning-08-2025",
+            generation_kwargs={"thinking": {"type": "enabled", "token_budget": 1000}},
+            streaming_callback=chunks.append,
+        )
+        results = component.run([ChatMessage.from_user("What is the area of a circle with radius 7?")])
+
+        reply = results["replies"][0]
+        assert any(chunk.reasoning for chunk in chunks)
+        assert reply.reasoning is not None
+        assert reply.reasoning.reasoning_text
+        assert "153" in reply.text
 
     def test_live_run_with_mixed_tools(self):
         """

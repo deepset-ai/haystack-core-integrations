@@ -5,7 +5,7 @@ from typing import Any, ClassVar, Literal, get_args
 
 from haystack import component, default_from_dict, default_to_dict, logging
 from haystack.components.generators.utils import _convert_streaming_chunks_to_chat_message, _normalize_messages
-from haystack.dataclasses import ChatMessage, ComponentInfo, ImageContent, TextContent, ToolCall
+from haystack.dataclasses import ChatMessage, ComponentInfo, ImageContent, ReasoningContent, TextContent, ToolCall
 from haystack.dataclasses.streaming_chunk import (
     FinishReason,
     StreamingCallbackT,
@@ -159,6 +159,7 @@ def _parse_response(chat_response: ChatResponse, model: str) -> ChatMessage:
     Extracts and organizes various response components including:
     - Text content
     - Tool calls
+    - Reasoning content
     - Usage statistics
     - Citations
     - Metadata
@@ -167,12 +168,15 @@ def _parse_response(chat_response: ChatResponse, model: str) -> ChatMessage:
     :param model: The name of the model that generated the response.
     :return: A Haystack ChatMessage containing the formatted response.
     """
-    # Extract text content from the response
+    # Extract text and reasoning content from the response
     text_content = ""
+    reasoning_content = None
     if chat_response.message.content:
         for content_item in chat_response.message.content:
             if content_item.type == "text":
                 text_content = content_item.text
+            elif content_item.type == "thinking" and content_item.thinking:
+                reasoning_content = ReasoningContent(reasoning_text=content_item.thinking)
 
     # Extract tool calls if present in the response
     tool_calls = None
@@ -203,7 +207,9 @@ def _parse_response(chat_response: ChatResponse, model: str) -> ChatMessage:
             "completion_tokens": chat_response.usage.billed_units.output_tokens,
         }
 
-    message = ChatMessage.from_assistant(text=text_content, tool_calls=tool_calls, meta=base_meta)
+    message = ChatMessage.from_assistant(
+        text=text_content, tool_calls=tool_calls, reasoning=reasoning_content, meta=base_meta
+    )
     return message
 
 
@@ -237,11 +243,18 @@ def _convert_cohere_chunk_to_streaming_chunk(
     start = False
     finish_reason = None
     tool_calls = None
+    reasoning = None
     meta: dict[str, Any] = {"model": model}
 
     if chunk.type == "content-delta" and chunk.delta and chunk.delta.message:
-        if chunk.delta.message and chunk.delta.message.content and chunk.delta.message.content.text is not None:
-            content = chunk.delta.message.content.text
+        delta_content = chunk.delta.message.content
+        if delta_content:
+            # A StreamingChunk can carry only one of content, tool_calls or reasoning.
+            # Cohere sends thinking and text in separate content blocks, so at most one is set per delta.
+            if delta_content.thinking is not None:
+                reasoning = ReasoningContent(reasoning_text=delta_content.thinking)
+            elif delta_content.text is not None:
+                content = delta_content.text
         # If the previous chunk is a content-start chunk, we set start to True for the first content-delta chunk
         if previous_original_chunks and previous_original_chunks[-1].type == "content-start":
             start = True
@@ -317,6 +330,7 @@ def _convert_cohere_chunk_to_streaming_chunk(
         component_info=component_info,
         index=index,
         tool_calls=tool_calls,
+        reasoning=reasoning,
         start=start,
         finish_reason=finish_reason,
         meta=meta,
@@ -420,6 +434,12 @@ class CohereChatGenerator:
     initializing or running the component. Any parameter that works with
      `cohere.ClientV2.chat` will work here too.
     For details, see [Cohere API](https://docs.cohere.com/reference/chat).
+
+    Reasoning models such as `command-a-reasoning-08-2025` return their thinking in the reply's
+    `reasoning` field, also when streaming. Reasoning is on by default for these models; to turn it off or
+    cap it, pass `generation_kwargs={"thinking": {"type": "disabled"}}` or
+    `generation_kwargs={"thinking": {"type": "enabled", "token_budget": 1000}}`.
+    For details, see [Cohere reasoning](https://docs.cohere.com/docs/reasoning).
 
     Below is an example of how to use the component:
 
