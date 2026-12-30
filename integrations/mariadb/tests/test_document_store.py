@@ -285,6 +285,19 @@ class TestDocumentStore(
         with pytest.raises(DuplicateDocumentError):
             document_store.write_documents(docs, DuplicatePolicy.FAIL)
 
+    def test_integer_filter_on_fractional_metadata(self, document_store):
+        docs = [Document(content=str(price), meta={"price": price}) for price in (3, 3.2, 3.99, 4)]
+        document_store.write_documents(docs)
+
+        def prices(operator, value):
+            matches = document_store.filter_documents({"field": "meta.price", "operator": operator, "value": value})
+            return {doc.meta["price"] for doc in matches}
+
+        assert prices(">", 3) == {3.2, 3.99, 4}
+        assert prices("==", 3) == {3}
+        assert prices("in", [3, 3.2]) == prices("in", [3.2, 3]) == {3, 3.2}
+        assert prices("not in", [3]) == {3.2, 3.99, 4}
+
     def test_write_with_blob(self, document_store):
         blob = ByteStream(data=b"binary content", meta={"type": "test"}, mime_type="text/plain")
         doc = Document(id="blob-doc", blob=blob)
