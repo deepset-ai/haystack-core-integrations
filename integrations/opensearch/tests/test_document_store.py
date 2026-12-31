@@ -35,7 +35,10 @@ def test_to_dict(_mock_opensearch_client):
             "hosts": "some hosts",
             "index": "default",
             "mappings": {
-                "dynamic_templates": [{"strings": {"mapping": {"type": "keyword"}, "match_mapping_type": "string"}}],
+                "dynamic_templates": [
+                    {"strings": {"mapping": {"type": "keyword"}, "match_mapping_type": "string"}},
+                    {"integers": {"match_mapping_type": "long", "mapping": {"type": "long", "coerce": False}}},
+                ],
                 "properties": {
                     "content": {"type": "text"},
                     "multivector_embedding": {"type": "object", "enabled": False},
@@ -108,7 +111,8 @@ def test_from_dict(_mock_opensearch_client):
                     "match_mapping_type": "string",
                     "mapping": {"type": "keyword"},
                 }
-            }
+            },
+            {"integers": {"match_mapping_type": "long", "mapping": {"type": "long", "coerce": False}}},
         ],
     }
     assert document_store._settings == {"index.knn": True}
@@ -792,6 +796,42 @@ class TestDocumentStore(
 
         assert document_store.count_documents() == 0
         assert document_store._client is not None
+
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.OVERWRITE], ids=["fail", "overwrite"])
+    def test_write_documents_float_in_integer_field(self, document_store: OpenSearchDocumentStore, policy):
+        document_store.write_documents([Document(id="4", meta={"rating": 4})], refresh=True)
+
+        with pytest.raises(DocumentStoreError, match=r"4\.5 cannot be converted to Long without data loss"):
+            document_store.write_documents([Document(id="4.5", meta={"rating": 4.5})], policy=policy, refresh=True)
+
+        assert [doc.id for doc in document_store.filter_documents()] == ["4"]
+
+    def test_write_documents_numeric_string_in_integer_field(self, document_store: OpenSearchDocumentStore):
+        document_store.write_documents([Document(id="int", meta={"rating": 4})], refresh=True)
+
+        with pytest.raises(DocumentStoreError, match="Long value passed as String"):
+            document_store.write_documents([Document(id="str", meta={"rating": "4"})], refresh=True)
+
+        assert [doc.id for doc in document_store.filter_documents()] == ["int"]
+
+    def test_filters_on_float_field_with_integers(self, document_store: OpenSearchDocumentStore):
+        document_store.write_documents([Document(id=str(r), meta={"rating": r}) for r in (4.5, 4, 5)], refresh=True)
+
+        documents = document_store.filter_documents({"field": "meta.rating", "operator": ">", "value": 4})
+        assert {doc.id for doc in documents} == {"4.5", "5"}
+
+        filters = {"field": "meta.rating", "operator": "<=", "value": 4}
+        assert document_store.delete_by_filter(filters, refresh=True) == 1
+        assert {doc.id for doc in document_store.filter_documents()} == {"4.5", "5"}
+
+    def test_update_by_filter_float_in_integer_field(self, document_store: OpenSearchDocumentStore):
+        document_store.write_documents([Document(id="4", meta={"rating": 4})], refresh=True)
+
+        filters = {"field": "meta.rating", "operator": "==", "value": 4}
+        with pytest.raises(DocumentStoreError, match=r"4\.5 cannot be converted to Long without data loss"):
+            document_store.update_by_filter(filters, meta={"rating": 4.5}, refresh=True)
+
+        assert [doc.meta["rating"] for doc in document_store.filter_documents()] == [4]
 
     def test_write_documents(self, document_store: OpenSearchDocumentStore):
         docs = [Document(id="1")]

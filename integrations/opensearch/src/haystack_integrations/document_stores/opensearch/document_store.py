@@ -126,6 +126,9 @@ class OpenSearchDocumentStore:
             for more information. Defaults to None
         :param mappings: The mapping of how the documents are stored and indexed. Please see the [official OpenSearch docs](https://opensearch.org/docs/latest/field-types/)
             for more information. If None, it uses the embedding_dim and method arguments to create default mappings.
+            With the default mappings, a metadata field whose first value is an integer only accepts whole numbers:
+            writing `4.5` or `"4"` to it raises a `DocumentStoreError`. To mix integers and floats in a field, map it
+            as `double` in custom mappings.
             Defaults to None
         :param settings: The settings of the index to be created. Please see the [official OpenSearch docs](https://opensearch.org/docs/latest/search-plugins/knn/knn-index/#index-settings)
             for more information. Defaults to `{"index.knn": True}`.
@@ -195,7 +198,15 @@ class OpenSearchDocumentStore:
                         "match_mapping_type": "string",
                         "mapping": {"type": "keyword"},
                     }
-                }
+                },
+                {
+                    # By default, floats written to a `long` field are silently truncated in the index,
+                    # so filters return the wrong documents. Reject them instead.
+                    "integers": {
+                        "match_mapping_type": "long",
+                        "mapping": {"type": "long", "coerce": False},
+                    }
+                },
             ],
         }
         if self._multivector_embedding_dim is not None:
@@ -1027,6 +1038,7 @@ class OpenSearchDocumentStore:
         :param refresh: If True, OpenSearch refreshes all shards involved in the update by query after the request
             completes. If False, no refresh is performed. For more details, see the
             [OpenSearch update_by_query refresh documentation](https://opensearch.org/docs/latest/api-reference/document-apis/update-by-query/).
+        :raises DocumentStoreError: If the update fails, for example because a value doesn't fit the type of its field.
         :returns: The number of documents updated.
         """
         self._ensure_initialized()
@@ -1063,6 +1075,7 @@ class OpenSearchDocumentStore:
         :param refresh: If True, OpenSearch refreshes all shards involved in the update by query after the request
             completes. If False, no refresh is performed. For more details, see the
             [OpenSearch update_by_query refresh documentation](https://opensearch.org/docs/latest/api-reference/document-apis/update-by-query/).
+        :raises DocumentStoreError: If the update fails, for example because a value doesn't fit the type of its field.
         :returns: The number of documents updated.
         """
         await self._ensure_initialized_async()

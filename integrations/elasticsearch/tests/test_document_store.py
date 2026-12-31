@@ -356,6 +356,32 @@ async def test_write_documents_async_bulk_omits_pipeline_when_not_configured(
     assert "pipeline" not in mock_async_bulk.call_args.kwargs
 
 
+OVERWRITE_BULK_ERROR = {"index": {"_id": "1", "status": 400, "error": {"type": "document_parsing_exception"}}}
+
+
+@patch("haystack_integrations.document_stores.elasticsearch.document_store.helpers.bulk")
+@patch("haystack_integrations.document_stores.elasticsearch.document_store.Elasticsearch")
+def test_write_documents_overwrite_bulk_error(_mock_es, mock_bulk):
+    mock_bulk.return_value = (0, [OVERWRITE_BULK_ERROR])
+    store = ElasticsearchDocumentStore(hosts="http://localhost:9200")
+
+    with pytest.raises(DocumentStoreError, match="document_parsing_exception"):
+        store.write_documents([Document(id="1")], policy=DuplicatePolicy.OVERWRITE)
+
+
+@pytest.mark.asyncio
+@patch("haystack_integrations.document_stores.elasticsearch.document_store.helpers.async_bulk")
+@patch("haystack_integrations.document_stores.elasticsearch.document_store.AsyncElasticsearch")
+@patch("haystack_integrations.document_stores.elasticsearch.document_store.Elasticsearch")
+async def test_write_documents_async_overwrite_bulk_error(_mock_es, mock_async_es, mock_async_bulk):
+    mock_async_es.return_value = AsyncMock()
+    mock_async_bulk.return_value = (0, [OVERWRITE_BULK_ERROR])
+    store = ElasticsearchDocumentStore(hosts="http://localhost:9200")
+
+    with pytest.raises(DocumentStoreError, match="document_parsing_exception"):
+        await store.write_documents_async([Document(id="1")], policy=DuplicatePolicy.OVERWRITE)
+
+
 def test_api_key_validation_only_api_key():
     api_key = Secret.from_token("test_api_key")
     document_store = ElasticsearchDocumentStore(hosts="https://localhost:9200", api_key=api_key)
@@ -869,6 +895,42 @@ class TestDocumentStore(
 
     def test_user_agent_header(self, document_store: ElasticsearchDocumentStore):
         assert document_store.client._headers["user-agent"].startswith("haystack-py-ds/")
+
+    @pytest.mark.parametrize("policy", [DuplicatePolicy.FAIL, DuplicatePolicy.OVERWRITE], ids=["fail", "overwrite"])
+    def test_write_documents_float_in_integer_field(self, document_store: ElasticsearchDocumentStore, policy):
+        document_store.write_documents([Document(id="4", meta={"rating": 4})], refresh=True)
+
+        with pytest.raises(DocumentStoreError, match=r"4\.5 cannot be converted to Long without data loss"):
+            document_store.write_documents([Document(id="4.5", meta={"rating": 4.5})], policy=policy, refresh=True)
+
+        assert [doc.id for doc in document_store.filter_documents()] == ["4"]
+
+    def test_write_documents_numeric_string_in_integer_field(self, document_store: ElasticsearchDocumentStore):
+        document_store.write_documents([Document(id="int", meta={"rating": 4})], refresh=True)
+
+        with pytest.raises(DocumentStoreError, match="Long value passed as String"):
+            document_store.write_documents([Document(id="str", meta={"rating": "4"})], refresh=True)
+
+        assert [doc.id for doc in document_store.filter_documents()] == ["int"]
+
+    def test_filters_on_float_field_with_integers(self, document_store: ElasticsearchDocumentStore):
+        document_store.write_documents([Document(id=str(r), meta={"rating": r}) for r in (4.5, 4, 5)], refresh=True)
+
+        documents = document_store.filter_documents({"field": "meta.rating", "operator": ">", "value": 4})
+        assert {doc.id for doc in documents} == {"4.5", "5"}
+
+        filters = {"field": "meta.rating", "operator": "<=", "value": 4}
+        assert document_store.delete_by_filter(filters, refresh=True) == 1
+        assert {doc.id for doc in document_store.filter_documents()} == {"4.5", "5"}
+
+    def test_update_by_filter_float_in_integer_field(self, document_store: ElasticsearchDocumentStore):
+        document_store.write_documents([Document(id="4", meta={"rating": 4})], refresh=True)
+
+        filters = {"field": "meta.rating", "operator": "==", "value": 4}
+        with pytest.raises(DocumentStoreError, match=r"4\.5 cannot be converted to Long without data loss"):
+            document_store.update_by_filter(filters, meta={"rating": 4.5}, refresh=True)
+
+        assert [doc.meta["rating"] for doc in document_store.filter_documents()] == [4]
 
     def test_write_documents(self, document_store: ElasticsearchDocumentStore):
         docs = [Document(id="1")]

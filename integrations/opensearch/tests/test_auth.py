@@ -314,7 +314,8 @@ class TestDocumentStoreWithAuth:
                 "index": "default",
                 "mappings": {
                     "dynamic_templates": [
-                        {"strings": {"mapping": {"type": "keyword"}, "match_mapping_type": "string"}}
+                        {"strings": {"mapping": {"type": "keyword"}, "match_mapping_type": "string"}},
+                        {"integers": {"match_mapping_type": "long", "mapping": {"type": "long", "coerce": False}}},
                     ],
                     "properties": {
                         "content": {"type": "text"},
@@ -348,7 +349,8 @@ class TestDocumentStoreWithAuth:
                 "index": "default",
                 "mappings": {
                     "dynamic_templates": [
-                        {"strings": {"mapping": {"type": "keyword"}, "match_mapping_type": "string"}}
+                        {"strings": {"mapping": {"type": "keyword"}, "match_mapping_type": "string"}},
+                        {"integers": {"match_mapping_type": "long", "mapping": {"type": "long", "coerce": False}}},
                     ],
                     "properties": {
                         "content": {"type": "text"},
