@@ -92,7 +92,7 @@ def _process_comparison_operator(item: dict[str, Any]) -> models.Condition | Non
     field = item.get("field")
     value = item.get("value")
 
-    if field is None or value is None:
+    if field is None or "value" not in item:
         msg = f"'field' or 'value' not found for '{operator}'"
         raise FilterError(msg)
 
@@ -128,6 +128,10 @@ def _build_comparison_condition(operator: str, key: str, value: Any) -> models.C
         "<=": _build_lte_condition,
     }
 
+    if value is None and operator in {">", ">=", "<", "<="}:
+        # Nothing is greater or less than None, so match no points, like the other Document Stores.
+        return models.FieldCondition(key=key, match=models.MatchAny(any=[]))
+
     builder = condition_builders.get(operator)
     if builder is None:
         msg = f"Unknown operator {operator} used in filters"
@@ -140,7 +144,10 @@ def _build_comparison_condition(operator: str, key: str, value: Any) -> models.C
 _MAX_EXACT_FLOAT_INT = 2**53
 
 
-def _build_eq_condition(key: str, value: models.ValueVariants) -> models.Condition:
+def _build_eq_condition(key: str, value: models.ValueVariants | None) -> models.Condition:
+    if value is None:
+        # `IsNullCondition` skips points where the field is missing; `IsEmptyCondition` matches both.
+        return models.IsEmptyCondition(is_empty=models.PayloadField(key=key))
     # Qdrant ranges are compared as float64, so a huge int can't be matched exactly: keep MatchValue for it.
     if (
         isinstance(value, (int, float))
@@ -152,7 +159,7 @@ def _build_eq_condition(key: str, value: models.ValueVariants) -> models.Conditi
     return models.FieldCondition(key=key, match=models.MatchValue(value=value))
 
 
-def _build_in_condition(key: str, value: list[models.ValueVariants]) -> models.Condition:
+def _build_in_condition(key: str, value: list[models.ValueVariants | None]) -> models.Condition:
     if not isinstance(value, list):
         msg = f"Value {value} is not a list"
         raise FilterError(msg)
@@ -162,11 +169,11 @@ def _build_in_condition(key: str, value: list[models.ValueVariants]) -> models.C
     return models.Filter(should=[_build_eq_condition(key, item) for item in value])
 
 
-def _build_ne_condition(key: str, value: models.ValueVariants) -> models.Condition:
+def _build_ne_condition(key: str, value: models.ValueVariants | None) -> models.Condition:
     return models.Filter(must_not=[_build_eq_condition(key, value)])
 
 
-def _build_nin_condition(key: str, value: list[models.ValueVariants]) -> models.Condition:
+def _build_nin_condition(key: str, value: list[models.ValueVariants | None]) -> models.Condition:
     if not isinstance(value, list):
         msg = f"Value {value} is not a list"
         raise FilterError(msg)
