@@ -356,6 +356,32 @@ async def test_write_documents_async_bulk_omits_pipeline_when_not_configured(
     assert "pipeline" not in mock_async_bulk.call_args.kwargs
 
 
+OVERWRITE_BULK_ERROR = {"index": {"_id": "1", "status": 400, "error": {"type": "document_parsing_exception"}}}
+
+
+@patch("haystack_integrations.document_stores.elasticsearch.document_store.helpers.bulk")
+@patch("haystack_integrations.document_stores.elasticsearch.document_store.Elasticsearch")
+def test_write_documents_overwrite_bulk_error(_mock_es, mock_bulk):
+    mock_bulk.return_value = (0, [OVERWRITE_BULK_ERROR])
+    store = ElasticsearchDocumentStore(hosts="http://localhost:9200")
+
+    with pytest.raises(DocumentStoreError, match="document_parsing_exception"):
+        store.write_documents([Document(id="1")], policy=DuplicatePolicy.OVERWRITE)
+
+
+@pytest.mark.asyncio
+@patch("haystack_integrations.document_stores.elasticsearch.document_store.helpers.async_bulk")
+@patch("haystack_integrations.document_stores.elasticsearch.document_store.AsyncElasticsearch")
+@patch("haystack_integrations.document_stores.elasticsearch.document_store.Elasticsearch")
+async def test_write_documents_async_overwrite_bulk_error(_mock_es, mock_async_es, mock_async_bulk):
+    mock_async_es.return_value = AsyncMock()
+    mock_async_bulk.return_value = (0, [OVERWRITE_BULK_ERROR])
+    store = ElasticsearchDocumentStore(hosts="http://localhost:9200")
+
+    with pytest.raises(DocumentStoreError, match="document_parsing_exception"):
+        await store.write_documents_async([Document(id="1")], policy=DuplicatePolicy.OVERWRITE)
+
+
 def test_api_key_validation_only_api_key():
     api_key = Secret.from_token("test_api_key")
     document_store = ElasticsearchDocumentStore(hosts="https://localhost:9200", api_key=api_key)
