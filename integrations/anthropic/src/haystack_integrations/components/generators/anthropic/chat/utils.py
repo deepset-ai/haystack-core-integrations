@@ -116,6 +116,36 @@ def _accumulate_raw_content_blocks(chunks: list[StreamingChunk]) -> list[dict[st
     return [blocks[index] for index in sorted(blocks)]
 
 
+def _drop_truncated_streaming_tool_call(chunks: list[StreamingChunk], tool_calls: list[ToolCall]) -> list[ToolCall]:
+    """
+    Drop the streamed tool call that a `max_tokens` stop cut off, mirroring the non-streaming path.
+
+    Truncated arguments usually fail to parse and are skipped already, but a cut before any argument text
+    leaves empty arguments, which would otherwise become a tool call with `{}`.
+    """
+    metas = [chunk.meta or {} for chunk in chunks]
+    stop_reasons = [
+        (meta.get("delta") or {}).get("stop_reason") for meta in metas if meta.get("type") == "message_delta"
+    ]
+    block_starts = [meta.get("content_block") or {} for meta in metas if meta.get("type") == "content_block_start"]
+    if not stop_reasons or stop_reasons[-1] != "max_tokens" or not block_starts:
+        return tool_calls
+    last_block = block_starts[-1]
+    if last_block.get("type") != "tool_use":
+        return tool_calls
+
+    kept = [tool_call for tool_call in tool_calls if tool_call.id != last_block.get("id")]
+    if len(kept) != len(tool_calls):
+        logger.warning(
+            "The model hit the `max_tokens` limit while writing the arguments of tool call `{tool_name}`, so they "
+            "are incomplete and the tool call will be skipped. Raise `max_tokens` in `generation_kwargs` to give "
+            "the model room to finish. Tool call ID: {tool_call_id}",
+            tool_name=last_block.get("name"),
+            tool_call_id=last_block.get("id"),
+        )
+    return kept
+
+
 AnthropicContentBlocks: TypeAlias = list[
     ImageBlockParam
     | DocumentBlockParam
