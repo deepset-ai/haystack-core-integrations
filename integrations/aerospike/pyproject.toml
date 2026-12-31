@@ -1,0 +1,134 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aerospike-haystack"
+dynamic = ["version"]
+description = "Haystack integration for Aerospike"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+keywords = ["haystack", "aerospike", "document-store", "retriever"]
+authors = [
+  { name = "deepset GmbH", email = "info@deepset.ai" },
+  { name = "Lester Szeto", email = "lester.szeto@gmail.com" },
+]
+classifiers = [
+  "License :: OSI Approved :: Apache Software License",
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: Implementation :: CPython",
+]
+dependencies = ["haystack-ai>=3.6.0", "aerospike-sdk>=1.1.0", "python-dateutil>=2.8.2"]
+
+[project.urls]
+Documentation = "https://github.com/deepset-ai/haystack-core-integrations/tree/main/integrations/aerospike#readme"
+Issues = "https://github.com/deepset-ai/haystack-core-integrations/issues"
+Source = "https://github.com/deepset-ai/haystack-core-integrations/tree/main/integrations/aerospike"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/haystack_integrations"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/pydoc", "/README.md", "/docs", "/examples"]
+
+[tool.hatch.version]
+source = "vcs"
+tag-pattern = 'integrations\/aerospike-v(?P<version>.*)'
+
+[tool.hatch.version.raw-options]
+root = "../.."
+git_describe_command = 'git describe --tags --match="integrations/aerospike-v[0-9]*"'
+fallback_version = "0.0.0"
+
+[tool.hatch.envs.default]
+installer = "uv"
+dependencies = ["haystack-pydoc-tools", "ruff"]
+
+[tool.hatch.envs.default.scripts]
+docs = ["haystack-pydoc pydoc/config_docusaurus.yml"]
+fmt = "ruff check --fix {args}; ruff format {args}"
+fmt-check = "ruff check {args} && ruff format --check {args}"
+
+[tool.hatch.envs.docs]
+detached = true
+dependencies = ["haystack-pydoc-tools"]
+
+[tool.hatch.envs.docs.scripts]
+build = "haystack-pydoc pydoc/config_docusaurus.yml {args}"
+
+[tool.hatch.envs.lint]
+detached = true
+dependencies = ["ruff"]
+
+[tool.hatch.envs.lint.scripts]
+check = "ruff check {args} && ruff format --check {args}"
+syntax = "python -m compileall -q src tests examples"
+
+[tool.hatch.envs.test]
+dependencies = ["pytest", "pytest-asyncio", "pytest-cov", "pytest-rerunfailures", "mypy", "types-python-dateutil"]
+
+[tool.hatch.envs.test.scripts]
+unit = 'pytest -m "not integration" {args:tests}'
+integration = 'pytest -m "integration" {args:tests}'
+unit-cov-retry = 'pytest --cov=haystack_integrations --reruns 3 --reruns-delay 30 -x -m "not integration" {args:tests}'
+integration-cov-append-retry = 'pytest --cov=haystack_integrations --cov-append --reruns 3 --reruns-delay 30 -x -m "integration" {args:tests}'
+types = "mypy -p haystack_integrations.common.aerospike -p haystack_integrations.document_stores.aerospike -p haystack_integrations.components.retrievers.aerospike {args}"
+
+[tool.mypy]
+check_untyped_defs = true
+disallow_incomplete_defs = true
+
+[[tool.mypy.overrides]]
+# Retain SDK signatures without type-checking third-party implementation bodies.
+module = ["aerospike_sdk.*"]
+follow_imports = "silent"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+  "A", "ANN", "ARG", "B", "C", "D102", "D103", "D205", "D209", "D213", "D417", "D419",
+  "DTZ", "E", "EM", "F", "I", "ICN", "ISC", "N", "PLC", "PLE", "PLR", "PLW", "Q", "RUF",
+  "S", "T", "TID", "UP", "W", "YTT",
+]
+ignore = [
+  "B027",
+  "B008", # Secret.from_env_var defaults are intentionally unresolved.
+  "S105", "S106", "S107",
+  "C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917",
+  "ANN401",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["haystack_integrations"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "parents"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*" = ["PLR2004", "S101", "TID252", "D", "ANN"]
+
+[tool.coverage.run]
+source = ["haystack_integrations"]
+branch = true
+parallel = false
+relative_files = true
+
+[tool.coverage.report]
+omit = ["*/tests/*", "*/__init__.py"]
+show_missing = true
+exclude_lines = ["no cov", "if __name__ == .__main__.:", "if TYPE_CHECKING:"]
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers"
+markers = ["integration: requires a provisioned Aerospike server and compatible SDK"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

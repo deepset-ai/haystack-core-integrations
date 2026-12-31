@@ -1,0 +1,94 @@
+name: Test / aerospike
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  pull_request:
+    paths:
+      - "integrations/aerospike/**"
+      - "!integrations/aerospike/*.md"
+      - ".github/workflows/aerospike.yml"
+  push:
+    branches: [main]
+    paths:
+      - "integrations/aerospike/**"
+      - "!integrations/aerospike/*.md"
+      - ".github/workflows/aerospike.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: integrations/aerospike
+
+concurrency:
+  group: aerospike-${{ github.head_ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"
+  HAYSTACK_TELEMETRY_ENABLED: "false"
+
+jobs:
+  hosted-checks:
+    name: Unit tests, lint and types / Python ${{ matrix.python }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    env:
+      HATCH_PYTHON: python
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.14"]
+    defaults:
+      run:
+        shell: bash
+        working-directory: integrations/aerospike
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Hatch
+        run: pipx install hatch==1.18.2
+      - name: Lint and syntax
+        run: |
+          hatch --version
+          hatch run lint:check
+          hatch run lint:syntax
+      - name: Unit tests and types with published dependencies
+        run: |
+          hatch run test:unit
+          hatch run test:types
+
+  provisioned:
+    # Never execute pull-request code on persistent self-hosted infrastructure.
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'push') &&
+      vars.AEROSPIKE_CI_ENABLED == 'true' &&
+      vars.AEROSPIKE_SERVER_TESTS_ENABLED == 'true' &&
+      contains(fromJSON(vars.AEROSPIKE_CI_RUNNER_LABELS || '[]'), 'self-hosted')
+    runs-on: ${{ fromJSON(vars.AEROSPIKE_CI_RUNNER_LABELS) }}
+    env:
+      HATCH_PYTHON: python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Hatch
+        run: pipx install hatch==1.18.2
+      - name: Server tests on existing infrastructure
+        env:
+          AEROSPIKE_HOST: ${{ vars.AEROSPIKE_HOST || '127.0.0.1' }}
+          AEROSPIKE_PORT: ${{ vars.AEROSPIKE_PORT || '3300' }}
+          AEROSPIKE_NAMESPACE: ${{ vars.AEROSPIKE_NAMESPACE || 'test' }}
+          AEROSPIKE_REQUIRE_SERVER: "1"
+          AEROSPIKE_AUTH_USER: ${{ secrets.AEROSPIKE_AUTH_USER }}
+          AEROSPIKE_AUTH_PASSWORD: ${{ secrets.AEROSPIKE_AUTH_PASSWORD }}
+        run: hatch run test:integration

@@ -1,0 +1,14 @@
+loaders:
+  - modules:
+      - haystack_integrations.document_stores.aerospike.document_store
+      - haystack_integrations.components.retrievers.aerospike.embedding_retriever
+    search_path: [../src]
+processors:
+  - type: filter
+    documented_only: true
+    skip_empty_modules: true
+renderer:
+  description: Aerospike Document Store, native filters, and exhaustive cosine Top-K for Haystack
+  id: integrations-aerospike
+  filename: aerospike.md
+  title: Aerospike
