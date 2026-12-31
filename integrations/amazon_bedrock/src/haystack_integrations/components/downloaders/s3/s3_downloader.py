@@ -254,6 +254,8 @@ class S3Downloader:
             # download to a temp path to prevent other downloaders running concurrently to see a partially-written file
             tmp_path = file_path.with_name(f"{file_path.name}.tmp-{uuid.uuid4().hex}")
             try:
+                # S3 keys often contain folders (e.g. "reports/2026/a.pdf"), which boto3 does not create locally
+                file_path.parent.mkdir(parents=True, exist_ok=True)
                 # we know that _storage is not None after warm_up() is called, but mypy does not know that
                 self._storage.download(key=s3_key, local_file_path=tmp_path)  # type: ignore[union-attr]
                 os.replace(tmp_path, file_path)
@@ -273,7 +275,8 @@ class S3Downloader:
             str(abs(hash(str(doc.meta.get("cache_id", ""))))) for doc in documents if doc.meta.get("cache_id")
         }
 
-        all_files = [p for p in self.file_root_path.iterdir() if p.is_file()]
+        # nested file names are cached in subfolders
+        all_files = [p for p in self.file_root_path.rglob("*") if p.is_file()]
         misses = [p for p in all_files if p.stem not in requested_ids]
 
         overflow = len(misses) + len(requested_ids) - self.max_cache_size
