@@ -120,6 +120,10 @@ class TestFilterConversion:
                 {"field": "meta.date", "operator": ">", "value": "2024-01-01T00:00:00"},
                 "meta.date > '2024-01-01T00:00:00'",
             ),
+            (
+                {"field": "meta.date", "operator": ">", "value": "2024-01-01"},
+                "meta.date > '2024-01-01'",
+            ),
             ({"field": "meta.tag", "operator": "in", "value": [None]}, "meta.tag IN [NULL]"),
             ({"field": "meta.flag", "operator": "==", "value": False}, "meta.flag = false"),
             ({"field": "meta.price", "operator": "==", "value": 1.5}, "meta.price = 1.5"),
@@ -141,6 +145,7 @@ class TestFilterConversion:
             {"field": "a", "operator": "=="},
             {"field": "a", "operator": ">", "value": [1, 2]},
             {"field": "a", "operator": "<", "value": "plain_string"},
+            {"field": "a", "operator": "<", "value": "Tom"},
             {"field": "a", "operator": "in", "value": "not_a_list"},
             {"field": "a", "operator": "not in", "value": 42},
             {"field": "a", "operator": "??", "value": 1},
