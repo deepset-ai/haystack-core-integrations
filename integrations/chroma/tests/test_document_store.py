@@ -372,6 +372,20 @@ class TestDocumentStore(
 
         assert [document.id for document in document_store.filter_documents(filters=filters)] == expected_ids
 
+    @pytest.mark.parametrize(("document_id", "expected_ids"), [("target", ["target"]), ("missing", [])])
+    def test_search_with_document_id_filter(self, document_store: ChromaDocumentStore, document_id, expected_ids):
+        document_store.write_documents(
+            [
+                Document(id="closest", content="closest", embedding=[1.0, 0.0]),
+                Document(id="target", content="target", embedding=[0.0, 1.0]),
+            ]
+        )
+        filters = {"field": "id", "operator": "==", "value": document_id}
+
+        results = document_store.search_embeddings([[1.0, 0.0]], top_k=2, filters=filters)
+
+        assert [document.id for document in results[0]] == expected_ids
+
     def test_update_by_filter_with_list_metadata(self, document_store: ChromaDocumentStore):
         document_store.write_documents(
             [
