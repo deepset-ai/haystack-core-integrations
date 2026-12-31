@@ -92,7 +92,10 @@ def _process_comparison_operator(item: dict[str, Any]) -> models.Condition | Non
     field = item.get("field")
     value = item.get("value")
 
-    if field is None or value is None:
+    # None is a valid value for == and !=: it checks whether the field is set.
+    compares_with_none = "value" in item and value is None and operator in ("==", "!=")
+
+    if field is None or (value is None and not compares_with_none):
         msg = f"'field' or 'value' not found for '{operator}'"
         raise FilterError(msg)
 
@@ -140,7 +143,10 @@ def _build_comparison_condition(operator: str, key: str, value: Any) -> models.C
 _MAX_EXACT_FLOAT_INT = 2**53
 
 
-def _build_eq_condition(key: str, value: models.ValueVariants) -> models.Condition:
+def _build_eq_condition(key: str, value: models.ValueVariants | None) -> models.Condition:
+    if value is None:
+        # Matches missing and null fields. Qdrant also treats an empty list as empty.
+        return models.IsEmptyCondition(is_empty=models.PayloadField(key=key))
     # Qdrant ranges are compared as float64, so a huge int can't be matched exactly: keep MatchValue for it.
     if (
         isinstance(value, (int, float))
@@ -152,7 +158,7 @@ def _build_eq_condition(key: str, value: models.ValueVariants) -> models.Conditi
     return models.FieldCondition(key=key, match=models.MatchValue(value=value))
 
 
-def _build_in_condition(key: str, value: list[models.ValueVariants]) -> models.Condition:
+def _build_in_condition(key: str, value: list[models.ValueVariants | None]) -> models.Condition:
     if not isinstance(value, list):
         msg = f"Value {value} is not a list"
         raise FilterError(msg)
@@ -162,11 +168,11 @@ def _build_in_condition(key: str, value: list[models.ValueVariants]) -> models.C
     return models.Filter(should=[_build_eq_condition(key, item) for item in value])
 
 
-def _build_ne_condition(key: str, value: models.ValueVariants) -> models.Condition:
+def _build_ne_condition(key: str, value: models.ValueVariants | None) -> models.Condition:
     return models.Filter(must_not=[_build_eq_condition(key, value)])
 
 
-def _build_nin_condition(key: str, value: list[models.ValueVariants]) -> models.Condition:
+def _build_nin_condition(key: str, value: list[models.ValueVariants | None]) -> models.Condition:
     if not isinstance(value, list):
         msg = f"Value {value} is not a list"
         raise FilterError(msg)
