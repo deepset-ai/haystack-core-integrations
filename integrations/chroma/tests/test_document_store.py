@@ -499,6 +499,19 @@ class TestDocumentStore(
 
         assert store.count_documents() == 1
 
+    def test_delete_by_filter_keeps_dots_in_metadata_keys(self, document_store: ChromaDocumentStore):
+        document_store.write_documents(
+            [
+                Document(id="target", content="a", meta={"file.name": "report.pdf", "name": "other"}),
+                Document(id="bystander", content="b", meta={"name": "report.pdf"}),
+            ]
+        )
+
+        deleted = document_store.delete_by_filter({"field": "meta.file.name", "operator": "==", "value": "report.pdf"})
+
+        assert deleted == 1
+        assert [doc.id for doc in document_store.filter_documents()] == ["bystander"]
+
     def test_delete_empty(self, document_store: ChromaDocumentStore):
         """
         Deleting a non-existing document should not raise with Chroma
