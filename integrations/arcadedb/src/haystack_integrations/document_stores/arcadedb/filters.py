@@ -5,6 +5,7 @@
 """Convert Haystack filter dictionaries to ArcadeDB SQL WHERE clauses."""
 
 import re
+from datetime import datetime
 from typing import Any
 
 
@@ -90,7 +91,7 @@ def _comparison_to_sql(field: str, operator: str, value: Any) -> str:
         if isinstance(value, list):
             msg = "Comparison operators require numeric or datetime values, not list"
             raise ValueError(msg)
-        if isinstance(value, str) and "T" not in value:
+        if isinstance(value, str) and not _is_iso_datetime(value):
             msg = "Comparison operators require numeric or datetime (ISO) values, not plain string"
             raise ValueError(msg)
         return f"{field} {operator} {_sql_value(value)}"
@@ -112,6 +113,14 @@ def _comparison_to_sql(field: str, operator: str, value: Any) -> str:
 
     msg = f"Unsupported filter operator: {operator}"
     raise ValueError(msg)
+
+
+def _is_iso_datetime(value: str) -> bool:
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _sql_value(value: Any) -> str:
