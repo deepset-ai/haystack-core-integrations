@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import datetime as dt
 from typing import Any
 
 import weaviate
@@ -131,10 +132,17 @@ def _parse_operands(conditions: list[dict[str, Any]]) -> list[FilterReturn]:
     return [_parse_comparison_condition(c) if "field" in c else _parse_logical_condition(c) for c in conditions]
 
 
+def _format_date(date: dt.datetime, timespec: str = "auto") -> str:
+    if not date.utcoffset():
+        # Weaviate requires an offset, so dates without one are treated as UTC
+        return date.replace(tzinfo=None).isoformat(timespec=timespec) + "Z"
+    return date.isoformat(timespec=timespec)
+
+
 def _handle_date(value: Any) -> str:
     if isinstance(value, str):
         try:
-            return parser.isoparse(value).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            return _format_date(parser.isoparse(value), timespec="microseconds")
         except ValueError:
             pass
     return value

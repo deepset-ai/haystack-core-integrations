@@ -385,18 +385,15 @@ class TestOracleDocumentStore(
     # test_comparison_not_equal_with_none → IS NOT NULL
     # test_comparison_not_equal           → col != x OR IS NULL
     # test_comparison_not_in              → IS NULL OR NOT IN
-    @pytest.mark.skip(
-        reason="Oracle NULL propagation in NOT(...) cannot match Python 'not (None == x) is True' semantics"
-    )
-    def test_not_operator(self, document_store, filterable_docs): ...
+    # test_not_operator                   → CASE WHEN ... THEN 0 ELSE 1 END = 1
 
     def test_filter_documents_not_operator(self, document_store):
-        # Scoped to two fresh docs — no NULL-valued rows, so NOT works correctly.
         tag = _uid("I3")[:8]
         document_store.write_documents(
             [
                 _doc(_uid("I301"), meta={"tag": tag, "lang": "en"}),
                 _doc(_uid("I302"), meta={"tag": tag, "lang": "de"}),
+                _doc(_uid("I303"), meta={"tag": tag}),
             ]
         )
         results = document_store.filter_documents(
@@ -411,8 +408,8 @@ class TestOracleDocumentStore(
                 ],
             }
         )
-        assert len(results) == 1
-        assert results[0].meta["lang"] == "en"
+        # The document without "lang" matches too: it is not "de".
+        assert {doc.meta.get("lang") for doc in results} == {"en", None}
 
     def test_embedding_retrieval_order(self, embedding_store):
         tag = _uid("J")[:8]

@@ -7,6 +7,7 @@ from mcp.server import Server
 
 from haystack_integrations.tools.mcp import MCPClient, MCPInvocationError, MCPServerInfo
 from haystack_integrations.tools.mcp.compatibility_layer import MCP_V2, mcp_field_value
+from haystack_integrations.tools.mcp.mcp_tool import _error_details
 
 if MCP_V2:
     from mcp import Client
@@ -61,7 +62,7 @@ class InMemoryClient(MCPClient):
             response = await session.call_tool(tool_name, tool_args)
             if mcp_field_value(model=response, name="is_error"):
                 raise MCPInvocationError(
-                    message=f"Tool '{tool_name}' returned an error: {response.content!s}",
+                    message=f"Tool '{tool_name}' returned an error: {_error_details(response)}",
                     tool_name=tool_name,
                 )
             return response.model_dump_json(by_alias=True)

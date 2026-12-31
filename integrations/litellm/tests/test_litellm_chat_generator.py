@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import MagicMock
 
+import litellm
 import pytest
 from haystack.dataclasses import ChatMessage, StreamingChunk
 from haystack.tools import Tool
@@ -18,7 +19,7 @@ from litellm.types.utils import Usage
 from haystack_integrations.components.generators.litellm import LiteLLMChatGenerator
 
 
-def _make_mock_response(content="Hello!", model="openai/gpt-4o", tool_calls=None):
+def _make_mock_response(content="Hello!", model="openai/gpt-6.1-terra", tool_calls=None):
     """Build a mock litellm ModelResponse."""
     msg = MagicMock()
     msg.content = content
@@ -46,7 +47,7 @@ def _delta(content=None, role=None, tool_calls=None):
     return SimpleNamespace(content=content, role=role, tool_calls=tool_calls)
 
 
-def _stream_chunk(choices, model="openai/gpt-4o", usage=None):
+def _stream_chunk(choices, model="openai/gpt-6.1-terra", usage=None):
     return SimpleNamespace(choices=choices, model=model, usage=usage)
 
 
@@ -75,7 +76,7 @@ def _tool_call_chunk_delta(index, call_id=None, name=None, arguments=None):
 class TestLiteLLMChatGeneratorInit:
     def test_default_init(self):
         gen = LiteLLMChatGenerator()
-        assert gen.model == "openai/gpt-4o"
+        assert gen.model == "openai/gpt-6.1-terra"
         assert gen.api_key is None
         assert gen.streaming_callback is None
         assert gen.api_base_url is None
@@ -99,12 +100,12 @@ class TestLiteLLMChatGeneratorInit:
 class TestSerialization:
     def test_to_dict(self):
         gen = LiteLLMChatGenerator(
-            model="openai/gpt-4o",
+            model="openai/gpt-6.1-terra",
             timeout=2.5,
             generation_kwargs={"temperature": 0.7},
         )
         d = gen.to_dict()
-        assert d["init_parameters"]["model"] == "openai/gpt-4o"
+        assert d["init_parameters"]["model"] == "openai/gpt-6.1-terra"
         assert d["init_parameters"]["timeout"] == 2.5
         assert d["init_parameters"]["generation_kwargs"]["temperature"] == 0.7
 
@@ -128,7 +129,7 @@ class TestSerialization:
 @pytest.mark.unit
 class TestRun:
     def test_basic_completion(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         mock_resp = _make_mock_response("The capital is Paris.")
 
         fake_litellm = types.ModuleType("litellm")
@@ -143,7 +144,7 @@ class TestRun:
             fake_litellm.completion.assert_called_once()
 
     def test_run_with_string_input(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         mock_resp = _make_mock_response("Paris")
 
         fake_litellm = types.ModuleType("litellm")
@@ -158,7 +159,7 @@ class TestRun:
             assert isinstance(result["replies"][0], ChatMessage)
 
     def test_drop_params_always_set(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         mock_resp = _make_mock_response()
 
         fake_litellm = types.ModuleType("litellm")
@@ -170,7 +171,7 @@ class TestRun:
             assert call_kwargs.kwargs["drop_params"] is True
 
     def test_api_key_forwarded(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o", api_key=Secret.from_token("sk-test123"))
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra", api_key=Secret.from_token("sk-test123"))
         mock_resp = _make_mock_response()
 
         fake_litellm = types.ModuleType("litellm")
@@ -182,7 +183,7 @@ class TestRun:
             assert call_kwargs.kwargs["api_key"] == "sk-test123"
 
     def test_api_key_omitted_when_none(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         mock_resp = _make_mock_response()
 
         fake_litellm = types.ModuleType("litellm")
@@ -194,7 +195,7 @@ class TestRun:
             assert "api_key" not in call_kwargs.kwargs
 
     def test_base_url_forwarded(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o", api_base_url="https://proxy.local")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra", api_base_url="https://proxy.local")
         mock_resp = _make_mock_response()
 
         fake_litellm = types.ModuleType("litellm")
@@ -222,7 +223,7 @@ class TestRun:
 
     def test_run_with_generation_kwargs(self):
         gen = LiteLLMChatGenerator(
-            model="openai/gpt-4o", generation_kwargs={"temperature": 0.5, "max_completion_tokens": 100}
+            model="openai/gpt-6.1-terra", generation_kwargs={"temperature": 0.5, "max_completion_tokens": 100}
         )
         mock_resp = _make_mock_response()
 
@@ -241,7 +242,7 @@ class TestRun:
         assert result == {"replies": []}
 
     def test_usage_in_meta(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         mock_resp = _make_mock_response()
 
         fake_litellm = types.ModuleType("litellm")
@@ -283,7 +284,7 @@ class TestRun:
         tc.function.name = "get_weather"
         tc.function.arguments = '{"city": "Paris"}'
 
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         mock_resp = _make_mock_response(content="", tool_calls=[tc])
 
         fake_litellm = types.ModuleType("litellm")
@@ -298,7 +299,7 @@ class TestRun:
             assert reply.tool_calls[0].arguments == {"city": "Paris"}
 
     def test_streaming_content_accumulated(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         usage = Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15)
         chunks = _make_mock_stream_chunks("Hi!", usage=usage)
 
@@ -327,7 +328,7 @@ class TestRun:
 
     def test_streaming_tool_calls_reconstructed(self):
         # Tool call arguments stream across multiple chunks and must be reassembled.
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         chunks = [
             _stream_chunk([_stream_choice(_delta(role="assistant", content=None))]),
             _stream_chunk(
@@ -358,7 +359,7 @@ class TestRun:
             assert reply.meta["finish_reason"] == "tool_calls"
 
     def test_generation_kwargs_runtime_overrides_init(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o", generation_kwargs={"temperature": 0.5})
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra", generation_kwargs={"temperature": 0.5})
         mock_resp = _make_mock_response()
         fake_litellm = types.ModuleType("litellm")
         fake_litellm.completion = MagicMock(return_value=mock_resp)
@@ -369,7 +370,7 @@ class TestRun:
             assert call_kwargs.kwargs["temperature"] == 0.9
 
     def test_none_content_in_response(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         mock_resp = _make_mock_response(content=None)
         fake_litellm = types.ModuleType("litellm")
         fake_litellm.completion = MagicMock(return_value=mock_resp)
@@ -385,7 +386,7 @@ class TestRun:
         tc.function.name = "get_weather"
         tc.function.arguments = "{not valid json"
 
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         mock_resp = _make_mock_response(content=None, tool_calls=[tc])
 
         fake_litellm = types.ModuleType("litellm")
@@ -407,7 +408,7 @@ class TestRun:
             description="Get weather",
             parameters={"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
         )
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o", tools=[tool])
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra", tools=[tool])
         mock_resp = _make_mock_response()
 
         fake_litellm = types.ModuleType("litellm")
@@ -421,7 +422,7 @@ class TestRun:
             assert call_kwargs.kwargs["tools"][0]["function"]["name"] == "weather"
 
     def test_empty_tools_overrides_init_tools(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o", tools=[_weather_tool()])
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra", tools=[_weather_tool()])
         # an empty list must disable tools for this call, not fall back to the init tools
         kwargs = gen._build_litellm_kwargs(
             messages=[ChatMessage.from_user("weather in Paris?")],
@@ -431,6 +432,46 @@ class TestRun:
         )
 
         assert kwargs["tools"] is None
+        assert "reasoning_effort" not in kwargs
+
+    @pytest.mark.parametrize(
+        ("model", "generation_kwargs", "expected_effort", "expected_allowed"),
+        [
+            ("openai/gpt-6.1-terra", None, "none", ["reasoning_effort"]),
+            ("gpt-6.1-terra", None, "none", ["reasoning_effort"]),
+            ("openai/gpt-6.1-terra", {"reasoning_effort": "low"}, "low", ["reasoning_effort"]),
+            ("openai/gpt-6.1-terra", {"allowed_openai_params": ["foo"]}, "none", ["foo", "reasoning_effort"]),
+            ("anthropic/claude-sonnet-4-20250514", None, None, None),
+        ],
+    )
+    def test_reasoning_effort_with_tools(self, model, generation_kwargs, expected_effort, expected_allowed):
+        gen = LiteLLMChatGenerator(model=model, tools=[_weather_tool()])
+        kwargs = gen._build_litellm_kwargs(
+            messages=[ChatMessage.from_user("weather in Paris?")],
+            streaming_callback=None,
+            generation_kwargs=generation_kwargs,
+            tools=None,
+        )
+
+        assert kwargs.get("reasoning_effort") == expected_effort
+        assert kwargs.get("allowed_openai_params") == expected_allowed
+
+    def test_reasoning_effort_reaches_openai_request(self):
+        gen = LiteLLMChatGenerator(api_key=Secret.from_token("test-key"), tools=[_weather_tool()])
+        kwargs = gen._build_litellm_kwargs(
+            messages=[ChatMessage.from_user("weather in Paris?")],
+            streaming_callback=None,
+            generation_kwargs=None,
+            tools=None,
+        )
+
+        with mock.patch("openai.resources.chat.completions.Completions.with_raw_response") as raw:
+            raw.create.side_effect = RuntimeError("stop before the network call")
+            with pytest.raises(Exception, match="stop before the network call"):
+                litellm.completion(**kwargs)
+
+        assert raw.create.call_args.kwargs["reasoning_effort"] == "none"
+        assert raw.create.call_args.kwargs["tools"]
 
 
 class TestSerializationRoundTrip:
@@ -449,7 +490,7 @@ class TestSerializationRoundTrip:
 
     def test_round_trip_with_secret(self):
         gen = LiteLLMChatGenerator(
-            model="openai/gpt-4o",
+            model="openai/gpt-6.1-terra",
             api_key=Secret.from_env_var("MY_TEST_KEY"),
         )
         d = gen.to_dict()
@@ -462,7 +503,7 @@ class TestSerializationRoundTrip:
 class TestAsync:
     @pytest.mark.asyncio
     async def test_run_async_basic(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         mock_resp = _make_mock_response("async reply")
 
         fake_litellm = types.ModuleType("litellm")
@@ -479,7 +520,7 @@ class TestAsync:
 
     @pytest.mark.asyncio
     async def test_run_async_with_string_input(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         mock_resp = _make_mock_response("Paris")
 
         fake_litellm = types.ModuleType("litellm")
@@ -501,7 +542,7 @@ class TestAsync:
     @pytest.mark.asyncio
     async def test_run_async_with_generation_kwargs(self):
         gen = LiteLLMChatGenerator(
-            model="openai/gpt-4o", generation_kwargs={"temperature": 0.5, "max_completion_tokens": 100}
+            model="openai/gpt-6.1-terra", generation_kwargs={"temperature": 0.5, "max_completion_tokens": 100}
         )
         mock_resp = _make_mock_response()
 
@@ -521,13 +562,13 @@ class TestAsync:
 
     @pytest.mark.asyncio
     async def test_run_async_empty_messages(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         result = await gen.run_async(messages=[])
         assert result == {"replies": []}
 
     @pytest.mark.asyncio
     async def test_run_async_streaming(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o")
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
         usage = Usage(prompt_tokens=10, completion_tokens=5, total_tokens=15)
         chunks = _make_mock_stream_chunks("Hi!", usage=usage)
 
@@ -573,7 +614,7 @@ def _weather_tool():
 @pytest.mark.skipif(not os.environ.get("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
 class TestLiveIntegration:
     def test_live_completion(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o-mini", generation_kwargs={"max_tokens": 16})
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra", generation_kwargs={"max_completion_tokens": 512})
         result = gen.run(messages=[ChatMessage.from_user("Reply with the single word: OK")])
         assert len(result["replies"]) == 1
         assert result["replies"][0].text
@@ -586,10 +627,10 @@ class TestLiveIntegration:
             collected.append(chunk)
 
         gen = LiteLLMChatGenerator(
-            model="openai/gpt-4o-mini",
+            model="openai/gpt-6.1-terra",
             streaming_callback=callback,
             # Ask OpenAI to emit a trailing usage-only chunk so the no-choices branch is exercised.
-            generation_kwargs={"max_tokens": 32, "stream_options": {"include_usage": True}},
+            generation_kwargs={"max_completion_tokens": 512, "stream_options": {"include_usage": True}},
         )
         result = gen.run(messages=[ChatMessage.from_user("Count from 1 to 5, comma-separated.")])
 
@@ -600,7 +641,7 @@ class TestLiveIntegration:
         assert reply.meta["usage"]["total_tokens"] > 0
 
     def test_live_tool_call(self):
-        gen = LiteLLMChatGenerator(model="openai/gpt-4o-mini", tools=[_weather_tool()])
+        gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra", tools=[_weather_tool()])
         result = gen.run(messages=[ChatMessage.from_user("What's the weather in Paris? Use the get_weather tool.")])
         reply = result["replies"][0]
         assert reply.tool_calls, "expected the model to request a tool call"
@@ -615,7 +656,7 @@ class TestLiveIntegration:
             collected.append(chunk)
 
         gen = LiteLLMChatGenerator(
-            model="openai/gpt-4o-mini",
+            model="openai/gpt-6.1-terra",
             tools=[_weather_tool()],
             streaming_callback=callback,
         )

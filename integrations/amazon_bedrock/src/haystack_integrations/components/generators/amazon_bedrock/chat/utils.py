@@ -466,6 +466,32 @@ def _format_textual_assistant_message(message: ChatMessage) -> dict[str, Any]:
     return {"role": message.role.value, "content": bedrock_content_blocks}
 
 
+def _deduplicate_document_names(bedrock_formatted_messages: list[dict[str, Any]]) -> None:
+    """
+    Rename repeated document names in place, so that every document in the request has a unique name.
+
+    Bedrock rejects a request in which two documents share a name, even if they are in different messages. The first
+    document with a name keeps it and the following ones get a numbered suffix. Documents are numbered in order of
+    appearance, so names don't change when the conversation grows and cached prefixes stay valid.
+
+    :param bedrock_formatted_messages: List of Bedrock-formatted messages, including tool result messages.
+    """
+    used_names: set[str] = set()
+    for message in bedrock_formatted_messages:
+        for block in message["content"]:
+            # documents can be top-level content blocks or be nested in a tool result
+            for content in block["toolResult"]["content"] if "toolResult" in block else [block]:
+                if "document" not in content:
+                    continue
+                document = content["document"]
+                original_name = document["name"]
+                occurrence = 1
+                while document["name"] in used_names:
+                    occurrence += 1
+                    document["name"] = f"{original_name} ({occurrence})"
+                used_names.add(document["name"])
+
+
 def _validate_cache_point(cache_point: dict[str, str] | None) -> None:
     """
     Validate a cache point dictionary.
@@ -543,6 +569,7 @@ def _format_messages(
         bedrock_formatted_messages.append(formatted_msg)
 
     repaired_bedrock_formatted_messages = _repair_tool_result_messages(bedrock_formatted_messages)
+    _deduplicate_document_names(repaired_bedrock_formatted_messages)
 
     return system_prompts, repaired_bedrock_formatted_messages
 
@@ -607,6 +634,7 @@ def _parse_completion_response(response_body: dict[str, Any], model: str) -> lis
             text_content = []
             tool_calls = []
             reasoning_blocks = []
+            citations: dict[str, list[dict[str, Any]]] = {}
             for content_block in content_blocks:
                 if "text" in content_block:
                     text_content.append(content_block["text"])
@@ -627,12 +655,18 @@ def _parse_completion_response(response_body: dict[str, Any], model: str) -> lis
                     reasoning_blocks.append(reasoning_block)
                 elif "citationsContent" in content_block:
                     citations_content = content_block["citationsContent"]
-                    meta["citations"] = citations_content
+                    # A reply can have several citationsContent blocks: collect them all
+                    for key in ("content", "citations"):
+                        if key in citations_content:
+                            citations.setdefault(key, []).extend(citations_content[key])
                     if "content" in citations_content:
                         for entry in citations_content["content"]:
                             text = entry.get("text", "")
                             if text.strip():
                                 text_content.append(text)
+
+            if citations:
+                meta["citations"] = citations
 
             # Create a single ChatMessage with combined text and tool calls
             replies.append(

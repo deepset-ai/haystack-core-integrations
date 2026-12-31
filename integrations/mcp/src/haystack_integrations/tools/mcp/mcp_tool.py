@@ -115,6 +115,18 @@ def _extract_first_text_element(tool_call_result: str) -> str | dict[str, Any]:
     return parsed
 
 
+def _error_details(result: types.CallToolResult) -> str:
+    """
+    Return the details an MCP tool sent with an error result, as text an LLM can read.
+
+    Text blocks contribute their text; any other block is kept as JSON, like successful results are.
+    """
+    return "\n".join(
+        block.text if isinstance(block, types.TextContent) else block.model_dump_json(by_alias=True)
+        for block in result.content
+    )
+
+
 class AsyncExecutor:
     """Thread-safe event loop executor for running async code from sync contexts."""
 
@@ -325,7 +337,7 @@ class MCPClient(ABC):
             try:
                 result = await self.session.call_tool(tool_name, tool_args)
                 if mcp_field_value(model=result, name="is_error"):
-                    message = f"Tool '{tool_name}' returned an error: {result.content!s}"
+                    message = f"Tool '{tool_name}' returned an error: {_error_details(result)}"
                     raise MCPInvocationError(message=message, tool_name=tool_name)
                 return result.model_dump_json(by_alias=True)
             except (MCPError, MCPInvocationError):
@@ -1412,6 +1424,9 @@ class _MCPClientSessionManager:
         # Where the tool list (or an exception) will be delivered.
         self._tools_promise: Future[list[types.Tool]] = Future()
 
+        # The worker task while it is connecting, so that `stop()` can cancel a connect that never finishes.
+        self._connecting_task: asyncio.Task[Any] | None = None
+
         # Kick off the worker coroutine in the background loop
         self._worker_future, self._stop_event = self.executor.run_background(self._run, timeout=None)
 
@@ -1429,11 +1444,16 @@ class _MCPClientSessionManager:
         return self._tools_promise.result()
 
     def stop(self) -> None:
-        """Request the worker to shut down and block until done."""
+        """Request worker shutdown and wait up to the shutdown timeout."""
 
         def _set(ev: asyncio.Event) -> None:
             if not ev.is_set():
                 ev.set()
+
+                # The worker cannot observe the stop event until
+                # connection initialization finishes.
+                if self._connecting_task is not None:
+                    self._connecting_task.cancel()
 
         if self.executor.get_loop().is_closed():
             return
@@ -1442,8 +1462,9 @@ class _MCPClientSessionManager:
         # promise is fulfilled, so at this point it must exist.
         self.executor.get_loop().call_soon_threadsafe(_set, self._stop_event)  # type: ignore[attr-defined]
 
-        # Wait for the worker coroutine to finish so resources are fully
-        # released before returning. Swallow any errors during shutdown.
+        # Wait for worker cleanup up to the shutdown timeout.
+        # Cleanup may continue in the background if this timeout
+        # is exceeded.
         try:
             self._worker_future.result(timeout=self.WORKER_SHUTDOWN_TIMEOUT)
         except Exception as e:
@@ -1455,7 +1476,11 @@ class _MCPClientSessionManager:
 
         try:
             # logger.debug(f"TOOL: _run current task: {asyncio.current_task()}")
-            tools = await self._client.connect()
+            self._connecting_task = asyncio.current_task()
+            try:
+                tools = await self._client.connect()
+            finally:
+                self._connecting_task = None
             # Deliver the tool list to the waiting synchronous code.
             if not self._tools_promise.done():
                 self._tools_promise.set_result(tools)

@@ -45,6 +45,7 @@ PROVIDER_ACCOUNT_INDICATORS = (
     "reached your specified api usage limits",
     "exceeds your plan's set usage limit",
     # Invalid or expired credentials
+    "authorization failed",
     "invalid token",
     "invalid api key",
     "invalid x-api-key",

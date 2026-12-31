@@ -93,7 +93,7 @@ def test_not_logical():
             "conditions": [{"field": "meta.hidden", "operator": "==", "value": True}],
         }
     )
-    assert sql.startswith("(NOT ")
+    assert sql == "(CASE WHEN JSON_VALUE(metadata, '$.hidden') = :p0 THEN 0 ELSE 1 END = 1)"
 
 
 def test_not_logical_negates_all_conditions():
@@ -106,8 +106,10 @@ def test_not_logical_negates_all_conditions():
             ],
         }
     )
-    assert sql.startswith("(NOT (")
-    assert " AND " in sql
+    assert sql == (
+        "(CASE WHEN JSON_VALUE(metadata, '$.lang') = :p0"
+        " AND TO_NUMBER(JSON_VALUE(metadata, '$.year')) = :p1 THEN 0 ELSE 1 END = 1)"
+    )
     assert sorted(params.values(), key=str) == [2020, "de"]
 
 
@@ -118,7 +120,7 @@ def test_not_of_empty_in_list():
             "conditions": [{"field": "meta.lang", "operator": "in", "value": []}],
         }
     )
-    assert sql == "(NOT 1=0)"
+    assert sql == "(CASE WHEN 1=0 THEN 0 ELSE 1 END = 1)"
     assert params == {}
 
 

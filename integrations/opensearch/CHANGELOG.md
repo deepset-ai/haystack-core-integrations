@@ -1,5 +1,16 @@
 # Changelog
 
+## [integrations/opensearch-v11.0.0] - 2026-12-29
+
+### 🐛 Bug Fixes
+
+- [**breaking**] OpenSearch - default `efficient_filtering` to `True`, set it to `False` to keep the old behavior (#4611)
+
+### 🧪 Testing
+
+- Decouple serialization tests from Haystack OpenAI timeout and retry defaults (#4528)
+
+
 ## [integrations/opensearch-v10.0.1] - 2026-12-03
 
 ### 🐛 Bug Fixes

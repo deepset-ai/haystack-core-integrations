@@ -161,6 +161,24 @@ class TestConvertChatCompletionToChatMessage:
         assert [b["type"] for b in raw] == ["server_tool_use", "web_search_tool_result", "text"]
         assert raw[1]["content"][0]["encrypted_content"] == "ENCRYPTED_PAYLOAD"
 
+    def test_convert_chat_completion_keeps_text_of_split_blocks_unchanged(self):
+        """Claude splits a reply with citations into several text blocks that already contain their own spaces."""
+        texts = ["According to the document, ", "the grass is green", " and ", "the sky is blue", "."]
+        response = Message(
+            id="msg_1",
+            type="message",
+            role="assistant",
+            model="claude-sonnet-4-5",
+            content=[TextBlock(citations=None, text=text, type="text") for text in texts],
+            stop_reason="end_turn",
+            stop_sequence=None,
+            usage=Usage(input_tokens=1, output_tokens=1),
+        )
+
+        message = _convert_chat_completion_to_chat_message(response, ignore_tools_thinking_messages=False)
+
+        assert message.text == "According to the document, the grass is green and the sky is blue."
+
     def test_convert_chat_completion_with_citations(self):
         chat_completion = Message(
             id="msg_03",

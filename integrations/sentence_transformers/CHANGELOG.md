@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/sentence_transformers-v2.2.1] - 2026-12-29
+
+### 🐛 Bug Fixes
+
+- Sentence Transformers - raise pypdfium2 minimum version to 4.15.0 (#4591)
+
+
 ## [integrations/sentence_transformers-v2.2.0] - 2026-11-10
 
 ### 🚀 Features
