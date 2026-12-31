@@ -1038,6 +1038,7 @@ class OpenSearchDocumentStore:
         :param refresh: If True, OpenSearch refreshes all shards involved in the update by query after the request
             completes. If False, no refresh is performed. For more details, see the
             [OpenSearch update_by_query refresh documentation](https://opensearch.org/docs/latest/api-reference/document-apis/update-by-query/).
+        :raises DocumentStoreError: If the update fails, for example because a value doesn't fit the type of its field.
         :returns: The number of documents updated.
         """
         self._ensure_initialized()
@@ -1074,6 +1075,7 @@ class OpenSearchDocumentStore:
         :param refresh: If True, OpenSearch refreshes all shards involved in the update by query after the request
             completes. If False, no refresh is performed. For more details, see the
             [OpenSearch update_by_query refresh documentation](https://opensearch.org/docs/latest/api-reference/document-apis/update-by-query/).
+        :raises DocumentStoreError: If the update fails, for example because a value doesn't fit the type of its field.
         :returns: The number of documents updated.
         """
         await self._ensure_initialized_async()

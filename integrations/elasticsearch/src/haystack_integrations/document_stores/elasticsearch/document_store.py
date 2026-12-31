@@ -1080,6 +1080,7 @@ class ElasticsearchDocumentStore:
         :param refresh: If True, Elasticsearch refreshes all shards involved in the update by query after the request
             completes. If False, no refresh is performed. For more details, see the
             [Elasticsearch update_by_query refresh documentation](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-update-by-query#operation-update-by-query-refresh).
+        :raises DocumentStoreError: If the update fails, for example because a value doesn't fit the type of its field.
         :returns: The number of documents updated.
         """
         self._ensure_initialized()
@@ -1117,6 +1118,7 @@ class ElasticsearchDocumentStore:
         :param refresh: If True, Elasticsearch refreshes all shards involved in the update by query after the request
             completes. If False, no refresh is performed. For more details, see the
             [Elasticsearch update_by_query refresh documentation](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-update-by-query#operation-update-by-query-refresh).
+        :raises DocumentStoreError: If the update fails, for example because a value doesn't fit the type of its field.
         :returns: The number of documents updated.
         """
         await self._ensure_initialized_async()

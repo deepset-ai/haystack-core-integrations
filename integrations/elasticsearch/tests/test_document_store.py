@@ -923,6 +923,15 @@ class TestDocumentStore(
         assert document_store.delete_by_filter(filters, refresh=True) == 1
         assert {doc.id for doc in document_store.filter_documents()} == {"4.5", "5"}
 
+    def test_update_by_filter_float_in_integer_field(self, document_store: ElasticsearchDocumentStore):
+        document_store.write_documents([Document(id="4", meta={"rating": 4})], refresh=True)
+
+        filters = {"field": "meta.rating", "operator": "==", "value": 4}
+        with pytest.raises(DocumentStoreError, match=r"4\.5 cannot be converted to Long without data loss"):
+            document_store.update_by_filter(filters, meta={"rating": 4.5}, refresh=True)
+
+        assert [doc.meta["rating"] for doc in document_store.filter_documents()] == [4]
+
     def test_write_documents(self, document_store: ElasticsearchDocumentStore):
         docs = [Document(id="1")]
         assert document_store.write_documents(docs) == 1

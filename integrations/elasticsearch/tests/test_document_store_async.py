@@ -95,6 +95,16 @@ class TestElasticsearchDocumentStoreAsync(
         assert [doc.id for doc in await document_store.filter_documents_async()] == ["4"]
 
     @pytest.mark.asyncio
+    async def test_update_by_filter_float_in_integer_field_async(self, document_store):
+        await document_store.write_documents_async([Document(id="4", meta={"rating": 4})], refresh=True)
+
+        filters = {"field": "meta.rating", "operator": "==", "value": 4}
+        with pytest.raises(DocumentStoreError, match=r"4\.5 cannot be converted to Long without data loss"):
+            await document_store.update_by_filter_async(filters, meta={"rating": 4.5}, refresh=True)
+
+        assert [doc.meta["rating"] for doc in await document_store.filter_documents_async()] == [4]
+
+    @pytest.mark.asyncio
     async def test_write_documents_async(self, document_store):
         docs = [Document(id="1", content="test")]
         assert await document_store.write_documents_async(docs) == 1
