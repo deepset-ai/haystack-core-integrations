@@ -604,6 +604,18 @@ class TestQdrantDocumentStoreAsync(
 
         assert updated_docs[0].multivector_embedding == [[1.0, 0.0]]
 
+    async def test_unique_metadata_ignores_dict_key_order_async(
+        self, document_store: QdrantDocumentStore, documents_with_reordered_metadata: list[Document]
+    ) -> None:
+        await document_store.write_documents_async(documents_with_reordered_metadata)
+
+        counts = await document_store.count_unique_metadata_by_filter_async(
+            filters={}, metadata_fields=["obj", "items"]
+        )
+        assert counts == {"obj": 1, "items": 1}
+        assert await document_store.get_metadata_field_unique_values_async("obj") == ([{"a": 1, "b": 2}], 1)
+        assert await document_store.get_metadata_field_unique_values_async("items") == ([[{"x": 1, "y": 2}]], 1)
+
     async def test_count_unique_metadata_by_filter_async_with_meta_prefix(self, document_store: QdrantDocumentStore):
         await document_store.write_documents_async(
             [
