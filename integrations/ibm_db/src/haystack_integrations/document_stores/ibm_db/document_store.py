@@ -140,6 +140,9 @@ class IBMDb2DocumentStore:
         :param embedding_dim: Dimension of embedding vectors (default: 768)
         :param distance_metric: Distance metric for similarity search (default: "COSINE"). Supported metrics in Db2:
             "COSINE", "DOT", "EUCLIDEAN", "EUCLIDEAN_SQUARED", "HAMMING", "MANHATTAN".
+            Db2 returns a distance `d`, which is converted so that a higher `Document.score` always means a closer
+            match: `1 - d` (cosine similarity) for "COSINE", `-d` (inner product) for "DOT", and `1 / (1 + d)` for all
+            other metrics.
         :param recreate_table: If True, drop and recreate the table (default: False)
         :param create_vector_index: If True, create a ``CREATE VECTOR INDEX`` on the ``embedding``
             column for approximate nearest-neighbor search acceleration. Requires Db2 12.1.5 or
@@ -1001,6 +1004,20 @@ class IBMDb2DocumentStore:
         """
         return default_from_dict(cls, data)
 
+    def _distance_to_score(self, distance: float) -> float:
+        """
+        Convert a Db2 vector distance (lower is closer) to a score (higher is closer).
+
+        :param distance: Distance returned by `VECTOR_DISTANCE` for the configured metric
+        :return: Score for the configured metric
+        """
+        if self.distance_metric == "COSINE":
+            return 1.0 - distance
+        if self.distance_metric == "DOT":
+            # Db2 returns the negated inner product, so the distance can be negative.
+            return -distance
+        return 1.0 / (1.0 + distance)
+
     def _embedding_retrieval(
         self,
         query_embedding: list[float],
@@ -1014,7 +1031,7 @@ class IBMDb2DocumentStore:
         :param query_embedding: Query embedding vector
         :param filters: Optional filters to apply
         :param top_k: Number of documents to retrieve
-        :return: List of documents with similarity scores
+        :return: List of documents, closest first. A higher score means a closer match.
         :raises ValueError: If query_embedding is invalid
         :raises TypeError: If query_embedding has invalid type
         """
@@ -1069,7 +1086,7 @@ class IBMDb2DocumentStore:
 
         documents = []
         for row in rows:
-            doc_id, content, meta_json, embedding, score = row
+            doc_id, content, meta_json, embedding, distance = row
             meta = json.loads(meta_json) if meta_json else {}
             embedding_list = _parse_embedding(embedding)
             doc = Document(
@@ -1077,7 +1094,7 @@ class IBMDb2DocumentStore:
                 content=content,
                 meta=meta,
                 embedding=embedding_list,
-                score=float(score),
+                score=self._distance_to_score(float(distance)),
             )
             documents.append(doc)
 

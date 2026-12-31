@@ -252,7 +252,7 @@ class TestDocumentStore(
 
         A fresh store with embedding_dim=4 is created for each metric so the
         test is independent of the default `document_store` fixture.
-        All Db2 distance metrics return scores ordered ASC (smaller = more similar).
+        Scores are ordered DESC for all metrics (higher = more similar).
         """
         table_name = f"haystack_metric_{metric.lower()}_{sys.version_info.major}_{sys.version_info.minor}"
         store = IBMDb2DocumentStore(
@@ -290,7 +290,7 @@ class TestDocumentStore(
             assert "most_similar" in contents, f"[{metric}] 'most_similar' missing from top-2: {contents}"
             assert "least_similar" not in contents, f"[{metric}] 'least_similar' appeared in top-2: {contents}"
 
-            # Scores must be finite floats and ordered ASC (ORDER BY score ASC)
+            # Scores must be finite floats, with the closest document scoring highest
             for doc in results:
                 assert doc.score is not None, f"[{metric}] score is None"
                 assert math.isfinite(doc.score), f"[{metric}] non-finite score: {doc.score}"
@@ -298,8 +298,8 @@ class TestDocumentStore(
                 f"[{metric}] Expected 'most_similar' at rank-1, got '{results[0].content}' "
                 f"(scores: {[r.score for r in results]})"
             )
-            assert results[0].score <= results[1].score, (
-                f"[{metric}] Score ordering wrong: {results[0].score} > {results[1].score}"
+            assert results[0].score > results[1].score, (
+                f"[{metric}] Score ordering wrong: {results[0].score} <= {results[1].score}"
             )
 
         finally:
@@ -782,9 +782,31 @@ class TestIBMDb2DocumentStoreUnit:
         assert [d.id for d in docs] == ["d1", "d2"]
         assert docs[0].meta == {"k": "v"}
         assert docs[0].embedding == [0.1, 0.2, 0.3, 0.4]
-        assert docs[0].score == 0.05
+        assert docs[0].score == pytest.approx(0.95)
+        assert docs[1].score == pytest.approx(0.8)
         assert docs[1].meta == {}
         assert docs[1].embedding is None
+
+    @pytest.mark.parametrize(
+        ("metric", "distances", "expected_scores"),
+        [
+            ("COSINE", (0.0, 1.0, 2.0), (1.0, 0.0, -1.0)),
+            ("DOT", (-4.0, 0.0, 3.0), (4.0, 0.0, -3.0)),
+            ("EUCLIDEAN", (0.0, 1.0, 3.0), (1.0, 0.5, 0.25)),
+            ("EUCLIDEAN_SQUARED", (0.0, 1.0, 3.0), (1.0, 0.5, 0.25)),
+            ("HAMMING", (0.0, 1.0, 3.0), (1.0, 0.5, 0.25)),
+            ("MANHATTAN", (0.0, 1.0, 3.0), (1.0, 0.5, 0.25)),
+        ],
+    )
+    def test_embedding_retrieval_scores_closer_documents_higher(self, mocked_store, metric, distances, expected_scores):
+        store, _, cur = mocked_store
+        store.distance_metric = metric
+        cur.fetchall.return_value = [(f"d{i}", "content", None, None, d) for i, d in enumerate(distances)]
+
+        docs = store._embedding_retrieval([0.1, 0.2, 0.3, 0.4], top_k=3)
+
+        assert [doc.id for doc in docs] == ["d0", "d1", "d2"]
+        assert [doc.score for doc in docs] == pytest.approx(expected_scores)
 
     def test_embedding_retrieval_appends_filter_and_null_check(self, mocked_store):
         store, _, cur = mocked_store
