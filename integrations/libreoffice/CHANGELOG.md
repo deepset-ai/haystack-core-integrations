@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/libreoffice-v2.0.1] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- LibreOffice - keep ByteStream metadata (#4578)
+
+
 ## [integrations/libreoffice-v2.0.0] - 2026-10-16
 
 ### 🧪 Testing

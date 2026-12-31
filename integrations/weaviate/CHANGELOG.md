@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/weaviate-v8.2.3] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- Weaviate - keep timezone offsets in date filters and returned documents (#4600)
+
+
 ## [integrations/weaviate-v8.2.2] - 2026-12-18
 
 ### 🐛 Bug Fixes

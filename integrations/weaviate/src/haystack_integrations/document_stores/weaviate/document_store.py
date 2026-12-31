@@ -34,7 +34,7 @@ from weaviate.embedded import EmbeddedOptions
 from weaviate.types import VECTORS
 from weaviate.util import generate_uuid5
 
-from ._filters import convert_filters, validate_filters
+from ._filters import _format_date, convert_filters, validate_filters
 from .auth import AuthCredentials
 
 logger = logging.getLogger(__name__)
@@ -957,7 +957,7 @@ class WeaviateDocumentStore:
 
         for key, value in document_data.items():
             if isinstance(value, dt.datetime):
-                document_data[key] = value.strftime("%Y-%m-%dT%H:%M:%SZ")
+                document_data[key] = _format_date(value)
 
         if weaviate_meta := getattr(data, "metadata", None):
             # Depending on the type of retrieval we get score from different fields.

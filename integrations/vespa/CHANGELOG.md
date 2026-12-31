@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/vespa-v3.0.3] - 2026-12-29
+
+### 🐛 Bug Fixes
+
+- Vespa - validate filter field names before writing them into YQL (#4581)
+
+
 ## [integrations/vespa-v3.0.2] - 2026-12-09
 
 ### 🐛 Bug Fixes

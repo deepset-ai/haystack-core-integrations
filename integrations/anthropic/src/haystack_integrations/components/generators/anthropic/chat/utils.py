@@ -478,7 +478,8 @@ def _convert_chat_completion_to_chat_message(
     text = ""
 
     if not (ignore_tools_thinking_messages and tool_calls):
-        text = " ".join(block.text for block in blocks if block.type == "text")
+        # the text blocks already contain their own whitespace
+        text = "".join(block.text for block in blocks if block.type == "text")
 
     # Dump the chat completion to a dict
     response_dict = anthropic_response.model_dump()

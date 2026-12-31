@@ -1,6 +1,18 @@
 import numpy as np
 import pytest
+from haystack import Document
 from haystack.dataclasses import SparseEmbedding
+from qdrant_client.http import models
+
+
+@pytest.fixture
+def native_filter_case() -> tuple[list[Document], models.Filter]:
+    documents = [
+        Document(content="one", embedding=[1.0, 0.0], meta={"tags": ["red"]}),
+        Document(content="two", embedding=[0.0, 1.0], meta={"tags": ["red", "blue"]}),
+    ]
+    native = models.Filter(must=[models.FieldCondition(key="meta.tags", values_count=models.ValuesCount(gte=2))])
+    return documents, native
 
 
 @pytest.fixture(scope="session")

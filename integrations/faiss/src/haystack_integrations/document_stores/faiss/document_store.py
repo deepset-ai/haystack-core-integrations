@@ -138,6 +138,16 @@ class FAISSDocumentStore:
         return doc.meta.get(field)
 
     @staticmethod
+    def _get_meta_value(doc: Document, field: str) -> Any:
+        """
+        Helper to get a metadata value from doc. The field name can include or omit the 'meta.' prefix.
+
+        Unlike `_get_doc_value`, this always reads from `doc.meta`, so a metadata field named like a Document
+        attribute (for example `score` or `embedding`) is not confused with that attribute.
+        """
+        return doc.meta.get(field.removeprefix("meta."))
+
+    @staticmethod
     def _get_filter_value(doc: Document, field: str) -> Any:
         """
         Helper to get the value a filter condition compares against.
@@ -498,7 +508,7 @@ class FAISSDocumentStore:
         """
         values = []
         for doc in self.documents.values():
-            val = FAISSDocumentStore._get_doc_value(doc, field_name)
+            val = FAISSDocumentStore._get_meta_value(doc, field_name)
             if val is not None:
                 values.append(val)
 
@@ -529,7 +539,7 @@ class FAISSDocumentStore:
         """
         values = []
         for doc in self.filter_documents(filters=filters):
-            val = FAISSDocumentStore._get_doc_value(doc, metadata_field)
+            val = FAISSDocumentStore._get_meta_value(doc, metadata_field)
             if val is not None:
                 values.append(val)
 
@@ -565,7 +575,7 @@ class FAISSDocumentStore:
         for field in metadata_fields:
             unique_vals: set[Any] = set()
             for doc in filtered_docs:
-                val = FAISSDocumentStore._get_doc_value(doc, field)
+                val = FAISSDocumentStore._get_meta_value(doc, field)
                 if val is not None:
                     unique_vals.add(_dedup_key(val))
             counts[field] = len(unique_vals)

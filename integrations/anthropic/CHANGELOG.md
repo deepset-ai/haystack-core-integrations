@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/anthropic-v8.2.3] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- Anthropic - do not add spaces between text blocks (#4609)
+
+
 ## [integrations/anthropic-v8.2.2] - 2026-12-28
 
 ### 🐛 Bug Fixes

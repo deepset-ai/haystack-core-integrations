@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/qdrant-v15.0.2] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- Align Qdrant document count annotations with native filter support (#4596)
+
+
 ## [integrations/qdrant-v15.0.1] - 2026-12-08
 
 ### 🐛 Bug Fixes

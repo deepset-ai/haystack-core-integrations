@@ -2,6 +2,11 @@ import asyncio
 import io
 import json
 import os
+import select
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,8 +23,10 @@ from mcp import types
 from haystack_integrations.tools.mcp import (
     MCPTool,
     MCPToolNotFoundError,
+    MCPToolset,
     SSEServerInfo,
     StdioServerInfo,
+    StreamableHttpServerInfo,
 )
 from haystack_integrations.tools.mcp.mcp_tool import (
     AsyncExecutor,
@@ -44,6 +51,21 @@ def simple_haystack_tool(name: str) -> str:
 def _tools_page(*names: str, next_cursor: str | None = None) -> types.ListToolsResult:
     tools = [{"name": name, "inputSchema": {"type": "object"}} for name in names]
     return types.ListToolsResult.model_validate({"tools": tools, "nextCursor": next_cursor})
+
+
+def _process_exited(pid: int, timeout: float = 5.0) -> bool:
+    """Polls until no process with `pid` exists, or `timeout` seconds pass."""
+    deadline = time.monotonic() + timeout
+    while True:
+        # Signal 0 also succeeds for an unreaped zombie process.
+        # Verify that the SDK has both terminated and reaped the subprocess.
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
 
 
 # from https://modelcontextprotocol.io/specification/draft/server/tools#output-schema
@@ -617,6 +639,181 @@ class TestMCPTool:
 
         with pytest.raises(RuntimeError, match="broken"):
             _MCPClientSessionManager(client, timeout=5.0)
+
+    def test_session_manager_cleans_up_worker_after_connection_timeout(self):
+        class HangingClient(MCPClient):
+            def __init__(self):
+                super().__init__()
+                self.started = threading.Event()
+                self.closed = threading.Event()
+                self.release = asyncio.Event()
+                self.connect_task = None
+                self.cleanup_task = None
+
+            async def connect(self):
+                self.connect_task = asyncio.current_task()
+                self.started.set()
+                await self.release.wait()
+                return []
+
+            async def aclose(self):
+                # Recorded before `closed` is set, so the test thread sees it once `closed.wait()` returns.
+                self.cleanup_task = asyncio.current_task()
+                self.closed.set()
+
+        executor = AsyncExecutor.get_instance()
+        client = HangingClient()
+
+        try:
+            with pytest.raises(TimeoutError):
+                _MCPClientSessionManager(client, timeout=1.0)
+
+            assert client.started.is_set()
+            assert client.closed.wait(timeout=1), "Client cleanup was not performed after connection timeout"
+            # The SDK's AnyIO cancel scopes must be exited in the task that entered them.
+            assert client.connect_task is client.cleanup_task, "Client was closed in a different task than connected"
+        finally:
+            # Unblock the hanging connect so a failing run does not leave the worker behind.
+            executor.get_loop().call_soon_threadsafe(client.release.set)
+            client.closed.wait(timeout=5)
+
+    @pytest.mark.integration
+    @pytest.mark.skipif(os.name != "posix", reason="Checking whether a process exists with os.kill(pid, 0) needs POSIX")
+    @pytest.mark.parametrize("component", ["tool", "toolset"])
+    def test_connection_timeout_terminates_stdio_process(self, tmp_path, component):
+        pid_file = tmp_path / "server.pid"
+        release_file = tmp_path / "release"
+        server_script = tmp_path / "hanging_server.py"
+
+        # Reads the initialize request, records its PID, then never answers, until released or after 45 s.
+        server_script.write_text(
+            """
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+pid_file = Path(sys.argv[1])
+release_file = Path(sys.argv[2])
+
+request = json.loads(sys.stdin.readline())
+assert request["method"] == "initialize"
+
+pid_file.write_text(str(os.getpid()))
+
+deadline = time.monotonic() + 45
+while not release_file.exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+"""
+        )
+
+        server_info = StdioServerInfo(
+            command=sys.executable, args=[str(server_script), str(pid_file), str(release_file)]
+        )
+
+        pid = None
+        try:
+            with pytest.raises(MCPConnectionError) as exc_info:
+                if component == "tool":
+                    MCPTool(name="add", server_info=server_info, connection_timeout=3, eager_connect=True)
+                else:
+                    MCPToolset(server_info=server_info, connection_timeout=3, eager_connect=True)
+
+            assert isinstance(exc_info.value.__cause__, TimeoutError)
+            assert pid_file.exists(), "Server did not receive the MCP initialization request"
+
+            pid = int(pid_file.read_text())
+            assert _process_exited(pid), f"STDIO server process {pid} survived connection timeout"
+        finally:
+            release_file.touch()
+            if pid is not None:
+                _process_exited(pid)
+
+    @pytest.mark.integration
+    @pytest.mark.parametrize("component", ["tool", "toolset"])
+    @pytest.mark.parametrize("transport", ["sse", "streamable-http"])
+    def test_connection_timeout_closes_http_transport(self, component, transport):
+        initialization_received = threading.Event()
+        client_disconnected = threading.Event()
+        release = threading.Event()
+
+        class HangingServer(BaseHTTPRequestHandler):
+            """Accepts the MCP `initialize` request but never answers it."""
+
+            protocol_version = "HTTP/1.1"
+
+            def _wait_for_disconnect(self):
+                # Holds the connection open and reports when the client closes it.
+                while not release.is_set():
+                    readable, _, _ = select.select([self.connection], [], [], 0.1)
+                    if readable:
+                        try:
+                            data = self.connection.recv(4096)
+                        except (ConnectionResetError, ConnectionAbortedError):
+                            client_disconnected.set()
+                            break
+                        if not data:
+                            client_disconnected.set()
+                            break
+                self.close_connection = True
+
+            def do_GET(self):
+                # SSE: open the event stream and advertise the endpoint for POSTs, then send nothing more.
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b"event: endpoint\ndata: /messages\n\n")
+                self.wfile.flush()
+                self._wait_for_disconnect()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", 0))
+                request = json.loads(self.rfile.read(length))
+                if request.get("method") != "initialize":
+                    self.send_response(400)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+
+                initialization_received.set()
+                if transport == "sse":
+                    # Accept the POST; the response would arrive on the SSE stream, which stays silent.
+                    self.send_response(202)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                else:
+                    # Streamable HTTP answers on the POST itself, so leave it unanswered.
+                    self._wait_for_disconnect()
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), HangingServer) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base_url = f"http://127.0.0.1:{server.server_port}"
+
+            try:
+                # The transport timeout is longer than `connection_timeout`, so only the latter can fire.
+                if transport == "sse":
+                    server_info = SSEServerInfo(url=f"{base_url}/sse", timeout=30)
+                else:
+                    server_info = StreamableHttpServerInfo(url=f"{base_url}/mcp", timeout=30)
+
+                with pytest.raises(MCPConnectionError) as exc_info:
+                    if component == "tool":
+                        MCPTool(name="add", server_info=server_info, connection_timeout=3, eager_connect=True)
+                    else:
+                        MCPToolset(server_info=server_info, connection_timeout=3, eager_connect=True)
+
+                assert isinstance(exc_info.value.__cause__, TimeoutError)
+                assert initialization_received.is_set(), "Server did not receive the MCP initialization request"
+                assert client_disconnected.wait(timeout=5), f"{transport} connection survived initialization timeout"
+            finally:
+                release.set()
+                server.shutdown()
+                thread.join(timeout=5)
 
     @pytest.mark.skipif(not os.environ.get("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
     @pytest.mark.integration

@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/solr-v2.3.0] - 2026-12-30
+
+### 🚀 Features
+
+- SolrEmbeddingRetriever - add optional num_candidates (#4575)
+
+
 ## [integrations/solr-v2.2.0] - 2026-12-23
 
 ### 🚀 Features

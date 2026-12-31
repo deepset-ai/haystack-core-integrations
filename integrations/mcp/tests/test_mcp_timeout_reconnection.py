@@ -81,14 +81,36 @@ class TestMCPTimeoutReconnection:
             await client.call_tool("any", {})
 
     @pytest.mark.asyncio
-    async def test_call_tool_wraps_is_error_response_as_invocation_error(self):
+    @pytest.mark.parametrize(
+        ("content", "expected_details"),
+        [
+            pytest.param([types.TextContent(type="text", text="server said no")], "server said no", id="text"),
+            pytest.param(
+                [types.TextContent(type="text", text="line 1\nline 2"), types.TextContent(type="text", text="line 3")],
+                "line 1\nline 2\nline 3",
+                id="multiple_text_blocks",
+            ),
+            pytest.param(
+                [
+                    types.TextContent(type="text", text="render failed"),
+                    types.ImageContent(type="image", data="aGk=", mimeType="image/png"),
+                ],
+                "render failed\n"
+                + types.ImageContent(type="image", data="aGk=", mimeType="image/png").model_dump_json(by_alias=True),
+                id="text_and_image",
+            ),
+        ],
+    )
+    async def test_call_tool_wraps_is_error_response_as_invocation_error(self, content, expected_details):
         client = StdioClient(command="echo")
         client.session = AsyncMock()
-        bad_result = types.CallToolResult(content=[types.TextContent(type="text", text="server said no")], isError=True)
-        client.session.call_tool = AsyncMock(return_value=bad_result)
+        client.session.call_tool = AsyncMock(return_value=types.CallToolResult(content=content, isError=True))
 
-        with pytest.raises(MCPInvocationError, match=r"^Tool 'x' returned an error: .*server said no"):
+        with pytest.raises(MCPInvocationError) as exc_info:
             await client.call_tool("x", {})
+
+        # The server's own text, as the LLM should read it, not the repr of the SDK's content objects
+        assert str(exc_info.value) == f"Tool 'x' returned an error: {expected_details}"
 
     @pytest.mark.asyncio
     async def test_call_tool_stdio_does_not_retry_on_connection_error(self):

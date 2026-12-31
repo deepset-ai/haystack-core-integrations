@@ -2,6 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import os
+from collections.abc import Generator
 from typing import Any
 
 import pytest
@@ -9,6 +11,8 @@ from haystack.utils import Secret
 from requests_mock import Mocker
 
 from haystack_integrations.utils.nvidia import Model, NimBackend
+
+from .provider_outage import get_outage_reason
 
 
 class MockBackend(NimBackend):
@@ -57,3 +61,31 @@ def allow_deserialization_of_test_modules(monkeypatch):
     allowlist, so trust them explicitly; haystack-ai 2.x ignores this environment variable.
     """
     monkeypatch.setenv("HAYSTACK_DESERIALIZATION_ALLOWLIST", "tests,test_*")
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """
+    Skip an integration test if the NVIDIA API is still unavailable after the last retry.
+
+    An outage is nothing we can fix, so it should not turn CI red.
+    """
+    report = yield
+    if not report.failed or call.excinfo is None or item.get_closest_marker("integration") is None:
+        return report
+
+    # pytest-rerunfailures sets `execution_count`. Earlier attempts must stay failed, otherwise they are not retried.
+    retries = item.config.getoption("reruns", default=None) or 0
+    if getattr(item, "execution_count", 1) <= retries:
+        return report
+
+    if reason := get_outage_reason(call.excinfo.value):
+        path, line, _ = item.location
+        report.outcome = "skipped"
+        report.longrepr = (path, (line or 0) + 1, f"Skipped: NVIDIA API unavailable: {reason}")
+        if summary_path := os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(summary_path, "a", encoding="utf-8") as summary:
+                summary.write(f"- ⚠️ `{item.name}` skipped, NVIDIA API unavailable: {reason}\n")
+    return report

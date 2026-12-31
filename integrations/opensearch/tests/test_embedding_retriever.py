@@ -20,7 +20,7 @@ def test_init_default():
     assert retriever._filters == {}
     assert retriever._top_k == 10
     assert retriever._filter_policy == FilterPolicy.REPLACE
-    assert retriever._efficient_filtering is False
+    assert retriever._efficient_filtering is True
 
     retriever = OpenSearchEmbeddingRetriever(document_store=mock_store, filter_policy="replace")
     assert retriever._filter_policy == FilterPolicy.REPLACE
@@ -89,7 +89,7 @@ def test_to_dict(_mock_opensearch_client):
             "filter_policy": "replace",
             "custom_query": {"some": "custom query"},
             "raise_on_failure": True,
-            "efficient_filtering": False,
+            "efficient_filtering": True,
             "search_kwargs": None,
         },
     }
@@ -110,7 +110,7 @@ def test_from_dict(_mock_opensearch_client):
             "filter_policy": "replace",
             "custom_query": {"some": "custom query"},
             "raise_on_failure": False,
-            "efficient_filtering": True,
+            "efficient_filtering": False,
         },
     }
     retriever = OpenSearchEmbeddingRetriever.from_dict(data)
@@ -120,7 +120,7 @@ def test_from_dict(_mock_opensearch_client):
     assert retriever._custom_query == {"some": "custom query"}
     assert retriever._raise_on_failure is False
     assert retriever._filter_policy == FilterPolicy.REPLACE
-    assert retriever._efficient_filtering is True
+    assert retriever._efficient_filtering is False
 
     # For backwards compatibility with older versions of the retriever without a filter policy
     data = {
@@ -172,7 +172,7 @@ def test_run():
         filters={},
         top_k=10,
         custom_query=None,
-        efficient_filtering=False,
+        efficient_filtering=True,
         search_kwargs=None,
     )
     assert len(res) == 1
@@ -192,7 +192,7 @@ async def test_run_async():
         filters={},
         top_k=10,
         custom_query=None,
-        efficient_filtering=False,
+        efficient_filtering=True,
         search_kwargs=None,
     )
     assert len(res) == 1
@@ -209,7 +209,7 @@ def test_run_init_params():
         filters={"from": "init"},
         top_k=11,
         custom_query="custom_query",
-        efficient_filtering=True,
+        efficient_filtering=False,
         search_kwargs={"k": 10},
     )
     res = retriever.run(query_embedding=[0.5, 0.7])
@@ -218,7 +218,7 @@ def test_run_init_params():
         filters={"from": "init"},
         top_k=11,
         custom_query="custom_query",
-        efficient_filtering=True,
+        efficient_filtering=False,
         search_kwargs={"k": 10},
     )
     assert len(res) == 1
@@ -244,7 +244,7 @@ async def test_run_async_init_params():
         filters={"from": "init"},
         top_k=11,
         custom_query="custom_query",
-        efficient_filtering=False,
+        efficient_filtering=True,
         search_kwargs={"k": 10},
     )
     assert len(res) == 1
@@ -260,14 +260,14 @@ def test_run_time_params():
         document_store=mock_store, filters={"from": "init"}, top_k=11, search_kwargs={"k": 10}
     )
     res = retriever.run(
-        query_embedding=[0.5, 0.7], filters={"from": "run"}, top_k=9, efficient_filtering=True, search_kwargs={"k": 9}
+        query_embedding=[0.5, 0.7], filters={"from": "run"}, top_k=9, efficient_filtering=False, search_kwargs={"k": 9}
     )
     mock_store._embedding_retrieval.assert_called_once_with(
         query_embedding=[0.5, 0.7],
         filters={"from": "run"},
         top_k=9,
         custom_query=None,
-        efficient_filtering=True,
+        efficient_filtering=False,
         search_kwargs={"k": 9},
     )
     assert len(res) == 1
@@ -287,7 +287,7 @@ async def test_run_async_time_params():
         filters={"from": "run"},
         top_k=9,
         custom_query=None,
-        efficient_filtering=False,
+        efficient_filtering=True,
         search_kwargs=None,
     )
     assert len(res) == 1
@@ -343,7 +343,7 @@ def test_run_with_runtime_document_store():
         filters={},
         top_k=10,
         custom_query=None,
-        efficient_filtering=False,
+        efficient_filtering=True,
         search_kwargs=None,
     )
     initial_store._embedding_retrieval.assert_not_called()
@@ -381,7 +381,7 @@ async def test_run_async_with_runtime_document_store():
         filters={},
         top_k=10,
         custom_query=None,
-        efficient_filtering=False,
+        efficient_filtering=True,
         search_kwargs=None,
     )
     initial_store._embedding_retrieval_async.assert_not_called()

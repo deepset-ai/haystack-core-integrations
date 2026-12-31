@@ -292,6 +292,21 @@ class TestFAISSDocumentStore(
         counts = document_store.count_unique_metadata_by_filter(filters={}, metadata_fields=["tags", "meta.info"])
         assert counts == {"tags": 2, "meta.info": 2}
 
+    def test_metadata_methods_with_fields_named_like_document_attributes(self, document_store):
+        document_store.write_documents(
+            [
+                Document(content="a", embedding=[0.1] * 768, meta={"score": 0.9, "embedding": "model-a"}),
+                Document(content="b", embedding=[0.2] * 768, meta={"score": 0.2, "embedding": "model-b"}),
+                Document(content="c", embedding=[0.3] * 768, meta={"score": 0.5, "embedding": "model-a"}),
+            ]
+        )
+
+        assert document_store.get_metadata_field_min_max("score") == {"min": 0.2, "max": 0.9}
+        assert document_store.get_metadata_field_unique_values("score") == ([0.2, 0.5, 0.9], 3)
+        assert document_store.get_metadata_field_unique_values("embedding") == (["model-a", "model-b"], 2)
+        counts = document_store.count_unique_metadata_by_filter(filters={}, metadata_fields=["score", "embedding"])
+        assert counts == {"score": 3, "embedding": 2}
+
 
 @pytest.mark.parametrize("index_string", ["Flat", "HNSW32"])
 def test_search_scores_higher_for_closer_documents(index_string):

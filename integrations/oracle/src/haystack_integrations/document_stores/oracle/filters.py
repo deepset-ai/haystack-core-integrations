@@ -62,11 +62,11 @@ class FilterTranslator:
             if op == "OR":
                 parts = [self.translate(c, params, counter) for c in filters["conditions"]]
                 return "(" + " OR ".join(parts) + ")"
-            # NOT negates the AND of all its conditions, not only the first one
+            # NOT negates the AND of all its conditions, not only the first one.
+            # A comparison with a missing field is NULL, and so is its negation. CASE treats
+            # NULL as false, so NOT matches those rows as Python's `not (None == x)` does.
             parts = [self.translate(c, params, counter) for c in filters["conditions"]]
-            if len(parts) == 1:
-                return "(NOT " + parts[0] + ")"
-            return "(NOT (" + " AND ".join(parts) + "))"
+            return "(CASE WHEN " + " AND ".join(parts) + " THEN 0 ELSE 1 END = 1)"
 
         # Comparison leaf — validate required keys first
         if "field" not in filters:

@@ -442,8 +442,9 @@ class TestDocumentStoreAsync(
 
         filters = {"field": "meta_field", "operator": "==", "value": "custom_value"}
 
+        # with top_k=1, the matching document is only found if the filter is applied during the kNN search
         results = await document_store_embedding_dim_4_no_emb_returned._embedding_retrieval_async(
-            query_embedding=[0.1, 0.1, 0.1, 0.1], top_k=3, filters=filters
+            query_embedding=[0.1, 0.1, 0.1, 0.1], top_k=1, filters=filters
         )
         assert len(results) == 1
         assert results[0].content == "Not very similar document with meta field"

@@ -35,7 +35,7 @@ class OpenSearchEmbeddingRetriever:
         filter_policy: str | FilterPolicy = FilterPolicy.REPLACE,
         custom_query: dict[str, Any] | None = None,
         raise_on_failure: bool = True,
-        efficient_filtering: bool = False,
+        efficient_filtering: bool = True,
         search_kwargs: dict[str, Any] | None = None,
     ) -> None:
         """
@@ -74,6 +74,9 @@ class OpenSearchEmbeddingRetriever:
             }
             ```
 
+        This `custom_query` applies the filters after the kNN search. To apply them during the search, place
+        `"filter": "$filters"` next to `"vector"` instead. Filters must then be provided in every call.
+
         For this `custom_query`, an example `run()` could be:
 
         ```python
@@ -91,8 +94,12 @@ class OpenSearchEmbeddingRetriever:
         :param raise_on_failure:
             If `True`, raises an exception if the API call fails.
             If `False`, logs a warning and returns an empty list.
-        :param efficient_filtering: If `True`, the filter will be applied during the approximate kNN search.
-            This is only supported for knn engines "faiss" and "lucene" and does not work with the default "nmslib".
+        :param efficient_filtering: If `True`, filters are applied during the approximate kNN search, so that up to
+            `top_k` matching documents are returned.
+            If `False`, filters are applied after the search, only to the nearest documents it found. Fewer than `top_k`
+            documents can then be returned, even if more documents match the filters.
+            `True` is only supported by the "faiss" and "lucene" engines. Set it to `False` for indices that use the
+            deprecated "nmslib" engine. This parameter has no effect when `custom_query` is used.
         :param search_kwargs: Additional keyword arguments for finetuning the embedding search.
             E.g., to specify `k` and `ef_search`
             ```python
@@ -220,6 +227,9 @@ class OpenSearchEmbeddingRetriever:
             }
             ```
 
+        This `custom_query` applies the filters after the kNN search. To apply them during the search, place
+        `"filter": "$filters"` next to `"vector"` instead. Filters must then be provided in every call.
+
         For this `custom_query`, an example `run()` could be:
 
         ```python
@@ -235,8 +245,13 @@ class OpenSearchEmbeddingRetriever:
         )
         ```
 
-        :param efficient_filtering: If `True`, the filter will be applied during the approximate kNN search.
-            This is only supported for knn engines "faiss" and "lucene" and does not work with the default "nmslib".
+        :param efficient_filtering: If `True`, filters are applied during the approximate kNN search, so that up to
+            `top_k` matching documents are returned.
+            If `False`, filters are applied after the search, only to the nearest documents it found. Fewer than `top_k`
+            documents can then be returned, even if more documents match the filters.
+            `True` is only supported by the "faiss" and "lucene" engines. Set it to `False` for indices that use the
+            deprecated "nmslib" engine. This parameter has no effect when `custom_query` is used.
+            If not provided, defaults to the value set at initialization.
         :param document_store: Optional instance of OpenSearchDocumentStore to use with the Retriever.
         :param search_kwargs: Additional keyword arguments for finetuning the embedding search. If not provided,
             defaults to the parameter set at initialization (if any).
@@ -340,6 +355,9 @@ class OpenSearchEmbeddingRetriever:
             }
             ```
 
+        This `custom_query` applies the filters after the kNN search. To apply them during the search, place
+        `"filter": "$filters"` next to `"vector"` instead. Filters must then be provided in every call.
+
         For this `custom_query`, an example `run()` could be:
 
         ```python
@@ -355,8 +373,13 @@ class OpenSearchEmbeddingRetriever:
         )
         ```
 
-        :param efficient_filtering: If `True`, the filter will be applied during the approximate kNN search.
-            This is only supported for knn engines "faiss" and "lucene" and does not work with the default "nmslib".
+        :param efficient_filtering: If `True`, filters are applied during the approximate kNN search, so that up to
+            `top_k` matching documents are returned.
+            If `False`, filters are applied after the search, only to the nearest documents it found. Fewer than `top_k`
+            documents can then be returned, even if more documents match the filters.
+            `True` is only supported by the "faiss" and "lucene" engines. Set it to `False` for indices that use the
+            deprecated "nmslib" engine. This parameter has no effect when `custom_query` is used.
+            If not provided, defaults to the value set at initialization.
         :param document_store: Optional instance of OpenSearchDocumentStore to use with the Retriever.
         :param search_kwargs: Additional keyword arguments for finetuning the embedding search. If not provided,
             defaults to the parameter set at initialization (if any).

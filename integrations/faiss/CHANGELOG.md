@@ -1,5 +1,12 @@
 # Changelog
 
+## [integrations/faiss-v4.0.2] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- *(faiss)* Read metadata fields named like Document attributes from meta (#4582)
+
+
 ## [integrations/faiss-v4.0.1] - 2026-12-16
 
 ### 🐛 Bug Fixes
