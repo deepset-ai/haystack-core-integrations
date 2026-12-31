@@ -46,6 +46,17 @@ class TestConvertFiltersToQdrantUnit:
         with pytest.raises(FilterError, match="not an int or float or datetime string"):
             convert_filters_to_qdrant({"operator": operator, "field": "meta.x", "value": "not-a-date"})
 
+    def test_eq_none_is_converted_to_is_empty(self):
+        qdrant_filter = convert_filters_to_qdrant({"operator": "==", "field": "meta.x", "value": None})
+        assert qdrant_filter == models.Filter(
+            must=[models.IsEmptyCondition(is_empty=models.PayloadField(key="meta.x"))]
+        )
+
+    @pytest.mark.parametrize("operator", ["<", "<=", ">", ">="])
+    def test_range_operators_with_none_match_nothing(self, operator):
+        qdrant_filter = convert_filters_to_qdrant({"operator": operator, "field": "meta.x", "value": None})
+        assert qdrant_filter == models.Filter(must=[models.FieldCondition(key="meta.x", match=models.MatchAny(any=[]))])
+
     @pytest.mark.parametrize("operator", ["<", "<=", ">", ">="])
     def test_range_operators_accept_datetime_strings(self, operator):
         qdrant_filter = convert_filters_to_qdrant(
@@ -328,45 +339,28 @@ class TestQdrantFilters(FilterDocumentsTest):
             ],
         )
 
-    # ======== OVERRIDES FOR NONE VALUED FILTERS ========
-
-    def test_comparison_equal_with_none(self, document_store, filterable_docs):
-        document_store.write_documents(filterable_docs)
-        with pytest.raises(FilterError):
-            result = document_store.filter_documents(filters={"field": "meta.number", "operator": "==", "value": None})
-            self.assert_documents_are_equal(result, [d for d in filterable_docs if d.meta.get("number") is None])
-
-    def test_comparison_not_equal_with_none(self, document_store, filterable_docs):
-        document_store.write_documents(filterable_docs)
-        with pytest.raises(FilterError):
-            result = document_store.filter_documents(filters={"field": "meta.number", "operator": "!=", "value": None})
-            self.assert_documents_are_equal(result, [d for d in filterable_docs if d.meta.get("number") is not None])
-
-    def test_comparison_greater_than_with_none(self, document_store, filterable_docs):
-        document_store.write_documents(filterable_docs)
-        with pytest.raises(FilterError):
-            result = document_store.filter_documents(filters={"field": "meta.number", "operator": ">", "value": None})
-            self.assert_documents_are_equal(result, [])
-
-    def test_comparison_greater_than_equal_with_none(self, document_store, filterable_docs):
-        document_store.write_documents(filterable_docs)
-        with pytest.raises(FilterError):
-            result = document_store.filter_documents(filters={"field": "meta.number", "operator": ">=", "value": None})
-            self.assert_documents_are_equal(result, [])
-
-    def test_comparison_less_than_with_none(self, document_store, filterable_docs):
-        document_store.write_documents(filterable_docs)
-        with pytest.raises(FilterError):
-            result = document_store.filter_documents(filters={"field": "meta.number", "operator": "<", "value": None})
-            self.assert_documents_are_equal(result, [])
-
-    def test_comparison_less_than_equal_with_none(self, document_store, filterable_docs):
-        document_store.write_documents(filterable_docs)
-        with pytest.raises(FilterError):
-            result = document_store.filter_documents(filters={"field": "meta.number", "operator": "<=", "value": None})
-            self.assert_documents_are_equal(result, [])
-
-    # ======== ========================== ========
+    @pytest.mark.parametrize(
+        ("operator", "value", "expected_ids"),
+        [
+            ("==", None, ["missing", "null"]),
+            ("!=", None, ["english", "french"]),
+            ("in", ["en", None], ["english", "missing", "null"]),
+            ("in", [None], ["missing", "null"]),
+            ("not in", ["en", None], ["french"]),
+            ("not in", [None], ["english", "french"]),
+        ],
+    )
+    def test_none_matches_null_and_missing_fields(self, document_store, operator, value, expected_ids):
+        document_store.write_documents(
+            [
+                Document(id="english", content="a", meta={"lang": "en"}),
+                Document(id="french", content="b", meta={"lang": "fr"}),
+                Document(id="null", content="c", meta={"lang": None}),
+                Document(id="missing", content="d"),
+            ]
+        )
+        result = document_store.filter_documents({"field": "meta.lang", "operator": operator, "value": value})
+        assert sorted(doc.id for doc in result) == expected_ids
 
     @pytest.mark.skip(reason="Cannot distinguish errors yet")
     def test_missing_top_level_operator_key(self, document_store, filterable_docs): ...
