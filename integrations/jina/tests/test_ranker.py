@@ -221,6 +221,38 @@ class TestJinaRanker:
             with pytest.raises(RuntimeError, match="Bad request"):
                 ranker.run(query="q", documents=[Document(content="doc")])
 
+    def test_run_on_empty_docs_returns_meta(self):
+        ranker = JinaRanker(api_key=Secret.from_token("fake-api-key"))
+
+        result = ranker.run(query="a", documents=[])
+
+        assert result == {"documents": [], "meta": {}}
+
+    @pytest.mark.asyncio
+    async def test_run_async_on_empty_docs_returns_meta(self):
+        ranker = JinaRanker(api_key=Secret.from_token("fake-api-key"))
+
+        result = await ranker.run_async(query="a", documents=[])
+
+        assert result == {"documents": [], "meta": {}}
+
+    @pytest.mark.asyncio
+    async def test_run_and_run_async_empty_docs_validate_top_k(self):
+        ranker = JinaRanker(api_key=Secret.from_token("fake-api-key"))
+
+        with pytest.raises(ValueError, match="top_k must be > 0, but got 0"):
+            ranker.run(query="q", documents=[], top_k=0)
+
+        with pytest.raises(ValueError, match="top_k must be > 0, but got -1"):
+            await ranker.run_async(query="q", documents=[], top_k=-1)
+
+    def test_run_raises_runtime_error_on_api_error_without_detail(self):
+        mock_response = httpx.Response(500, json={"message": "Internal error"})
+        with patch("httpx.Client.post", return_value=mock_response):
+            ranker = JinaRanker(api_key=Secret.from_token("fake-api-key"))
+            with pytest.raises(RuntimeError, match="Internal error"):
+                ranker.run(query="q", documents=[Document(content="doc")])
+
     def test_run_with_score_threshold_filters_results(self):
         docs = [Document(content=f"doc {i}") for i in range(4)]
 

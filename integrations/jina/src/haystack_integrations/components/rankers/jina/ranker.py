@@ -137,7 +137,8 @@ class JinaRanker:
         score_threshold: float | None,
     ) -> dict[str, Any]:
         if "results" not in resp:
-            raise RuntimeError(resp["detail"])
+            msg = resp.get("detail", str(resp))
+            raise RuntimeError(msg)
 
         results = resp["results"]
 
@@ -185,10 +186,10 @@ class JinaRanker:
         :raises ValueError:
             If `top_k` is not > 0.
         """
-        if not documents:
-            return {"documents": []}
-
         data, top_k, score_threshold = self._prepare_request_data(query, documents, top_k, score_threshold)
+
+        if not documents:
+            return {"documents": [], "meta": {}}
 
         with httpx.Client() as client:
             response = client.post(self.base_url, json=data, headers=self._headers)
@@ -226,10 +227,10 @@ class JinaRanker:
         :raises ValueError:
             If `top_k` is not > 0.
         """
-        if not documents:
-            return {"documents": []}
-
         data, top_k, score_threshold = self._prepare_request_data(query, documents, top_k, score_threshold)
+
+        if not documents:
+            return {"documents": [], "meta": {}}
 
         async with httpx.AsyncClient() as client:
             response = await client.post(self.base_url, json=data, headers=self._headers)
