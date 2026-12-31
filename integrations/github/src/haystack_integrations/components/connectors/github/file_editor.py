@@ -20,7 +20,7 @@ class Command(str, Enum):  # noqa: UP042 # StrEnum would change str() of this pu
 
     Attributes:
         EDIT: Edit an existing file by replacing content
-        UNDO: Revert the last commit if made by the same user
+        UNDO: Reset the branch to the first parent of the current user's latest commit at the branch tip
         CREATE: Create a new file
         DELETE: Delete an existing file
     """
@@ -144,21 +144,22 @@ class GitHubFileEditor:
         response.raise_for_status()
         return True
 
-    def _check_last_commit(self, owner: str, repo: str, branch: str) -> bool:
-        """Check if last commit was made by the current token user."""
+    def _get_own_last_commit(self, owner: str, repo: str, branch: str) -> dict[str, Any] | None:
+        """Return the branch tip only if it was authored by the current token user."""
         url = f"https://api.github.com/repos/{owner}/{repo}/commits"
         params: dict[str, str | int] = {"per_page": 1, "sha": branch}
         response = requests.get(url, headers=self._get_request_headers(), params=params, timeout=10)
         response.raise_for_status()
         last_commit = response.json()[0]
-        commit_author = last_commit["author"]["login"]
+        if last_commit["author"] is None:
+            return None
 
         # Get current user
         user_response = requests.get("https://api.github.com/user", headers=self._get_request_headers(), timeout=10)
         user_response.raise_for_status()
         current_user = user_response.json()["login"]
 
-        return commit_author == current_user
+        return last_commit if last_commit["author"]["login"] == current_user else None
 
     def _edit_file(self, owner: str, repo: str, payload: dict[str, str], branch: str) -> str:
         """Handle file editing."""
@@ -187,16 +188,13 @@ class GitHubFileEditor:
         try:
             url = f"https://api.github.com/repos/{owner}/{repo}/git/refs/heads/{_encode_ref(branch)}"
 
-            if not self._check_last_commit(owner, repo, branch):
+            last_commit = self._get_own_last_commit(owner, repo, branch)
+            if last_commit is None:
                 return "Error: Last commit was not made by the current user"
+            if not last_commit["parents"]:
+                return "Error: Cannot undo the initial commit"
 
-            # Reset to previous commit
-            commits_url = f"https://api.github.com/repos/{owner}/{repo}/commits"
-
-            # Get the previous commit SHA
-            params: dict[str, str | int] = {"per_page": 2, "sha": branch}
-            commits = requests.get(commits_url, headers=self._get_request_headers(), params=params, timeout=10).json()
-            previous_sha = commits[1]["sha"]
+            previous_sha = last_commit["parents"][0]["sha"]
 
             # Update branch reference to previous commit
             payload = {"sha": previous_sha, "force": True}

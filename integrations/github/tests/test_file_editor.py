@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2023-present deepset GmbH <info@deepset.ai>
 #
 # SPDX-License-Identifier: Apache-2.0
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import requests
@@ -111,39 +111,26 @@ class TestGitHubFileEditor:
         assert put_call[1]["json"]["sha"] == "abc123"
         assert put_call[1]["json"]["branch"] == "main"
 
+    @pytest.mark.parametrize("parents", [["def456"], ["def456", "fed321"]])
     @patch("requests.get")
     @patch("requests.patch")
-    def test_run_undo(self, mock_patch, mock_get, monkeypatch):
+    def test_run_undo(self, mock_patch, mock_get, monkeypatch, parents):
         monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+        # On a merge, the merged branch's tip can precede the first parent in the commit list.
+        commits = [
+            {"author": {"login": "testuser"}, "sha": "abc123", "parents": [{"sha": sha} for sha in parents]},
+            {"sha": parents[-1]},
+        ]
 
-        def create_mock_response(json_data, status_code=200):
-            class MockResponse:
-                def __init__(self, data, code):
-                    self._data = data
-                    self.status_code = code
-
-                def json(self):
-                    return self._data
-
-                def raise_for_status(self):
-                    if self.status_code >= 400:
-                        error_message = f"HTTP {self.status_code}"
-                        raise requests.RequestException(error_message)
-
-            return MockResponse(json_data, status_code)
-
-        get_responses = {
-            "https://api.github.com/user": create_mock_response({"login": "testuser"}),
-            "https://api.github.com/repos/owner/repo/commits": create_mock_response(
-                [{"author": {"login": "testuser"}, "sha": "abc123"}, {"author": {"login": "testuser"}, "sha": "def456"}]
-            ),
-        }
-
-        def get_side_effect(url, **_):
-            return get_responses.get(url, create_mock_response({}))
+        def get_side_effect(url, **kwargs):
+            response = Mock()
+            if url == "https://api.github.com/user":
+                response.json.return_value = {"login": "testuser"}
+            else:
+                response.json.return_value = commits[: kwargs["params"]["per_page"]]
+            return response
 
         mock_get.side_effect = get_side_effect
-
         mock_patch.return_value.raise_for_status.return_value = None
 
         editor = GitHubFileEditor()
@@ -154,7 +141,6 @@ class TestGitHubFileEditor:
 
         assert result["result"] == "Successfully undid last change"
 
-        assert mock_get.call_count == 3  # One for commits, one for user info, one for last commit check
         mock_patch.assert_called_once_with(
             "https://api.github.com/repos/owner/repo/git/refs/heads/main",
             headers={
@@ -303,13 +289,28 @@ class TestGitHubFileEditor:
         )
         assert result["result"] == expected
 
+    @patch("requests.patch")
     @patch("requests.get")
-    def test_run_undo_not_last_user(self, mock_get, monkeypatch):
+    def test_run_undo_initial_commit(self, mock_get, mock_patch, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+        mock_get.return_value.json.side_effect = [
+            [{"author": {"login": "testuser"}, "sha": "abc123", "parents": []}],
+            {"login": "testuser"},
+        ]
+
+        result = GitHubFileEditor().run(command=Command.UNDO, payload={}, repo="owner/repo")
+
+        assert result["result"] == "Error: Cannot undo the initial commit"
+        mock_patch.assert_not_called()
+
+    @pytest.mark.parametrize("author", [{"login": "different_user"}, None])
+    @patch("requests.get")
+    def test_run_undo_not_last_user(self, mock_get, monkeypatch, author):
         monkeypatch.setenv("GITHUB_TOKEN", "test-token")
 
         mock_get.return_value.raise_for_status.return_value = None
         mock_get.return_value.json.side_effect = [
-            [{"author": {"login": "different_user"}, "sha": "sha1"}],
+            [{"author": author, "sha": "sha1"}],
             {"login": "another_user"},
         ]
 
