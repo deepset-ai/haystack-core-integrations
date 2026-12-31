@@ -76,7 +76,7 @@ class OpenAPIServiceToFunctions:
             if isinstance(source, (str, Path)):
                 if os.path.exists(source):
                     try:
-                        with open(source) as f:
+                        with open(source, encoding="utf-8") as f:
                             openapi_spec_content = f.read()
                     except OSError as e:
                         logger.warning(

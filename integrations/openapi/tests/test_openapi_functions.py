@@ -214,6 +214,16 @@ class TestOpenAPIServiceToFunctions:
                 "parameters": {"type": "object", "properties": {"q": {"type": "string"}}},
             }
 
+    def test_run_with_file_source_non_ascii(self, json_serperdev_openapi_spec, tmp_path):
+        description = "Search for “exact” phrases"
+        spec = json_serperdev_openapi_spec.replace("Search the web with Google", description)
+        spec_path = tmp_path / "spec.json"
+        spec_path.write_text(spec, encoding="utf-8")
+
+        result = OpenAPIServiceToFunctions().run(sources=[spec_path])
+
+        assert result["functions"][0]["description"] == description
+
     def test_run_with_invalid_file_source(self, caplog):
         # test invalid source
         service = OpenAPIServiceToFunctions()
