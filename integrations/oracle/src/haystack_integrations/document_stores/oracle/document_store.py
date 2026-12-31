@@ -9,7 +9,7 @@ import json
 import re
 import threading
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 import oracledb
@@ -139,7 +139,12 @@ class OracleDocumentStore:
             identifier (letters, digits, ``_``, ``$``, ``#``; max 128 chars; cannot start with a digit).
         :param embedding_dim: Dimensionality of the embedding vectors. Must match the model producing them.
         :param distance_metric: Vector distance function used for similarity search.
-            One of ``"COSINE"``, ``"EUCLIDEAN"``, or ``"DOT"``.
+            One of ``"COSINE"``, ``"EUCLIDEAN"``, or ``"DOT"``. Oracle returns a distance for each match, which is
+            converted into a score where a higher score means a closer match:
+
+            - ``"COSINE"``: the cosine similarity, between -1 and 1.
+            - ``"EUCLIDEAN"``: ``1 / (1 + distance)``, in the range (0, 1].
+            - ``"DOT"``: the inner product of the vectors.
         :param create_table_if_not_exists: When ``True`` (default), creates the table and the DBMS_SEARCH
             keyword index on first use if they do not already exist. Set to ``False`` when connecting to a
             pre-existing table.
@@ -934,7 +939,24 @@ class OracleDocumentStore:
                 )
                 raise DocumentStoreError(msg) from e
             rows = cur.fetchall()
-        return [OracleDocumentStore._row_to_document(r, with_score=True) for r in rows]
+        docs = [OracleDocumentStore._row_to_document(r, with_score=True) for r in rows]
+        # Documents without an embedding have no distance, so their score stays None
+        return [
+            replace(doc, score=self._distance_to_score(doc.score)) if doc.score is not None else doc for doc in docs
+        ]
+
+    def _distance_to_score(self, distance: float) -> float:
+        """
+        Convert an Oracle vector distance (lower is closer) into a score (higher is closer).
+        """
+        # Oracle accepts the metric in any case
+        metric = self.distance_metric.upper()
+        if metric == "COSINE":
+            return 1 - distance
+        if metric == "DOT":
+            # Oracle returns the negated inner product
+            return -distance
+        return 1 / (1 + distance)
 
     async def _embedding_retrieval_async(
         self,

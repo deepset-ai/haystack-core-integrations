@@ -58,7 +58,7 @@ class OracleEmbeddingRetriever:
             top_k: Override the constructor top_k for this call.
 
         Returns:
-            ``{"documents": [Document, ...]}``
+            ``{"documents": [Document, ...]}``, where a higher score means a closer match.
         """
         filters = apply_filter_policy(self.filter_policy, self.filters, filters)
         docs = self.document_store._embedding_retrieval(
