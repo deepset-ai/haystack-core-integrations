@@ -60,6 +60,15 @@ def get_batches_from_generator(iterable: list, n: int) -> Generator:
         x = tuple(islice(it, n))
 
 
+def _metadata_dedup_key(value: Any) -> tuple[type, Any]:
+    """Ignore dictionary key order while preserving list order and nested types such as 1, True and 1.0."""
+    if isinstance(value, dict):
+        return dict, frozenset((key, _metadata_dedup_key(item)) for key, item in value.items())
+    if isinstance(value, list):
+        return list, tuple(_metadata_dedup_key(item) for item in value)
+    return type(value), value
+
+
 def _build_rrf_query(
     rrf_k: int | None = None,
     rrf_weights: list[float] | None = None,
@@ -778,11 +787,7 @@ class QdrantDocumentStore:
                     if field in meta:
                         value = meta[field]
                         if value is not None:
-                            # Values of different types can be equal in Python (`1 == True`, `1 == 1.0`), so
-                            # a plain set would silently merge them. Dedupe by (type, value) instead - lists
-                            # and dicts aren't hashable, so they're keyed by their str() form.
-                            hashable_value = str(value) if isinstance(value, (list, dict)) else value
-                            unique_values_by_field[field].add((type(value), hashable_value))
+                            unique_values_by_field[field].add(_metadata_dedup_key(value))
 
     @staticmethod
     def _process_records_unique_values(
@@ -801,11 +806,7 @@ class QdrantDocumentStore:
                     if value is not None:
                         if search_term is not None and search_term.lower() not in str(value).lower():
                             continue
-                        # Values of different types can be equal in Python (`1 == True`, `1 == 1.0`), so
-                        # a plain set would silently merge them. Dedupe by (type, value) instead - lists
-                        # and dicts aren't hashable, so they're keyed by their str() form.
-                        hashable_value = str(value) if isinstance(value, (list, dict)) else value
-                        dedup_key = (type(value), hashable_value)
+                        dedup_key = _metadata_dedup_key(value)
                         if dedup_key not in unique_values_set:
                             unique_values_set.add(dedup_key)
                             unique_values.append(value)

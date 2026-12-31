@@ -413,6 +413,13 @@ class TestQdrantDocumentStoreUnit:
         QdrantDocumentStore._process_records_count_unique(records, ["value"], unique)
         assert len(unique["value"]) == 3
 
+    def test_unique_metadata_preserves_list_order_and_nested_types(self):
+        items = [[1, 2], [2, 1], [True, 2], [1.0, 2]]
+        records = [SimpleNamespace(payload={"meta": {"items": item}}) for item in items]
+        values: list = []
+        QdrantDocumentStore._process_records_unique_values(records, "items", values, set())
+        assert values == items
+
     def test_process_records_unique_values_collects_all(self):
         records = [SimpleNamespace(payload={"meta": {"v": i}}) for i in range(10)]
         values: list = []
@@ -959,6 +966,16 @@ class TestQdrantDocumentStore(
         assert len(updated_docs[0].embedding) == 768
 
         assert updated_docs[0].multivector_embedding == [[1.0, 0.0]]
+
+    def test_unique_metadata_ignores_dict_key_order(
+        self, document_store: QdrantDocumentStore, documents_with_reordered_metadata: list[Document]
+    ) -> None:
+        document_store.write_documents(documents_with_reordered_metadata)
+
+        counts = document_store.count_unique_metadata_by_filter(filters={}, metadata_fields=["obj", "items"])
+        assert counts == {"obj": 1, "items": 1}
+        assert document_store.get_metadata_field_unique_values("obj") == ([{"a": 1, "b": 2}], 1)
+        assert document_store.get_metadata_field_unique_values("items") == ([[{"x": 1, "y": 2}]], 1)
 
     def test_count_unique_metadata_by_filter_with_meta_prefix(self, document_store: QdrantDocumentStore):
         document_store.write_documents(
