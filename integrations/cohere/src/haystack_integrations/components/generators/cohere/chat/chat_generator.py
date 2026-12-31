@@ -6,6 +6,7 @@ from typing import Any, ClassVar, Literal, get_args
 from haystack import component, default_from_dict, default_to_dict, logging
 from haystack.components.generators.utils import _convert_streaming_chunks_to_chat_message, _normalize_messages
 from haystack.dataclasses import ChatMessage, ComponentInfo, ImageContent, TextContent, ToolCall
+from haystack.dataclasses.chat_message import ToolCallResultContentT
 from haystack.dataclasses.streaming_chunk import (
     FinishReason,
     StreamingCallbackT,
@@ -60,6 +61,30 @@ def _format_tool(tool: Tool) -> dict[str, Any]:
     }
 
 
+def _format_tool_result_content(result: ToolCallResultContentT) -> str | list[dict[str, str]]:
+    """
+    Format a tool result as the `content` of a Cohere tool message.
+
+    A string result is sent as a JSON object string. A list of content blocks is sent as Cohere text tool content
+    blocks, since Cohere only accepts text in tool results.
+
+    :param result: The tool result to format.
+    :returns: The content of the Cohere tool message.
+    :raises ValueError: If the result contains non-text content, such as an image or a file.
+    """
+    if isinstance(result, str):
+        return json.dumps({"result": result}, ensure_ascii=False)
+
+    content: list[dict[str, str]] = []
+    for part in result:
+        if isinstance(part, TextContent):
+            content.append({"type": "text", "text": part.text})
+        else:
+            msg = f"Cohere does not support `{type(part).__name__}` in tool results. Only text is supported."
+            raise ValueError(msg)
+    return content
+
+
 def _format_message(message: ChatMessage) -> dict[str, Any]:
     """
     Formats a Haystack ChatMessage into Cohere's chat format.
@@ -89,7 +114,7 @@ def _format_message(message: ChatMessage) -> dict[str, Any]:
         if result.origin.id is None:
             msg = "`ToolCall` must have a non-null `id` attribute to be used with Cohere."
             raise ValueError(msg)
-        return {"role": "tool", "tool_call_id": result.origin.id, "content": json.dumps({"result": result.result})}
+        return {"role": "tool", "tool_call_id": result.origin.id, "content": _format_tool_result_content(result.result)}
 
     if message.tool_calls:
         tool_calls = []
@@ -101,7 +126,10 @@ def _format_message(message: ChatMessage) -> dict[str, Any]:
                 {
                     "id": tool_call.id,
                     "type": "function",
-                    "function": {"name": tool_call.tool_name, "arguments": json.dumps(tool_call.arguments)},
+                    "function": {
+                        "name": tool_call.tool_name,
+                        "arguments": json.dumps(tool_call.arguments, ensure_ascii=False),
+                    },
                 }
             )
         return {"role": "assistant", "tool_calls": tool_calls, "tool_plan": message.text if message.text else ""}

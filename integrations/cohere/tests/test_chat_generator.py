@@ -6,7 +6,7 @@ from cohere.core import ApiError
 from haystack import Pipeline
 from haystack.components.agents import Agent
 from haystack.components.generators.utils import print_streaming_chunk
-from haystack.dataclasses import ChatMessage, ChatRole, ImageContent, ToolCall
+from haystack.dataclasses import ChatMessage, ChatRole, ImageContent, TextContent, ToolCall
 from haystack.dataclasses.streaming_chunk import StreamingChunk
 from haystack.tools import Tool, Toolset
 from haystack.utils import Secret
@@ -43,6 +43,47 @@ class TestFormatMessage:
 
         with pytest.raises(ValueError):
             _format_message(message)
+
+    def test_format_message_tool_call_result_with_string(self):
+        tool_call = ToolCall(id="123", tool_name="weather", arguments={"city": "北京"})
+        message = ChatMessage.from_tool(tool_result="晴天", origin=tool_call)
+
+        formatted_message = _format_message(message)
+
+        assert formatted_message == {"role": "tool", "tool_call_id": "123", "content": '{"result": "晴天"}'}
+
+    def test_format_message_tool_call_result_with_text_blocks(self):
+        tool_call = ToolCall(id="123", tool_name="search", arguments={"query": "haystack"})
+        message = ChatMessage.from_tool(
+            tool_result=[TextContent(text="first result"), TextContent(text="second result")], origin=tool_call
+        )
+
+        formatted_message = _format_message(message)
+
+        assert formatted_message == {
+            "role": "tool",
+            "tool_call_id": "123",
+            "content": [{"type": "text", "text": "first result"}, {"type": "text", "text": "second result"}],
+        }
+
+    def test_format_message_tool_call_result_with_image_raises_error(self):
+        tool_call = ToolCall(id="123", tool_name="screenshot", arguments={})
+        image = ImageContent(
+            base64_image="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            mime_type="image/png",
+        )
+        message = ChatMessage.from_tool(tool_result=[TextContent(text="see image"), image], origin=tool_call)
+
+        with pytest.raises(ValueError, match="Cohere does not support `ImageContent` in tool results"):
+            _format_message(message)
+
+    def test_format_message_tool_call_keeps_non_ascii_arguments_readable(self):
+        tool_call = ToolCall(id="123", tool_name="weather", arguments={"city": "北京"})
+        message = ChatMessage.from_assistant(tool_calls=[tool_call])
+
+        formatted_message = _format_message(message)
+
+        assert formatted_message["tool_calls"][0]["function"]["arguments"] == '{"city": "北京"}'
 
     def test_format_message_tool_call_with_none_id_raises_error(self):
         tool_call = ToolCall(id=None, tool_name="test_tool", arguments={})
