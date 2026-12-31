@@ -380,6 +380,16 @@ class TestS3Downloader:
 
         assert not stale.exists()
 
+    def test_cleanup_cache_evicts_old_files_in_subfolders(self, tmp_path, mock_s3_storage):
+        d = S3Downloader(file_root_path=str(tmp_path), max_cache_size=2)
+        d._storage = mock_s3_storage
+
+        for i in range(1, 6):
+            out = d.run(documents=[Document(meta={"file_name": f"reports/2026/f{i}.txt"})])
+            os.utime(out["documents"][0].meta["file_path"], (i, i))
+
+        assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == ["f4.txt", "f5.txt"]
+
     def test_from_dict_aws_region_name(self, tmp_path):
         """
         Test that aws_region_name as str value is correctly parsed

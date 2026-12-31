@@ -275,7 +275,8 @@ class S3Downloader:
             str(abs(hash(str(doc.meta.get("cache_id", ""))))) for doc in documents if doc.meta.get("cache_id")
         }
 
-        all_files = [p for p in self.file_root_path.iterdir() if p.is_file()]
+        # nested file names are cached in subfolders
+        all_files = [p for p in self.file_root_path.rglob("*") if p.is_file()]
         misses = [p for p in all_files if p.stem not in requested_ids]
 
         overflow = len(misses) + len(requested_ids) - self.max_cache_size
