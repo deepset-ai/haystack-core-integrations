@@ -7,12 +7,9 @@ from dataclasses import dataclass, field, fields
 from enum import Enum
 from typing import Any
 
+import weaviate
 from haystack.core.errors import DeserializationError
 from haystack.utils.auth import Secret, deserialize_secrets_inplace
-from weaviate.auth import AuthApiKey as WeaviateAuthApiKey
-from weaviate.auth import AuthBearerToken as WeaviateAuthBearerToken
-from weaviate.auth import AuthClientCredentials as WeaviateAuthClientCredentials
-from weaviate.auth import AuthClientPassword as WeaviateAuthClientPassword
 
 
 class SupportedAuthTypes(Enum):
@@ -89,9 +86,7 @@ class AuthCredentials(ABC):
         """
 
     @abstractmethod
-    def resolve_value(
-        self,
-    ) -> WeaviateAuthApiKey | WeaviateAuthBearerToken | WeaviateAuthClientCredentials | WeaviateAuthClientPassword:
+    def resolve_value(self) -> weaviate.auth.AuthCredentials:
         """
         Resolves all the secrets in the auth credentials object and returns the corresponding Weaviate object.
 
@@ -114,10 +109,10 @@ class AuthApiKey(AuthCredentials):
         deserialize_secrets_inplace(data["init_parameters"], ["api_key"])
         return cls(**data["init_parameters"])
 
-    def resolve_value(self) -> WeaviateAuthApiKey:
+    def resolve_value(self) -> weaviate.auth.AuthApiKey:
         """Resolve the API key secret and return the corresponding Weaviate auth object."""
         # resolve_value, when used with Secret.from_env_var (strict=True), returns a string or raises an error
-        return WeaviateAuthApiKey(api_key=self.api_key.resolve_value())  # type: ignore[arg-type]
+        return weaviate.auth.AuthApiKey(api_key=self.api_key.resolve_value())  # type: ignore[arg-type]
 
 
 @dataclass(frozen=True)
@@ -140,12 +135,12 @@ class AuthBearerToken(AuthCredentials):
         deserialize_secrets_inplace(data["init_parameters"], ["access_token", "refresh_token"])
         return cls(**data["init_parameters"])
 
-    def resolve_value(self) -> WeaviateAuthBearerToken:
+    def resolve_value(self) -> weaviate.auth.AuthBearerToken:
         """Resolve the bearer token secrets and return the corresponding Weaviate auth object."""
         access_token = self.access_token.resolve_value()
         refresh_token = self.refresh_token.resolve_value()
 
-        return WeaviateAuthBearerToken(
+        return weaviate.auth.AuthBearerToken(
             # resolve_value, when used with Secret.from_env_var (strict=True), returns a string or raises an error
             access_token=access_token,  # type: ignore[arg-type]
             expires_in=self.expires_in,
@@ -173,9 +168,9 @@ class AuthClientCredentials(AuthCredentials):
         deserialize_secrets_inplace(data["init_parameters"], ["client_secret", "scope"])
         return cls(**data["init_parameters"])
 
-    def resolve_value(self) -> WeaviateAuthClientCredentials:
+    def resolve_value(self) -> weaviate.auth.AuthClientCredentials:
         """Resolve the client credentials secrets and return the corresponding Weaviate auth object."""
-        return WeaviateAuthClientCredentials(
+        return weaviate.auth.AuthClientCredentials(
             # resolve_value, when used with Secret.from_env_var (strict=True), returns a string or raises an error
             client_secret=self.client_secret.resolve_value(),  # type: ignore[arg-type]
             # resolve_value, when used with Secret.from_env_var (strict=False), returns a string or None
@@ -204,9 +199,9 @@ class AuthClientPassword(AuthCredentials):
         deserialize_secrets_inplace(data["init_parameters"], ["username", "password", "scope"])
         return cls(**data["init_parameters"])
 
-    def resolve_value(self) -> WeaviateAuthClientPassword:
+    def resolve_value(self) -> weaviate.auth.AuthClientPassword:
         """Resolve the username and password secrets and return the corresponding Weaviate auth object."""
-        return WeaviateAuthClientPassword(
+        return weaviate.auth.AuthClientPassword(
             # resolve_value, when used with Secret.from_env_var (strict=True), returns a string or raises an error
             username=self.username.resolve_value(),  # type: ignore[arg-type]
             password=self.password.resolve_value(),  # type: ignore[arg-type]
