@@ -79,6 +79,11 @@ def _guess_mime_type(filename: str) -> str:
     return mimetypes.guess_type(filename)[0] or "application/octet-stream"
 
 
+def _to_form_data(options: dict[str, Any]) -> dict[str, Any]:
+    """Encode nested options as JSON strings, the format docling-serve expects for them in multipart forms."""
+    return {key: json.dumps(value) if isinstance(value, dict) else value for key, value in options.items()}
+
+
 @component
 class DoclingServeConverter:
     """
@@ -264,7 +269,7 @@ class DoclingServeConverter:
         response = client.post(
             f"{self.base_url}{_FILE_CONVERT_PATH}",
             files={"files": (filename, file_bytes, mime_type)},
-            data=options,
+            data=_to_form_data(options),
             headers=self._headers(),
         )
         response.raise_for_status()
@@ -284,7 +289,7 @@ class DoclingServeConverter:
         response = client.post(
             f"{self.base_url}{_FILE_CONVERT_PATH}/async",
             files={"files": (filename, file_bytes, mime_type)},
-            data=options,
+            data=_to_form_data(options),
             headers=self._headers(),
         )
         response.raise_for_status()
@@ -375,7 +380,7 @@ class DoclingServeConverter:
         response = await client.post(
             f"{self.base_url}{_FILE_CONVERT_PATH}",
             files={"files": (filename, file_bytes, mime_type)},
-            data=options,
+            data=_to_form_data(options),
             headers=self._headers(),
         )
         response.raise_for_status()
@@ -395,7 +400,7 @@ class DoclingServeConverter:
         response = await client.post(
             f"{self.base_url}{_FILE_CONVERT_PATH}/async",
             files={"files": (filename, file_bytes, mime_type)},
-            data=options,
+            data=_to_form_data(options),
             headers=self._headers(),
         )
         response.raise_for_status()
