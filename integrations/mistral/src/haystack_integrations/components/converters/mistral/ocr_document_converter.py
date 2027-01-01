@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
-import re
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -417,10 +416,11 @@ class MistralOCRDocumentConverter:
             enriched_content = page.markdown
             for img in page.images:
                 if img.image_annotation:
-                    # Regex pattern to find ![img-id](img-id) and insert annotation after it
-                    pattern = f"!\\[{re.escape(img.id)}\\]\\({re.escape(img.id)}\\)"
-                    replacement = f"![{img.id}]({img.id})\n\n**Image Annotation:** {img.image_annotation}\n"
-                    enriched_content = re.sub(pattern, replacement, enriched_content)
+                    # Insert annotation after ![img-id](img-id). It is JSON, so its backslashes must stay as they are
+                    image_tag = f"![{img.id}]({img.id})"
+                    enriched_content = enriched_content.replace(
+                        image_tag, f"{image_tag}\n\n**Image Annotation:** {img.image_annotation}\n"
+                    )
 
             page_contents.append(enriched_content)
             total_images += len(page.images)
