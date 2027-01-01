@@ -143,7 +143,8 @@ class UnstructuredFileConverter:
             (same metadata for all files).
 
         :returns: A dictionary with the following key:
-            - `documents`: List of Haystack Documents.
+            - `documents`: List of Haystack Documents. Files that could not be processed, or that have no
+              elements, produce no Document.
 
         :raises ValueError: If `meta` is a list and `paths` contains directories.
         """
@@ -170,6 +171,9 @@ class UnstructuredFileConverter:
             disable=not self.progress_bar,
         ):
             elements = self._partition_file_into_elements(filepath=filepath)
+            # no elements (e.g. the API call failed): don't emit an empty Document in "one-doc-per-file" mode
+            if not elements:
+                continue
             docs_for_file = self._create_documents(
                 filepath=filepath,
                 elements=elements,

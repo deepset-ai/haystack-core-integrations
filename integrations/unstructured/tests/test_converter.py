@@ -200,6 +200,19 @@ class TestPartitionFileIntoElements:
 
 
 class TestRun:
+    @pytest.mark.parametrize("mode", ["one-doc-per-file", "one-doc-per-page", "one-doc-per-element"])
+    def test_skips_files_that_could_not_be_processed(self, local_converter, tmp_path, mode):
+        failing, working = tmp_path / "failing.txt", tmp_path / "working.txt"
+        failing.write_text("a")
+        working.write_text("b")
+        local_converter.document_creation_mode = mode
+
+        with patch(f"{CONVERTER_MODULE}.partition_via_api") as mock_partition:
+            mock_partition.side_effect = [ValueError("API is down"), [_element("text")]]
+            documents = local_converter.run(paths=[failing, working])["documents"]
+
+        assert [doc.meta["file_path"] for doc in documents] == [str(working)]
+
     def test_converts_every_file_in_a_directory_and_ignores_subdirectories(self, local_converter, tmp_path):
         (tmp_path / "first.txt").write_text("first")
         (tmp_path / "second.txt").write_text("second")
