@@ -4,6 +4,7 @@
 
 import json
 import logging
+from typing import Any, ClassVar
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -493,6 +494,55 @@ class TestDoclingServeConverterRun:
 
         assert result["documents"] == []
         assert "Timed out" in caplog.text
+
+
+class TestDoclingServeConverterNestedOptions:
+    """Patch the transport instead of `post`, so that httpx really encodes the multipart form."""
+
+    OPTIONS: ClassVar[dict[str, Any]] = {
+        "ocr_lang": ["en", "fr"],
+        "picture_description_api": {"url": "http://vlm/v1", "params": {"model": "m"}},
+    }
+
+    @staticmethod
+    def _respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/async"):
+            return _mock_task_response()
+        if "/status/" in request.url.path:
+            return _mock_status_response()
+        return _mock_httpx_response("content")
+
+    @staticmethod
+    def _assert_form(body: bytes) -> None:
+        assert b'name="picture_description_api"\r\n\r\n{"url": "http://vlm/v1", "params": {"model": "m"}}\r\n' in body
+        # Lists stay repeated form fields
+        assert b'name="ocr_lang"\r\n\r\nen\r\n' in body
+        assert b'name="ocr_lang"\r\n\r\nfr\r\n' in body
+
+    @pytest.mark.parametrize("mode", list(ConversionMode))
+    def test_run_file_source(self, tmp_path, mode):
+        file = tmp_path / "doc.pdf"
+        file.write_bytes(b"%PDF content")
+        converter = DoclingServeConverter(convert_options=self.OPTIONS, api_key=None, mode=mode)
+
+        with patch("httpx.HTTPTransport.handle_request", side_effect=self._respond) as mock_handle:
+            result = converter.run(sources=[file])
+
+        assert [doc.content for doc in result["documents"]] == ["content"]
+        self._assert_form(mock_handle.call_args_list[0][0][0].read())
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", list(ConversionMode))
+    async def test_run_async_file_source(self, tmp_path, mode):
+        file = tmp_path / "doc.pdf"
+        file.write_bytes(b"%PDF content")
+        converter = DoclingServeConverter(convert_options=self.OPTIONS, api_key=None, mode=mode)
+
+        with patch("httpx.AsyncHTTPTransport.handle_async_request", side_effect=self._respond) as mock_handle:
+            result = await converter.run_async(sources=[file])
+
+        assert [doc.content for doc in result["documents"]] == ["content"]
+        self._assert_form(await mock_handle.call_args_list[0][0][0].aread())
 
 
 class TestDoclingServeConverterFilename:
