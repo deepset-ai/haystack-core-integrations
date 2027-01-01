@@ -10,6 +10,9 @@ from haystack.errors import FilterError
 
 _RANGE_OPS = {">", ">=", "<", "<="}
 
+# A JSON number as text.
+_NUMBER = r"^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$"
+
 # Preserve support for hyphenated metadata keys.
 _SAFE_FIELD_PATH = re.compile(r"^[A-Za-z0-9_.\-]+$")
 
@@ -105,7 +108,8 @@ class FilterTranslator:
             params.extend(_normalize_value(v) for v in value)
 
             if op in ("in", "$in"):
-                return f"{field_expr} IN ({placeholders})"
+                # NULL-safe, like equality below, so that NOT includes missing-field documents.
+                return f"({field_expr} IS NOT NULL AND {field_expr} IN ({placeholders}))"
             else:
                 return f"({field_expr} IS NULL OR {field_expr} NOT IN ({placeholders}))"
 
@@ -119,10 +123,17 @@ class FilterTranslator:
         # Validate value types for comparison operators
         if op in _RANGE_OPS:
             # Range operators (>, >=, <, <=) work with numeric values and ISO date strings
-            # Allow None (will be handled by parameterized query), numbers, and ISO date strings
-            if value is not None and not isinstance(value, (int, float)) and not _is_iso_date(value):
+            if value is None:
+                # No document compares to None. Binding NULL would make the predicate UNKNOWN,
+                # which NOT can't turn into a match.
+                return "1 = 0"
+            if not isinstance(value, (int, float)) and not _is_iso_date(value):
                 msg = f"Operator {op!r} requires a numeric value or ISO date string, got {type(value).__name__}"
                 raise FilterError(msg)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                # As text, '10' sorts before '9'. Db2 fails the whole query if it casts a
+                # non-numeric value, so those become NULL.
+                field_expr = f"CASE WHEN REGEXP_LIKE({field_expr}, '{_NUMBER}') THEN CAST({field_expr} AS DOUBLE) END"
 
         # Handle != operator to include NULL values (documents without the field)
         if sql_operator == "!=":
@@ -132,13 +143,10 @@ class FilterTranslator:
         # For all other operators, use parameterized queries
         params.append(_normalize_value(value))
 
-        if sql_operator == "=":
-            # NULL-safe equality: a missing/null field is a definite non-match (not SQL
-            # UNKNOWN), so negations (NOT) include missing-field documents, matching
-            # Haystack's Python semantics where `None == value` is `False`.
-            return f"({field_expr} IS NOT NULL AND {field_expr} = ?)"
-
-        return f"{field_expr} {sql_operator} ?"
+        # NULL-safe comparison: a missing/null field is a definite non-match (not SQL
+        # UNKNOWN), so negations (NOT) include missing-field documents, matching
+        # Haystack's Python semantics where comparing `None` to a value is `False`.
+        return f"({field_expr} IS NOT NULL AND {field_expr} {sql_operator} ?)"
 
     @staticmethod
     def _field_to_sql(field: str) -> str:

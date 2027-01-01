@@ -29,6 +29,7 @@ from haystack.testing.document_store import (
     WriteDocumentsTest,
 )
 from haystack.utils import Secret
+from haystack.utils.filters import document_matches_filter
 
 from haystack_integrations.document_stores.ibm_db import IBMDb2DocumentStore
 from haystack_integrations.document_stores.ibm_db.document_store import _parse_embedding, _row_to_document
@@ -180,6 +181,45 @@ class TestDocumentStore(
         conn1 = document_store._get_connection()
         conn2 = document_store._get_connection()
         assert conn1 is conn2
+
+    def test_not_filter_keeps_documents_without_the_field(self, document_store: IBMDb2DocumentStore):
+        """A document without the field doesn't match the condition, so it matches its negation."""
+        docs = [
+            Document(id="missing", content="no number"),
+            Document(id="three", content="number", meta={"number": 3}),
+            Document(id="five", content="number", meta={"number": 5}),
+            Document(id="seven", content="number", meta={"number": 7}),
+        ]
+        document_store.write_documents(docs)
+
+        # Not parametrized: the document_store fixture uses the test name as the table name.
+        for operator, value in [(">", 5), (">=", 5), ("<", 5), ("<=", 5), ("in", [5, 6]), (">", None)]:
+            condition = {"field": "meta.number", "operator": operator, "value": value}
+            filters = {"operator": "NOT", "conditions": [condition]}
+
+            received = {doc.id for doc in document_store.filter_documents(filters)}
+
+            expected = {doc.id for doc in docs if document_matches_filter(filters, doc)}
+            assert received == expected, f"NOT {operator} {value}"
+
+    def test_range_filters_compare_numbers_by_value(self, document_store: IBMDb2DocumentStore):
+        """Numbers with a different number of digits must not be compared as text."""
+        numbers = [-20, -3, 1e-7, 2.5, 5, 9, 10, 100, 1e20]
+        document_store.write_documents(
+            [Document(id=str(n), content="number", meta={"number": n}) for n in numbers]
+            + [Document(id="text", content="text", meta={"number": "n/a"}), Document(id="missing", content="missing")]
+        )
+
+        for operator, value, expected in [
+            (">", 9, {"10", "100", "1e+20"}),
+            (">=", 100, {"100", "1e+20"}),
+            ("<", 9, {"-20", "-3", "1e-07", "2.5", "5"}),
+            ("<=", -3, {"-20", "-3"}),
+            (">", 2.5, {"5", "9", "10", "100", "1e+20"}),
+        ]:
+            filters = {"field": "meta.number", "operator": operator, "value": value}
+            received = {doc.id for doc in document_store.filter_documents(filters)}
+            assert received == expected, f"{operator} {value}"
 
     def test_document_without_embedding(self, document_store: IBMDb2DocumentStore):
         """Test storing document without embedding."""
