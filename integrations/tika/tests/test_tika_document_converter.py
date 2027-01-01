@@ -66,6 +66,39 @@ class TestTikaDocumentConverter:
 
         assert output["documents"][0].meta["file_path"] == "/some/path/to/doc_3.txt"
 
+    @pytest.mark.parametrize(
+        "xhtml, expected",
+        [
+            # PPTX: a div per slide, speaker notes between them
+            (
+                (
+                    '<body><div class="slide-content"><p>one</p>\n</div>\n<p>note</p>\n'
+                    '<div class="slide-content"><p>two</p>\n</div>\n</body>'
+                ),
+                "one\n\nnote\ntwo\n\n",
+            ),
+            # PDF: annotations, a blank page, bookmarks, then two attached files of which only pages are kept
+            (
+                (
+                    '<html><body><div class="page"><p>one</p>\n<div class="annotation">note 1</div>\n'
+                    '<div class="annotation">note 2</div>\n</div>\n'
+                    '<div class="page"><p />\n<div class="ocr" />\n\n</div>\n'
+                    '<div class="page"><p>three</p>\n</div>\n<ul><li>bookmark</li></ul>\n</body></html>'
+                    '<html><body><div class="page"><p>attached page</p>\n</div>\n</body></html>'
+                    "<html><body><p>attached text</p>\n</body></html>"
+                ),
+                "one\nnote 1\nnote 2\n\n\f\n\fthree\n\nbookmark\n\fattached page\n",
+            ),
+        ],
+    )
+    @patch(TIKA_PARSER_PATH + ".from_buffer")
+    def test_run_keeps_document_body(self, mock_tika_parser, xhtml, expected):
+        mock_tika_parser.return_value = {"content": xhtml}
+
+        documents = TikaDocumentConverter().run(sources=[ByteStream(data=b"placeholder data")])["documents"]
+
+        assert documents[0].content == expected
+
     def test_run_nonexistent_file(self, caplog):
         component = TikaDocumentConverter()
         with caplog.at_level("WARNING"):

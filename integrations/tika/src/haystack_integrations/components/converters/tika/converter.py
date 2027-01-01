@@ -28,8 +28,10 @@ class XHTMLParser(HTMLParser):
         """
         super().__init__()
         self.ingest = True
-        self.page = ""
-        self.pages: list[str] = []
+        self.pages = [""]
+        # Tika sends the document as a first XHTML document, followed by one per embedded file
+        self.in_main_body = True
+        self.first_div_end: int | None = None  # where the first closed div of the current main body page ends
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """
@@ -39,19 +41,28 @@ class XHTMLParser(HTMLParser):
         :param attrs: The HTML tag attributes.
         """
         if tag == "div" and any(attr == "class" and value == "page" for attr, value in attrs):
+            # the first page of the document also takes the text in front of its div
+            if not self.in_main_body or self.first_div_end is not None:
+                self._trim_page()
+                self.pages.append("")
             self.ingest = True
 
     def handle_endtag(self, tag: str) -> None:
         """
-        Identify the end of a page div.
+        Identify the end of a div or of the body.
 
         :param tag: The HTML tag name.
         """
-        if self.ingest and tag in ("div", "body"):
+        if self.in_main_body:
+            # keep all the text of the document itself
+            if tag == "div" and self.first_div_end is None:
+                self.first_div_end = len(self.pages[-1])
+            elif tag == "body":
+                self._trim_page()
+                self.in_main_body = self.ingest = False
+        elif tag in ("div", "body"):
+            # in embedded files, only keep the text of pages
             self.ingest = False
-            # restore words hyphened to the next line
-            self.pages.append(self.page.replace("-\n", ""))
-            self.page = ""
 
     def handle_data(self, data: str) -> None:
         """
@@ -60,7 +71,15 @@ class XHTMLParser(HTMLParser):
         :param data: The text content of an HTML node.
         """
         if self.ingest:
-            self.page += data
+            self.pages[-1] += data
+
+    def _trim_page(self) -> None:
+        """
+        Drop the whitespace that follows the first closed div of a page, if no text comes after it.
+        """
+        if self.first_div_end is not None and not self.pages[-1][self.first_div_end :].strip():
+            self.pages[-1] = self.pages[-1][: self.first_div_end]
+        self.first_div_end = None
 
 
 @component
@@ -139,7 +158,8 @@ class TikaDocumentConverter:
                 )["content"]
                 xhtml_parser = XHTMLParser()
                 xhtml_parser.feed(xhtml_content)
-                text = "\f".join(xhtml_parser.pages)
+                # restore words hyphened to the next line
+                text = "\f".join(page.replace("-\n", "") for page in xhtml_parser.pages)
             except Exception as conversion_e:
                 logger.warning(
                     "Failed to extract text from {source}. Skipping it. Error: {error}",
