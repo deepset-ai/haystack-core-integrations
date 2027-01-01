@@ -5,6 +5,7 @@
 import os
 import sys
 import types
+from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import MagicMock
@@ -326,6 +327,10 @@ class TestRun:
             assert reply.meta["usage"]["prompt_tokens"] == 10
             assert reply.meta["usage"]["total_tokens"] == 15
 
+            # Every chunk records when it arrived, including the trailing usage-only one.
+            assert all(datetime.fromisoformat(c.meta["received_at"]) for c in collected)
+            assert reply.meta["completion_start_time"] == collected[0].meta["received_at"]
+
     def test_streaming_tool_calls_reconstructed(self):
         # Tool call arguments stream across multiple chunks and must be reassembled.
         gen = LiteLLMChatGenerator(model="openai/gpt-6.1-terra")
@@ -595,6 +600,7 @@ class TestAsync:
             assert reply.text == "Hi!"
             assert reply.meta["finish_reason"] == "stop"
             assert reply.meta["usage"]["total_tokens"] == 15
+            assert reply.meta["completion_start_time"] == collected[0].meta["received_at"]
 
 
 def _weather_tool():

@@ -4,6 +4,7 @@
 
 import inspect
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 from haystack import component, default_from_dict, default_to_dict, logging
@@ -349,6 +350,7 @@ def _convert_litellm_chunk_to_streaming_chunk(
     its chunk objects don't always expose a ``usage`` attribute, so it is accessed defensively.
     """
     usage = _extract_usage(chunk) or None
+    received_at = datetime.now(UTC).isoformat()
 
     # Final usage-only chunk: no choices, just aggregate token counts.
     if not chunk.choices:
@@ -357,7 +359,7 @@ def _convert_litellm_chunk_to_streaming_chunk(
             component_info=component_info,
             index=None,
             finish_reason=None,
-            meta={"model": chunk.model, "usage": usage},
+            meta={"model": chunk.model, "received_at": received_at, "usage": usage},
         )
 
     choice = chunk.choices[0]
@@ -367,6 +369,7 @@ def _convert_litellm_chunk_to_streaming_chunk(
         "model": chunk.model,
         "index": choice.index,
         "finish_reason": choice.finish_reason,
+        "received_at": received_at,
         "usage": usage,
     }
 
