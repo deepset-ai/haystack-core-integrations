@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2023-present deepset GmbH <info@deepset.ai>
 #
 # SPDX-License-Identifier: Apache-2.0
+import json
 import os
 from unittest.mock import MagicMock, patch
 
@@ -576,6 +577,35 @@ class TestRun:
 
         assert document.meta["source_page_count"] == 1
         assert document.meta["source_total_images"] == 2
+
+    @pytest.mark.parametrize(
+        "description",
+        [
+            pytest.param('Title: "Sales"\nSubtitle: 2026', id="newline"),
+            pytest.param("The formula \\sigma = \\sqrt{x}", id="latex"),
+            pytest.param("Café menu", id="unicode-escape"),
+        ],
+    )
+    def test_process_ocr_response_keeps_backslashes_in_image_annotations(self, description):
+        """Image annotations are JSON strings, so they can contain escapes such as \\n, \\\\ and \\u00e9"""
+        converter = MistralOCRDocumentConverter(api_key=Secret.from_token("test-api-key"))
+        annotation = json.dumps({"description": description})
+
+        mock_image = MagicMock()
+        mock_image.id = "img-1.jpeg"
+        mock_image.image_annotation = annotation
+
+        mock_page = MagicMock()
+        mock_page.markdown = "Before ![img-1.jpeg](img-1.jpeg) after"
+        mock_page.images = [mock_image]
+
+        mock_response = MagicMock()
+        mock_response.pages = [mock_page]
+        mock_response.document_annotation = None
+
+        document = converter._process_ocr_response(mock_response, user_metadata={}, document_annotation_schema=None)
+
+        assert document.content == f"Before ![img-1.jpeg](img-1.jpeg)\n\n**Image Annotation:** {annotation}\n after"
 
     def test_run_with_cleanup_disabled(self, mock_ocr_response, tmp_path):
         """Test that files are not deleted when cleanup_uploaded_files=False"""
