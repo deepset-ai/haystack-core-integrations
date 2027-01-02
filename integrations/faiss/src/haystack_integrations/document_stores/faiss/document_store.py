@@ -53,7 +53,7 @@ class FAISSDocumentStore:
 
         :param index_path: Path to save/load the index and documents. If None, the store is in-memory only.
         :param index_string: The FAISS index factory string. Default is "Flat".
-        :param embedding_dim: The dimension of the embeddings. Default is 768.
+        :param embedding_dim: The embedding dimension for a new index. An existing index supplies its own dimension.
         :raises DocumentStoreError: If the FAISS index cannot be initialized.
         :raises ValueError: If `index_path` points to a missing `.faiss` file when loading persisted data.
         """
@@ -622,7 +622,7 @@ class FAISSDocumentStore:
 
     def load(self, index_path: str | Path) -> None:
         """
-        Loads the index and documents from disk.
+        Loads the index and documents from disk and restores the index's embedding dimension.
 
         :raises ValueError: If the `.faiss` file does not exist.
         """
@@ -641,6 +641,7 @@ class FAISSDocumentStore:
         # inverse_id_map keys are strings, values are ints. JSON keys are strings.
         self.inverse_id_map = data["inverse_id_map"]
         self._next_id = data["next_id"]
+        self.embedding_dim = self.index.d
 
         # Verify sync
         if len(self.documents) != len(self.id_map):
