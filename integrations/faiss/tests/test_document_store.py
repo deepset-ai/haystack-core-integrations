@@ -29,6 +29,20 @@ class TestFAISSDocumentStoreUnit:
         with pytest.raises(DocumentStoreError, match="Could not create FAISS index"):
             FAISSDocumentStore(index_string="NotARealIndex", embedding_dim=3)
 
+    def test_loaded_index_keeps_its_dimension_after_delete_all(self, tmp_path):
+        path = tmp_path / "index"
+        store = FAISSDocumentStore(embedding_dim=3)
+        store.write_documents([Document(id="old", embedding=[1.0, 0.0, 0.0])])
+        store.save(path)
+
+        loaded = FAISSDocumentStore(index_path=str(path))
+        assert loaded.to_dict()["init_parameters"]["embedding_dim"] == 3
+
+        loaded.delete_all_documents()
+        vector = [0.0, 1.0, 0.0]
+        loaded.write_documents([Document(id="new", embedding=vector)])
+        assert [doc.id for doc in loaded.search(query_embedding=vector)] == ["new"]
+
     def test_get_index_or_raise_when_index_is_none(self):
         ds = FAISSDocumentStore(embedding_dim=3)
         ds.index = None
