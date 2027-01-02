@@ -2,6 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import re
+from collections.abc import Sequence
 from typing import Any
 
 from haystack import component, default_from_dict, default_to_dict, logging
@@ -21,6 +23,8 @@ MAX_SYS_ROWS = 10_000
 # Run SQL strings as written: `text()` would treat ":name" (even inside string literals) as a bind parameter.
 # `no_parameters` stops drivers such as psycopg2 from treating "%" as a parameter marker.
 _RAW_SQL_OPTIONS = {"no_parameters": True}
+
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 
 @component
@@ -143,13 +147,22 @@ class SQLAlchemyTableRetriever:
         return default_from_dict(cls, data)
 
     @staticmethod
-    def _df_to_markdown(df: DataFrame) -> str:
-        if df.empty:
+    def _rows_to_markdown(columns: Sequence[Any], rows: Sequence[Sequence[Any]]) -> str:
+        """
+        Format query results as a Markdown table.
+
+        Uses the database rows and not the DataFrame, because pandas converts integer columns that contain NULL to
+        float.
+        """
+        if not rows:
             return ""
-        header = "| " + " | ".join(str(c) for c in df.columns) + " |"
-        separator = "| " + " | ".join("---" for _ in df.columns) + " |"
-        rows = ["| " + " | ".join(str(v) for v in row) + " |" for row in df.itertuples(index=False)]
-        return "\n".join([header, separator, *rows])
+
+        def to_line(values: Sequence[Any]) -> str:
+            # An unescaped "|" would start a new cell and a line break would end the row
+            cells = (_LINE_BREAK.sub("<br>", str(value).replace("|", "\\|")) for value in values)
+            return "| " + " | ".join(cells) + " |"
+
+        return "\n".join([to_line(columns), to_line(["---"] * len(columns)), *(to_line(row) for row in rows)])
 
     @component.output_types(dataframe=DataFrame, table=str, error=str)
     def run(self, query: str) -> dict[str, Any]:
@@ -160,7 +173,8 @@ class SQLAlchemyTableRetriever:
         :returns: A dictionary with:
 
             - ``dataframe``: A Pandas DataFrame with the query results.
-            - ``table``: A Markdown-formatted string of the results.
+            - ``table``: A Markdown-formatted string of the results. NULL is shown as ``None``, ``|`` is escaped and
+              line breaks are replaced with ``<br>``.
             - ``error``: An error message if the query failed, otherwise an empty string.
         """
         if not isinstance(query, str):
@@ -183,7 +197,7 @@ class SQLAlchemyTableRetriever:
                 rows = result.fetchmany(MAX_SYS_ROWS)
                 columns = list(result.keys())
             df = DataFrame(rows, columns=columns)
-            return {"dataframe": df, "table": self._df_to_markdown(df), "error": ""}
+            return {"dataframe": df, "table": self._rows_to_markdown(columns, rows), "error": ""}
         except SQLAlchemyError as e:
             logger.warning("Error executing query: {error}", error=str(e))
             return {"dataframe": DataFrame(), "table": "", "error": str(e)}
