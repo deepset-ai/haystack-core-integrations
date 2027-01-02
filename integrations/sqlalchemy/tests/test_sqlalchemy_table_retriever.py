@@ -136,6 +136,49 @@ class TestSQLAlchemyTableRetrieverRun:
         )
         assert result["table"] == expected
 
+    def test_run_markdown_keeps_integers_in_columns_with_null(self):
+        retriever = SQLAlchemyTableRetriever(
+            drivername="sqlite",
+            database=":memory:",
+            init_script=[
+                "CREATE TABLE orders (id INTEGER, customer_id INTEGER)",
+                "INSERT INTO orders VALUES (1, 1234567890123456789), (2, NULL), (3, 1234567890123456790)",
+            ],
+        )
+        result = retriever.run(query="SELECT * FROM orders ORDER BY id")
+        assert result["table"] == (
+            "| id | customer_id |\n"
+            "| --- | --- |\n"
+            "| 1 | 1234567890123456789 |\n"
+            "| 2 | None |\n"
+            "| 3 | 1234567890123456790 |"
+        )
+
+    def test_run_markdown_escapes_pipes_and_line_breaks(self):
+        retriever = SQLAlchemyTableRetriever(
+            drivername="sqlite",
+            database=":memory:",
+            init_script=[
+                "CREATE TABLE products (id INTEGER, note TEXT)",
+                "INSERT INTO products VALUES (1, 'size M | blue'), (2, 'first' || char(10) || 'second')",
+                "INSERT INTO products VALUES (3, 'first' || char(13, 10) || 'second')",
+            ],
+        )
+        # SQLite names a column without an alias after its expression
+        result = retriever.run(query="SELECT id, note || '!' FROM products ORDER BY id")
+        assert result["table"] == (
+            "| id | note \\|\\| '!' |\n"
+            "| --- | --- |\n"
+            "| 1 | size M \\| blue! |\n"
+            "| 2 | first<br>second! |\n"
+            "| 3 | first<br>second! |"
+        )
+
+    def test_run_markdown_no_rows(self, retriever_with_data):
+        result = retriever_with_data.run(query="SELECT * FROM employees WHERE id = 99")
+        assert result["error"] == ""
+        assert result["table"] == ""
+
     def test_run_sql_error(self):
         retriever = SQLAlchemyTableRetriever(drivername="sqlite", database=":memory:")
         retriever.warm_up()
